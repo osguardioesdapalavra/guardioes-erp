@@ -21,7 +21,9 @@ function CategorySelect({ id, cats, defaultValue }: { id: string; cats: readonly
   const list = defaultValue && !cats.includes(defaultValue) ? [defaultValue, ...cats] : cats;
   return (
     <div className="field"><label htmlFor={id}>Categoria</label>
-      <select id={id} name="category" defaultValue={defaultValue}>{list.map((c) => <option key={c}>{c}</option>)}</select></div>
+      <select id={id} name="category" defaultValue={defaultValue ?? ""} required>
+        {!defaultValue && <option value="" disabled>Escolha…</option>}
+        {list.map((c) => <option key={c}>{c}</option>)}</select></div>
   );
 }
 

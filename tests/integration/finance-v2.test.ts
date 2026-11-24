@@ -49,12 +49,12 @@ describe("financeiro · lançar e acompanhar (entrega 1)", () => {
     await createEntry(actor, { direction: "pagar", description: "Hoje", category: "Outras despesas", amount: "20", dueOn: today });
     await createEntry(actor, { direction: "receber", description: "Venda feira", category: "Outras receitas", amount: "80", dueOn: today });
     const all = await listEntries(actor, {});
-    expect(all.chips.vencidos).toEqual({ n: 1, v: 5000n });
-    expect(all.chips.hoje).toEqual({ n: 2, v: 10000n });
+    expect(all.chips.vencidos).toEqual({ n: 1, in: 0n, out: 5000n, v: 5000n });
+    expect(all.chips.hoje).toEqual({ n: 2, in: 8000n, out: 2000n, v: 10000n });
     expect(all.rows.map((r) => r.description).sort()).toEqual(["Hoje", "Venda feira"]);    // o mês; a atrasada só no filtro de vencidos
     expect((await listEntries(actor, { st: "vencidos" })).rows.map((r) => r.description)).toEqual(["Atrasada"]);
     const pay = await listEntries(actor, { dir: "pagar" });
-    expect(pay.chips.hoje).toEqual({ n: 1, v: 2000n });
+    expect(pay.chips.hoje).toEqual({ n: 1, in: 0n, out: 2000n, v: 2000n });
     expect(pay.totals).toEqual({ in: 0n, out: 2000n });
     expect((await listEntries(actor, { q: "feira" })).rows).toHaveLength(1);
     expect((await listEntries(actor, { q: "atrasada" })).rows).toHaveLength(1);   // busca olha todos os meses

@@ -26,11 +26,11 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   let s;
   try { s = await accountStatement(t, id, m); } catch (e) { if (e instanceof DomainError && e.code === "not_found") notFound(); throw e; }
   const accounts = (await accountBalances(t)).map((a) => ({ id: a.id, name: a.name }));
-  const monthName = new Date(`${s.month}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
+  const monthName = new Date(`${s.month}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }).replace(/^./, (c) => c.toUpperCase());
   const href = (mm: string) => `/app/financeiro/contas/${id}${mm === s.today.slice(0, 7) ? "" : `?m=${mm}`}`;
   return (
     <>
-      <div className="crumbs"><Link href="/app/financeiro/contas">← Contas</Link></div>
+      <div className="crumbs"><Link href="/app/financeiro/contas">Contas</Link></div>
       <div className="page-head">
         <div><h1>Extrato · {s.account.name}</h1><p>Tudo que entrou e saiu desta conta, com o saldo depois de cada movimento.</p></div>
         {can(t, "finance.manage") && <TransferDialog accounts={accounts} today={s.today} />}

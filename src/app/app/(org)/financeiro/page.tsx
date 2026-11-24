@@ -34,7 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       .filter(([, v]) => v) as [string, string][]);
     return `/app/financeiro${u.size ? `?${u}` : ""}`;
   };
-  const monthName = new Date(`${month}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
+  const monthName = new Date(`${month}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }).replace(/^./, (c) => c.toUpperCase());
   const accounts = balances.map((a) => ({ id: a.id, name: a.name }));
   // categorias que já existem nos lançamentos (ex.: criadas antes) continuam disponíveis
   const all = [...PAY_CATEGORIES, ...RECEIVE_CATEGORIES] as string[];
@@ -46,7 +46,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     const c = chips[key];
     return (
       <Link className={`chip ${tone} ${st === key ? "on" : ""}`} href={qs({ st: st === key ? undefined : key })} aria-pressed={st === key}>
-        <div className="k">{label}</div><div className="v">{formatBRL(c.v)}</div><div className="n">{c.n} lançamento(s){extra ? ` · ${extra}` : ""}</div>
+        <div className="k">{label}</div>
+        {dir ? <div className="v">{formatBRL(dir === "receber" ? c.in : c.out)}</div>
+          : c.in === 0n && c.out === 0n ? <div className="v">{formatBRL(0n)}</div>
+          : <div className="split">{c.in > 0n && <span className="in">+ {formatBRL(c.in)}</span>}{c.out > 0n && <span className="out">− {formatBRL(c.out)}</span>}</div>}
+        <div className="n">{c.n} lançamento(s){extra ? ` · ${extra}` : ""}</div>
       </Link>
     );
   };

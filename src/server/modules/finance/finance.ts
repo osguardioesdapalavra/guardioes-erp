@@ -486,10 +486,18 @@ export async function listEntries(actor: Actor, f: EntryFilter = {}) {
     const val = sql`case when e.direction = 'receber' then e.amount - e.fee else e.amount + e.fee end`;
     const [chips] = await tx.execute(sql`
       select
-        count(*) filter (where ${cond.vencidos})::int as vencidos_n, coalesce(sum(${val}) filter (where ${cond.vencidos}), 0)::text as vencidos_v,
-        count(*) filter (where ${cond.hoje})::int as hoje_n, coalesce(sum(${val}) filter (where ${cond.hoje}), 0)::text as hoje_v,
-        count(*) filter (where ${cond.avencer})::int as avencer_n, coalesce(sum(${val}) filter (where ${cond.avencer}), 0)::text as avencer_v,
-        count(*) filter (where ${cond.liquidados})::int as liquidados_n, coalesce(sum(${val}) filter (where ${cond.liquidados}), 0)::text as liquidados_v,
+        count(*) filter (where ${cond.vencidos})::int as vencidos_n,
+        coalesce(sum(${val}) filter (where ${cond.vencidos} and e.direction = 'receber'), 0)::text as vencidos_in,
+        coalesce(sum(${val}) filter (where ${cond.vencidos} and e.direction = 'pagar'), 0)::text as vencidos_out,
+        count(*) filter (where ${cond.hoje})::int as hoje_n,
+        coalesce(sum(${val}) filter (where ${cond.hoje} and e.direction = 'receber'), 0)::text as hoje_in,
+        coalesce(sum(${val}) filter (where ${cond.hoje} and e.direction = 'pagar'), 0)::text as hoje_out,
+        count(*) filter (where ${cond.avencer})::int as avencer_n,
+        coalesce(sum(${val}) filter (where ${cond.avencer} and e.direction = 'receber'), 0)::text as avencer_in,
+        coalesce(sum(${val}) filter (where ${cond.avencer} and e.direction = 'pagar'), 0)::text as avencer_out,
+        count(*) filter (where ${cond.liquidados})::int as liquidados_n,
+        coalesce(sum(${val}) filter (where ${cond.liquidados} and e.direction = 'receber'), 0)::text as liquidados_in,
+        coalesce(sum(${val}) filter (where ${cond.liquidados} and e.direction = 'pagar'), 0)::text as liquidados_out,
         count(*) filter (where ${cond.mes})::int as mes_n
       from erp.fin_entries e left join erp.orders o on o.id = e.order_id where ${baseWhere}`) as unknown as [Record<string, string | number>];
     const rows = await tx.execute(sql`
@@ -514,8 +522,9 @@ export async function listEntries(actor: Actor, f: EntryFilter = {}) {
       today, month, accounts: acc, categories: cats.map((c) => c.category),
       rows: rows.map((r) => ({ ...r, value: value(r) })),
       chips: {
-        vencidos: { n: Number(chips.vencidos_n), v: m("vencidos_v") }, hoje: { n: Number(chips.hoje_n), v: m("hoje_v") },
-        avencer: { n: Number(chips.avencer_n), v: m("avencer_v") }, liquidados: { n: Number(chips.liquidados_n), v: m("liquidados_v") },
+        ...Object.fromEntries((["vencidos", "hoje", "avencer", "liquidados"] as const).map((k) => [k, {
+          n: Number(chips[`${k}_n`]), in: m(`${k}_in`), out: m(`${k}_out`), v: m(`${k}_in`) + m(`${k}_out`) }])) as
+          Record<"vencidos" | "hoje" | "avencer" | "liquidados", { n: number; in: bigint; out: bigint; v: bigint }>,
         mes: { n: Number(chips.mes_n) },
       },
       totals: {

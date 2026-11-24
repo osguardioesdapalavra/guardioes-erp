@@ -45,18 +45,18 @@ export function EntriesTable({ rows, today, accounts, cats, forms, manage }: {
           const link = r.order_id ? `/app/pedidos/${r.order_id}` : r.purchase_id ? `/app/compras/${r.purchase_id}` : null;
           return (
             <tr key={r.id} className={sel.has(r.id) ? "selected" : undefined}>
-              {manage && <td>{r.status === "aberto" && <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Marcar ${r.description}`} />}</td>}
-              <td className="nowrap">{r.status === "liquidado" ? <>{ddmm(r.settled_on!)}<div className="muted small">venc. {ddmm(r.due_on)}</div></>
+              {manage && <td className="c-ck">{r.status === "aberto" && <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggle(r.id)} aria-label={`Marcar ${r.description}`} />}</td>}
+              <td className="nowrap c-date">{r.status === "liquidado" ? <>{ddmm(r.settled_on!)}<div className="muted small">venc. {ddmm(r.due_on)}</div></>
                 : <>{ddmm(r.due_on)}<div className="muted small">{r.due_on.slice(0, 4) !== today.slice(0, 4) ? r.due_on.slice(0, 4) : "vencimento"}</div></>}</td>
-              <td>{link ? <Link href={link}>{r.description}</Link> : r.description}
+              <td className="c-desc">{link ? <Link href={link}>{r.description}</Link> : r.description}
                 <div className="muted small">{r.category}{r.counterparty ? ` · ${r.counterparty}` : ""}</div></td>
-              <td>{r.account_name ?? <span className="muted">—</span>}
+              <td className="c-acc">{r.account_name ?? <span className="muted">—</span>}
                 {(r.payment_method || r.payment_detail) && <div className="muted small">{[r.payment_method, r.payment_detail].filter(Boolean).join(" · ")}</div>}</td>
-              <td className="num money" style={{ color: r.direction === "pagar" ? "var(--danger)" : "var(--ok)" }}>
+              <td className="num money c-val" style={{ color: r.direction === "pagar" ? "var(--danger)" : "var(--ok)" }}>
                 {r.direction === "pagar" ? "− " : "+ "}{brl(BigInt(r.value))}
                 {fee > 0n && <div className="muted small">{r.direction === "receber" ? `bruto ${brl(cents(r.amount))} · tarifa ${brl(fee)}` : `juros ${brl(fee)}`}</div>}</td>
-              <td><Situation r={r} today={today} /></td>
-              {manage && <td className="nowrap"><div className="row" style={{ gap: 6, flexWrap: "nowrap", justifyContent: "flex-end" }}>
+              <td className="c-st"><Situation r={r} today={today} /></td>
+              {manage && <td className="nowrap c-act"><div className="row" style={{ gap: 6, flexWrap: "nowrap", justifyContent: "flex-end" }}>
                 {r.status === "aberto" && <PayDialog id={r.id} direction={r.direction} description={r.description} today={today}
                   amount={(Number(r.value) / 100).toFixed(2)} amountLabel={brl(BigInt(r.value))} accounts={accounts} defaultAccountId={r.account_id} forms={forms} />}
                 <details className="row-menu">

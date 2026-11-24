@@ -56,6 +56,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByRole("button", { name: "+ Despesa" }).click();
   const dlg = page.locator("dialog[open]");
   await dlg.getByLabel("Descrição").fill("Energia elétrica");
+  await dlg.getByLabel("Categoria").selectOption("Outras despesas");
   await dlg.getByLabel("Valor (R$)").fill("180,00");
   await dlg.getByLabel("Já foi pago").check();
   await dlg.getByLabel("Forma de pagamento").selectOption("Pix");

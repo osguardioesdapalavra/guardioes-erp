@@ -339,7 +339,7 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 
 /* ---------- financeiro */
 .month-nav { display: flex; align-items: center; gap: 6px; }
-.month-nav b { min-width: 150px; text-align: center; text-transform: capitalize; font-size: 17px; }
+.month-nav b { min-width: 150px; text-align: center; font-size: 17px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
 .seg a { padding: 6px 14px; font-weight: 800; font-size: 13px; color: var(--text-2); text-decoration: none; }
 .seg a.on { background: var(--navy); color: #fff; }
@@ -365,7 +365,7 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .bulk-bar { position: sticky; bottom: 12px; z-index: 30; margin-top: 12px; background: var(--navy); color: #fff; border-radius: var(--radius); padding: 10px 14px;
   box-shadow: 0 12px 30px rgba(20, 27, 61, .3); }
 .bulk-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.bulk-form input, .bulk-form select { min-height: 36px; }
+.bulk-form input, .bulk-form select { min-height: 36px; width: auto; }
 .bulk-form .alert { flex-basis: 100%; }
 .fin-foot { display: flex; flex-wrap: wrap; gap: 18px; justify-content: flex-end; margin-top: 10px; font-weight: 800; }
 .acc-strip { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -374,3 +374,21 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .acc-card .v { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .acc-card.total { background: var(--navy); color: #fff; border-color: var(--navy); } .acc-card.total .k { color: #c9d1ff; }
 @media (max-width: 920px) { .chips { grid-template-columns: 1fr 1fr; } }
+
+.chip .split { display: flex; flex-direction: column; font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.35; }
+.chip .split .in { color: var(--ok); } .chip .split .out { color: var(--danger); }
+/* lista do financeiro no celular: cada lançamento vira um cartão */
+@media (max-width: 700px) {
+  .fin-table thead { display: none; }
+  .fin-table, .fin-table tbody { display: block; }
+  .fin-table tr { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "ck desc val" "ck date st" "ck acc act";
+    gap: 4px 10px; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+  .fin-table td { display: block; border: 0; padding: 0; }
+  .fin-table .c-ck { grid-area: ck; } .fin-table .c-desc { grid-area: desc; } .fin-table .c-val { grid-area: val; }
+  .fin-table .c-date { grid-area: date; } .fin-table .c-st { grid-area: st; justify-self: end; }
+  .fin-table .c-acc { grid-area: acc; } .fin-table .c-act { grid-area: act; }
+  .fin-table .c-date .muted { display: inline; margin-left: 6px; }
+  .fin-table .c-val { text-align: right; } .fin-table .c-val .small { white-space: normal; max-width: 150px; margin-left: auto; }
+  .fin-table .c-act .row { justify-content: flex-end; }
+  .table-wrap:has(.fin-table) { overflow: visible; }
+}

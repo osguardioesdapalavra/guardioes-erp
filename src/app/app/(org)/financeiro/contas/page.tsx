@@ -36,7 +36,7 @@ export default async function Page() {
   const total = balances.reduce((a, b) => a + b.balance, 0n);
   return (
     <>
-      <div className="crumbs"><Link href="/app/financeiro">← Financeiro</Link></div>
+      <div className="crumbs"><Link href="/app/financeiro">Financeiro</Link></div>
       <div className="page-head">
         <div><h1>Contas</h1><p>Onde o dinheiro está. Clique numa conta para ver o extrato com o saldo dia a dia.</p></div>
         {manage && <TransferDialog accounts={balances.map((a) => ({ id: a.id, name: a.name }))} today={todayIn(t.timezone)} />}
