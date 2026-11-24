@@ -12,6 +12,7 @@
  */
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { addDays } from "@/server/lib/dates";
 import type { Tx } from "@/server/db/client";
 import {
   itemComponents, items, orderEvents, orderItems, orders, presaleLots, stockReservations, units, users,
@@ -502,38 +503,69 @@ export async function getOrder(actor: Actor, orderId: string) {
   });
 }
 
-export async function listOrders(actor: Actor,
-  f: { status?: OrderStatus; kind?: "pre_venda" | "pronta_entrega"; lotId?: string; q?: string; paidMonth?: string } = {}) {
+export type OrderFilter = {
+  status?: OrderStatus; kind?: "pre_venda" | "pronta_entrega";
+  lotId?: string;                       // uuid do lote ou "sem" (pedidos fora de lote)
+  q?: string;
+  from?: string; to?: string;           // AAAA-MM-DD, inclusive, no fuso da empresa
+  dateBy?: "pedido" | "pagamento";      // qual data o período olha (padrão: do pedido)
+  paidMonth?: string;                   // atalho do painel (AAAA-MM) = período do mês pela data do pagamento
+};
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Condições do filtro (todas menos a situação, que os contadores dos botões precisam ignorar). */
+function orderWhere(f: OrderFilter, tz: string) {
+  const where = [];
+  let from = f.from && DAY.test(f.from) ? f.from : undefined;
+  let to = f.to && DAY.test(f.to) ? f.to : undefined;
+  let by = f.dateBy === "pagamento" ? "pagamento" : "pedido";
+  if (f.paidMonth && /^\d{4}-\d{2}$/.test(f.paidMonth)) {
+    const [y, m] = f.paidMonth.split("-").map(Number);
+    from = `${f.paidMonth}-01`;
+    to = `${f.paidMonth}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
+    by = "pagamento";
+  }
+  if (from || to) {
+    const col = by === "pagamento" ? orders.paidAt : orders.createdAt;
+    // pela data do pagamento: só os pagos, em qualquer situação de hoje, menos cancelado (o mesmo número do painel)
+    if (by === "pagamento") where.push(sql`${orders.paidAt} is not null and ${orders.status} <> 'cancelado'`);
+    if (from) where.push(sql`${col} >= (${from}::date)::timestamp at time zone ${tz}`);
+    if (to) where.push(sql`${col} < (${addDays(to, 1)}::date)::timestamp at time zone ${tz}`);
+  }
+  if (f.kind) where.push(eq(orders.kind, f.kind));
+  if (f.lotId === "sem") where.push(isNull(orders.lotId));
+  else if (f.lotId) where.push(eq(orders.lotId, f.lotId));
+  const q = f.q?.trim();
+  if (q) {
+    const n = Number(q.replace(/^p0*/i, ""));
+    where.push(or(ilike(orders.customerName, `%${q}%`), ilike(orders.customerEmail, `%${q}%`), ilike(orders.externalRef, `%${q}%`),
+      Number.isInteger(n) && n > 0 ? eq(orders.number, n) : undefined));
+  }
+  return where;
+}
+
+export async function listOrders(actor: Actor, f: OrderFilter = {}) {
   return runAs(actor, "sales.read", async (tx, ctx) => {
-    const where = [];
-    // "pagos no mês" (o mesmo número do painel): pela data do pagamento, em qualquer situação atual, menos cancelado
-    if (f.paidMonth && /^\d{4}-\d{2}$/.test(f.paidMonth)) {
-      where.push(sql`${orders.paidAt} is not null and ${orders.status} <> 'cancelado'
-        and to_char(${orders.paidAt} at time zone ${ctx.timezone}, 'YYYY-MM') = ${f.paidMonth}`);
-    }
+    const where = orderWhere(f, ctx.timezone);
     if (f.status) where.push(eq(orders.status, f.status));
-    if (f.kind) where.push(eq(orders.kind, f.kind));
-    if (f.lotId) where.push(eq(orders.lotId, f.lotId));
-    const q = f.q?.trim();
-    if (q) {
-      const n = Number(q.replace(/^p0*/i, ""));
-      where.push(or(ilike(orders.customerName, `%${q}%`), ilike(orders.customerEmail, `%${q}%`), ilike(orders.externalRef, `%${q}%`),
-        Number.isInteger(n) && n > 0 ? eq(orders.number, n) : undefined));
-    }
     return tx.select({
       order: orders,
       lotName: presaleLots.name,
       itemsCount: sql<number>`(select coalesce(sum(qty), 0)::int from erp.order_items oi where oi.order_id = orders.id)`,
     }).from(orders).leftJoin(presaleLots, eq(presaleLots.id, orders.lotId))
-      .where(where.length ? and(...where) : undefined).orderBy(desc(orders.number)).limit(200);
+      .where(where.length ? and(...where) : undefined).orderBy(desc(orders.number)).limit(500);
   });
 }
 
-/** Resumo por status para o topo da tela de pedidos. */
-export async function orderSummary(actor: Actor) {
-  return runAs(actor, "sales.read", async (tx) => tx.select({
-    status: orders.status, n: sql<number>`count(*)::int`, total: sql<string>`coalesce(sum(${orders.total}), 0)::text`,
-  }).from(orders).groupBy(orders.status));
+/** Quantos pedidos em cada situação, com os MESMOS filtros da lista (menos a situação): o botão diz o que vai mostrar. */
+export async function orderSummary(actor: Actor, f: OrderFilter = {}) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const where = orderWhere({ ...f, status: undefined }, ctx.timezone);
+    return tx.select({
+      status: orders.status, n: sql<number>`count(*)::int`, total: sql<string>`coalesce(sum(${orders.total}), 0)::text`,
+    }).from(orders).where(where.length ? and(...where) : undefined).groupBy(orders.status);
+  });
 }
 
 /**

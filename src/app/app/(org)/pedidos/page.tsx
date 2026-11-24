@@ -15,25 +15,41 @@ import { listItems } from "@/server/modules/catalog/catalog";
 
 export const metadata = { title: "Pedidos" };
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ status?: string; tipo?: string; lote?: string; q?: string; pagos?: string }> }) {
+type SP = { status?: string; tipo?: string; lote?: string; q?: string; pagos?: string; de?: string; ate?: string; por?: string };
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+export default async function Page({ searchParams }: { searchParams: Promise<SP> }) {
   const t = await requireTenant();
   if (!can(t, "sales.read")) return <NoAccess />;
   const sp = await searchParams;
   const status = (ORDER_STATUSES as readonly string[]).includes(sp.status ?? "") ? sp.status as OrderStatus : undefined;
   const kind = sp.tipo === "pre_venda" || sp.tipo === "pronta_entrega" ? sp.tipo : undefined;
-  const lotId = /^[0-9a-f-]{36}$/.test(sp.lote ?? "") ? sp.lote : undefined;
-  const paidMonth = /^\d{4}-\d{2}$/.test(sp.pagos ?? "") ? sp.pagos : undefined;
-  const monthLabel = paidMonth ? new Date(`${paidMonth}-15T12:00:00Z`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" }) : "";   // tudo em paralelo: cada ida ao banco conta
-  const [lots, rows, summary, demand, site, skus, sellable] = await Promise.all([
-    listLots(t), listOrders(t, { status, kind, lotId, q: sp.q, paidMonth }), orderSummary(t), productionDemand(t, { lotId }), getSiteSync(t),
+  const lote = sp.lote === "sem" || /^[0-9a-f-]{36}$/.test(sp.lote ?? "") ? sp.lote : undefined;
+  let de = DAY.test(sp.de ?? "") ? sp.de : undefined;
+  let ate = DAY.test(sp.ate ?? "") ? sp.ate : undefined;
+  let por: "pedido" | "pagamento" = sp.por === "pagamento" ? "pagamento" : "pedido";
+  if (/^\d{4}-\d{2}$/.test(sp.pagos ?? "")) {   // link antigo do painel ("Pagos no mês") = mês inteiro pela data do pagamento
+    const [y, m] = sp.pagos!.split("-").map(Number);
+    de = `${sp.pagos}-01`; ate = `${sp.pagos}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`; por = "pagamento";
+  }
+  const q = sp.q?.trim() || undefined;
+  const filter = { kind, lotId: lote, q, from: de, to: ate, dateBy: por };
+  const lotDemand = lote && lote !== "sem" ? lote : undefined;
+  const [lots, rows, summary, demand, site, skus, sellable] = await Promise.all([   // tudo em paralelo: cada ida ao banco conta
+    listLots(t), listOrders(t, { ...filter, status }), orderSummary(t, filter), productionDemand(t, { lotId: lotDemand }), getSiteSync(t),
     listChannelSkus(t), can(t, "catalog.read") ? listItems(t) : Promise.resolve([]),
   ]);
   const count = (s: OrderStatus) => summary.find((x) => x.status === s)?.n ?? 0;
+  const all = summary.reduce((a, x) => a + x.n, 0);
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: t.timezone });
   const qs = (p: Record<string, string | undefined>) => {
-    const u = new URLSearchParams(Object.entries({ status, tipo: kind, lote: lotId, q: sp.q, pagos: paidMonth, ...p }).filter(([, v]) => v) as [string, string][]);
+    const u = new URLSearchParams(Object.entries({ status, tipo: kind, lote, q, de, ate, por: de || ate ? por : undefined, ...p })
+      .filter(([, v]) => v) as [string, string][]);
     return `/app/pedidos${u.size ? `?${u}` : ""}`;
   };
+  const filtered = !!(kind || lote || q || de || ate);
+  const total = rows.reduce((a, r) => a + parseMoney(r.order.total), 0n);
+  const br = (d: string) => d.split("-").reverse().join("/");
   const manage = can(t, "sales.manage");
   return (
     <>
@@ -92,35 +108,38 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       <section className="card">
         <div className="card-head">
           <h2>Lista</h2>
-          <form className="row" action="/app/pedidos">
-            {status && <input type="hidden" name="status" value={status} />}
-            {kind && <input type="hidden" name="tipo" value={kind} />}
-            {lotId && <input type="hidden" name="lote" value={lotId} />}
-            {paidMonth && <input type="hidden" name="pagos" value={paidMonth} />}
-            <label className="sr-only" htmlFor="q">Buscar</label>
-            <input id="q" name="q" defaultValue={sp.q} placeholder="Nome, e-mail, nº ou GP-…" style={{ width: 220 }} />
-            <button className="btn btn-ghost btn-sm">Buscar</button>
-          </form>
+          <span className="muted small">{rows.length}{rows.length === 500 ? "+" : ""} pedido(s) · {formatBRL(total)}</span>
         </div>
-        {paidMonth && (
-          <div className="alert ok" style={{ marginBottom: 10 }}>
-            <b>Pagos em {monthLabel}: {rows.length} pedido(s), {formatBRL(rows.reduce((a, r) => a + parseMoney(r.order.total), 0n))}</b>
-            {" "}— o mesmo número do painel: conta pela data do pagamento, em qualquer situação atual (pago, separado, enviado, entregue).
-            Os botões abaixo mostram a situação de hoje, de qualquer mês. <Link href={qs({ pagos: undefined })}>Tirar este filtro</Link>
-          </div>
+        <form className="row filters" action="/app/pedidos" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 10, marginBottom: 10 }}>
+          {status && <input type="hidden" name="status" value={status} />}
+          <div className="field" style={{ margin: 0 }}><label htmlFor="q">Buscar</label>
+            <input id="q" name="q" defaultValue={q} placeholder="Nome, e-mail, nº ou GP-…" style={{ width: 200 }} /></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="de">De</label><input id="de" name="de" type="date" defaultValue={de} /></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="ate">Até</label><input id="ate" name="ate" type="date" defaultValue={ate} /></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="por">Pela data</label>
+            <select id="por" name="por" defaultValue={por}><option value="pedido">do pedido</option><option value="pagamento">do pagamento</option></select></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="lote">Lote</label>
+            <select id="lote" name="lote" defaultValue={lote ?? ""}><option value="">Todos</option>
+              {lots.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="sem">Sem lote</option></select></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="tipo">Tipo</label>
+            <select id="tipo" name="tipo" defaultValue={kind ?? ""}><option value="">Todos</option>
+              <option value="pre_venda">Pré-venda</option><option value="pronta_entrega">Pronta entrega</option></select></div>
+          <button className="btn btn-primary btn-sm">Filtrar</button>
+          {(filtered || status) && <Link className="btn btn-ghost btn-sm" href="/app/pedidos">Limpar filtros</Link>}
+        </form>
+        {(de || ate) && por === "pagamento" && (
+          <p className="muted small" style={{ marginTop: 0 }}>Pela data do pagamento: entram os pedidos pagos{de ? ` desde ${br(de)}` : ""}{ate ? ` até ${br(ate)}` : ""},
+            em qualquer situação de hoje (pago, separado, enviado, entregue). É o mesmo número do painel.</p>
         )}
         <div className="row" style={{ flexWrap: "wrap", marginBottom: 10 }}>
-          <Link className={`btn btn-sm ${!status ? "btn-primary" : "btn-ghost"}`} href={qs({ status: undefined })}>Todos</Link>
+          <Link className={`btn btn-sm ${!status ? "btn-primary" : "btn-ghost"}`} href={qs({ status: undefined })}>Todos ({all})</Link>
           {ORDER_STATUSES.map((s) => (
             <Link key={s} className={`btn btn-sm ${status === s ? "btn-primary" : "btn-ghost"}`} href={qs({ status: s })}>{STATUS_LABEL[s]} ({count(s)})</Link>
           ))}
-          <span className="muted small">|</span>
-          <Link className={`btn btn-sm ${kind === "pre_venda" ? "btn-primary" : "btn-ghost"}`} href={qs({ tipo: kind === "pre_venda" ? undefined : "pre_venda" })}>Pré-venda</Link>
-          <Link className={`btn btn-sm ${kind === "pronta_entrega" ? "btn-primary" : "btn-ghost"}`} href={qs({ tipo: kind === "pronta_entrega" ? undefined : "pronta_entrega" })}>Pronta entrega</Link>
         </div>
         {rows.length === 0 ? (
-          <div className="empty"><h3>Nenhum pedido {status || kind || sp.q ? "com esse filtro" : "ainda"}</h3>
-            {manage && !status && !sp.q && <p><Link className="btn btn-accent" href="/app/pedidos/novo">Criar o primeiro pedido</Link></p>}</div>
+          <div className="empty"><h3>Nenhum pedido {status || filtered ? "com esse filtro" : "ainda"}</h3>
+            {manage && !status && !filtered && <p><Link className="btn btn-accent" href="/app/pedidos/novo">Criar o primeiro pedido</Link></p>}</div>
         ) : (
           <div className="table-wrap"><table>
             <thead><tr><th>Nº</th><th>Cliente</th><th>Tipo</th><th>Itens</th><th>Total</th><th>Status</th><th>Data</th></tr></thead>
@@ -132,7 +151,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 <td>{itemsCount}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
                 <td><span className={`badge ${STATUS_TONE[o.status]}`}>{STATUS_LABEL[o.status]}</span></td>
-                <td>{fmt.format(o.createdAt)}</td>
+                <td>{fmt.format(o.createdAt)}{o.paidAt && <div className="muted small">pago {fmt.format(o.paidAt)}</div>}</td>
               </tr>
             ))}</tbody>
           </table></div>
