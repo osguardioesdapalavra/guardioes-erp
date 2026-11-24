@@ -28,4 +28,3 @@ grant select, insert on erp.print_job_filaments to erp_app;
 -- bandejas já lançadas: uma linha com o filamento único
 insert into erp.print_job_filaments (org_id, job_id, filament_item_id, grams, unit_cost, cost)
 select org_id, id, filament_item_id, grams, filament_unit_cost, filament_cost from erp.print_jobs where grams > 0;
-

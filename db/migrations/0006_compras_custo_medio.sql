@@ -171,4 +171,3 @@ create policy tenant_all on erp.supplier_item_codes for all
 grant select, insert, update on erp.suppliers, erp.purchases, erp.supplier_item_codes to erp_app;
 grant delete on erp.purchases to erp_app;   -- só rascunho é descartável (regra na aplicação)
 grant select, insert, update, delete on erp.purchase_items, erp.purchase_freight_docs to erp_app;
-

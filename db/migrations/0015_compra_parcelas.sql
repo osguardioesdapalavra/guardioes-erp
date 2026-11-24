@@ -13,4 +13,3 @@ comment on column erp.purchases.payment_hint is 'forma de pagamento declarada na
 
 drop index erp.fin_entries_purchase_unique;
 create index fin_entries_purchase_idx on erp.fin_entries(org_id, purchase_id) where purchase_id is not null;
-

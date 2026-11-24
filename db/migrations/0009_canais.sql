@@ -3,4 +3,3 @@
 alter type erp.order_channel add value if not exists 'shopee' after 'mercado_livre';
 alter type erp.order_channel add value if not exists 'tiktok' after 'shopee';
 alter type erp.order_channel add value if not exists 'ponto_venda' after 'tiktok';
-

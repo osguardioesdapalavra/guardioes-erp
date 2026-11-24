@@ -305,4 +305,3 @@ grant delete on erp.memberships, erp.sessions, erp.idempotency_keys to erp_app;
 revoke update, delete on erp.audit_log from erp_app;
 grant usage on all sequences in schema erp to erp_app;
 grant execute on all functions in schema erp to erp_app;
-

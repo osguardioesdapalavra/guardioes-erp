@@ -173,4 +173,3 @@ create policy tenant_all on erp.pack_job_inputs   for all using (org_id = erp.cu
 grant select, insert, update on erp.production_params, erp.printers, erp.print_jobs, erp.pack_jobs to erp_app;
 grant select, insert, update, delete on erp.print_profiles to erp_app;
 grant select, insert on erp.pack_job_inputs to erp_app;
-

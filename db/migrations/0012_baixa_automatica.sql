@@ -9,4 +9,3 @@ comment on column erp.fin_entries.auto_settle is 'liquida sozinho no vencimento 
 update erp.fin_entries e set auto_settle = true
   from erp.fin_accounts a, erp.orders o
  where a.id = e.account_id and o.id = e.order_id and e.status = 'aberto' and a.kind = 'marketplace' and o.paid_at is not null;
-

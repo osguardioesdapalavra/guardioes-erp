@@ -15,4 +15,3 @@ create index item_components_comp_idx  on erp.item_components(org_id, component_
 create index stock_balances_unit_idx   on erp.stock_balances(org_id, unit_id);
 create index stock_movements_unit_idx  on erp.stock_movements(org_id, unit_id);
 create index stock_reservations_unit_idx on erp.stock_reservations(org_id, unit_id);
-

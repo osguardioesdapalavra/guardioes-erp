@@ -33,4 +33,3 @@ begin
 end
 $$;
 -- deixa de ser SECURITY DEFINER: roda com os privilégios (e a RLS) de quem chama
-

@@ -144,4 +144,3 @@ grant select, insert, update on erp.org_counters, erp.presale_lots, erp.orders t
 grant select, insert, update, delete on erp.order_items to erp_app;
 grant select, insert on erp.order_events to erp_app;
 grant usage on all sequences in schema erp to erp_app;
-

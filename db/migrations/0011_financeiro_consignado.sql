@@ -152,4 +152,3 @@ create policy tenant_all on erp.consignment_settlements      for all using (org_
 create policy tenant_all on erp.consignment_settlement_lines for all using (org_id = erp.current_org_id()) with check (org_id = erp.current_org_id());
 grant select, insert, update on erp.fin_accounts, erp.fin_entries, erp.consignment_points, erp.consignment_settlements to erp_app;
 grant select, insert on erp.consignment_settlement_lines to erp_app;
-

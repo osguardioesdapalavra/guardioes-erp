@@ -14,4 +14,3 @@ alter table erp.print_jobs drop constraint print_jobs_check2;
 alter table erp.print_jobs add constraint print_jobs_unit_cost check
   ((purpose = 'teste' and unit_cost is null) or (purpose = 'producao' and (good = 0) = (unit_cost is null)));
 comment on column erp.print_jobs.purpose is 'producao: peças boas entram no estoque com o custo; teste: só consome filamento (custo de desenvolvimento)';
-

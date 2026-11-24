@@ -42,4 +42,3 @@ alter table erp.site_sync enable row level security;
 alter table erp.site_sync force row level security;
 create policy tenant_all on erp.site_sync for all using (org_id = erp.current_org_id()) with check (org_id = erp.current_org_id());
 grant select, insert, update on erp.site_sync to erp_app;
-

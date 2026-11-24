@@ -142,4 +142,3 @@ grant select, insert, update on erp.items, erp.stock_balances, erp.stock_reserva
 grant select, insert, delete on erp.item_components to erp_app;
 grant select, insert on erp.stock_movements to erp_app;
 grant usage on all sequences in schema erp to erp_app;
-

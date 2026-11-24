@@ -16,4 +16,3 @@ alter table erp.channel_skus enable row level security;
 alter table erp.channel_skus force row level security;
 create policy tenant_all on erp.channel_skus for all using (org_id = erp.current_org_id()) with check (org_id = erp.current_org_id());
 grant select, insert, update, delete on erp.channel_skus to erp_app;
-
