@@ -52,9 +52,9 @@ export default async function Painel() {
       href: "/app/pedidos?status=pronto", cta: "Ver" });
   }
   if (fin?.recLateN) alerts.push({ tone: "danger", title: `${fin.recLateN} recebimento(s) vencido(s)`, text: `${formatBRL(fin.recLate)} para cobrar ou dar baixa.`,
-    href: "/app/financeiro", cta: "Ver" });
+    href: "/app/financeiro?st=vencidos&d=receber", cta: "Ver" });
   if (fin?.payLateN) alerts.push({ tone: "danger", title: `${fin.payLateN} conta(s) a pagar vencida(s)`, text: `${formatBRL(fin.payLate)} em aberto.`,
-    href: "/app/financeiro?v=pagar", cta: "Ver" });
+    href: "/app/financeiro?st=vencidos&d=pagar", cta: "Ver" });
   if (d.stock?.low) alerts.push({ tone: "danger", title: `${d.stock.low} item(ns) abaixo do estoque mínimo`, text: "Repor antes que trave a produção ou a separação.",
     href: "/app/estoque?baixo=1", cta: "Ver" });
   if (d.purchases?.drafts) alerts.push({ tone: "warn", title: `${d.purchases.drafts} nota(s) de compra em rascunho`, text: "Ligar os itens e lançar para atualizar estoque e custo.",

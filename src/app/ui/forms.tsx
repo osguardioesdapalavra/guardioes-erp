@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useActionState, useContext, useEffect, useRef, useTransition } from "react";
+import { createContext, useActionState, useContext, useEffect, useId, useRef, useTransition } from "react";
 import type { FormState } from "@/server/web/form";
 
 type Action = (state: FormState, f: FormData) => Promise<FormState>;
@@ -13,13 +13,17 @@ const Pending = createContext(false);
  * no React 19 o form nativo é limpo depois de cada envio, e a pessoa perderia o que
  * digitou quando a validação recusa um campo. Só limpa quando resetOnOk e deu certo.
  */
-export function ActionForm({ action, children, className = "form", resetOnOk = false, confirm, ...rest }: {
+export function ActionForm({ action, children, className = "form", resetOnOk = false, confirm, onOk, ...rest }: {
   action: Action; children: React.ReactNode; className?: string; resetOnOk?: boolean; confirm?: string;
+  onOk?: () => void;   // chamado depois de cada envio que deu certo (ex.: fechar a janela)
 } & Omit<React.FormHTMLAttributes<HTMLFormElement>, "action" | "onSubmit">) {
   const [state, dispatch] = useActionState(action, undefined);
   const [pending, startTransition] = useTransition();
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => { if (state?.ok && resetOnOk) ref.current?.reset(); }, [state, resetOnOk]);
+  const okRef = useRef(onOk);
+  useEffect(() => { okRef.current = onOk; });
+  useEffect(() => { if (state?.ok) okRef.current?.(); }, [state]);
   useEffect(() => {
     if (!state?.fields) return;
     const first = Object.keys(state.fields)[0];
@@ -49,7 +53,9 @@ export function Field({ name, label, help, required, children, ...input }: {
 } & React.InputHTMLAttributes<HTMLInputElement>) {
   const errors = useContext(FieldErrors);
   const err = errors[name];
-  const id = `f-${name}`;
+  const uid = useId();
+  // id único: duas janelas abertas na mesma página podem ter o mesmo campo (ex.: "amount")
+  const id = children ? `f-${name}` : `f-${name}-${uid.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <div className="field">
       <label htmlFor={id}>{label}{required && <span aria-hidden> *</span>}</label>

@@ -182,33 +182,45 @@ export const entrySchema = z.object({
   counterparty: z.string().trim().max(160).optional().transform((v) => v || null),
   amount: money("Valor"),
   dueOn: dateStr,
-  repeatMonths: z.coerce.number().int().min(1).max(24).default(1),   // despesa fixa: repete todo mês
+  repeatMonths: z.coerce.number().int().min(1).max(24).default(1),   // despesa fixa: repete o MESMO valor todo mês
+  installments: z.coerce.number().int().min(1, "Mínimo 1 parcela.").max(48, "Até 48 parcelas.").default(1),   // divide o valor em N meses
   settleNow: z.boolean().default(false),
   accountId: z.union([z.literal(""), z.uuid()]).optional().transform((v) => v || null),
+  paymentMethod: z.union([z.literal(""), z.enum(PAYMENT_FORMS)]).optional().transform((v) => v || null),
+  paymentDetail: z.string().trim().max(120, "Detalhe: até 120 caracteres.").optional().transform((v) => v || null),
   notes: z.string().trim().max(500).optional().transform((v) => v || null),
 });
 
+/** Mesmo dia em outro mês (31/01 + 1 mês = 28/02). */
+function plusMonths(day: string, i: number) {
+  const [y, mo, da] = day.split("-").map(Number);
+  const due = new Date(Date.UTC(y, mo - 1 + i, 1));
+  const last = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${due.getUTCFullYear()}-${String(due.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(da, last)).padStart(2, "0")}`;
+}
+
 export async function createEntry(actor: Actor, input: z.input<typeof entrySchema>) {
   const d = parseOrThrow(entrySchema, input);
+  if (d.repeatMonths > 1 && d.installments > 1) throw new DomainError("validation", "Escolha parcelado OU repetir todo mês, não os dois.");
+  const n = Math.max(d.repeatMonths, d.installments);
   if (d.settleNow && !d.accountId) throw new DomainError("validation", "Escolha a conta.", { accountId: "Escolha a conta." });
-  if (d.settleNow && d.repeatMonths > 1) throw new DomainError("validation", "Lançamento repetido não pode nascer pago (só o primeiro).");
+  if (d.settleNow && n > 1) throw new DomainError("validation", "Lançamento em várias vezes não pode nascer pago: lance e dê baixa na primeira.");
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     await accountsTx(tx, ctx.orgId);
-    const rows = Array.from({ length: d.repeatMonths }, (_, i) => {
-      const [y, mo, da] = d.dueOn.split("-").map(Number);
-      const due = new Date(Date.UTC(y, mo - 1 + i, 1));
-      const last = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth() + 1, 0)).getUTCDate();
-      const dueOn = `${due.getUTCFullYear()}-${String(due.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(da, last)).padStart(2, "0")}`;
-      return {
-        orgId: ctx.orgId, direction: d.direction, status: d.settleNow ? "liquidado" as const : "aberto" as const,
-        description: d.repeatMonths > 1 ? `${d.description} (${i + 1}/${d.repeatMonths})` : d.description,
-        category: d.category, counterparty: d.counterparty, amount: toDecimalString(d.amount), dueOn,
-        settledOn: d.settleNow ? d.dueOn : null, accountId: d.settleNow ? d.accountId : null, notes: d.notes, createdBy: ctx.userId,
-      };
-    });
+    // parcelado: divide em centavos; a diferença do arredondamento vai na primeira parcela
+    const each = d.installments > 1 ? d.amount / BigInt(d.installments) : d.amount;
+    const first = d.installments > 1 ? d.amount - each * BigInt(d.installments - 1) : d.amount;
+    const rows = Array.from({ length: n }, (_, i) => ({
+      orgId: ctx.orgId, direction: d.direction, status: d.settleNow ? "liquidado" as const : "aberto" as const,
+      description: n > 1 ? `${d.description} (${i + 1}/${n})` : d.description,
+      category: d.category, counterparty: d.counterparty, amount: toDecimalString(i === 0 ? first : each), dueOn: plusMonths(d.dueOn, i),
+      settledOn: d.settleNow ? d.dueOn : null, accountId: d.settleNow ? d.accountId : null, notes: d.notes, createdBy: ctx.userId,
+      paymentMethod: d.settleNow ? d.paymentMethod : null, paymentDetail: d.settleNow ? d.paymentDetail : null,
+    }));
+    if (d.settleNow && d.dueOn > todayIn(ctx.timezone)) throw new DomainError("validation", "Pago no futuro? Use a data de hoje ou anterior.", { dueOn: "Data no futuro." });
     const saved = await tx.insert(finEntries).values(rows).returning();
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "fin.entry.created", entityType: "fin_entry", entityId: saved[0].id,
-      data: { direction: d.direction, amount: toDecimalString(d.amount), repeat: d.repeatMonths }, ip: actor.ip });
+      data: { direction: d.direction, amount: toDecimalString(d.amount), repeat: d.repeatMonths, installments: d.installments }, ip: actor.ip });
     return saved;
   });
 }
@@ -268,6 +280,7 @@ export async function reopenEntry(actor: Actor, id: string) {
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     const [r] = await tx.select().from(finEntries).where(eq(finEntries.id, id)).for("update");
     if (!r || r.status !== "liquidado") throw new DomainError("invalid_state", "Só dá para desfazer a baixa de um lançamento liquidado.");
+    if (r.transferId) throw new DomainError("invalid_state", "É uma transferência entre contas: cancele a transferência.");
     // desfaz também o desconto dado na baixa (volta ao valor original anotado)
     const disc = /\s*(?:· )?Desconto de [\d.,]+ \(valor original ([\d.,]+)\)/.exec(r.notes ?? "");
     const amount = disc ? disc[1].replace(",", ".") : r.amount;
@@ -293,9 +306,13 @@ export async function cancelEntry(actor: Actor, id: string) {
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     const [r] = await tx.select().from(finEntries).where(eq(finEntries.id, id)).for("update");
     if (!r) throw new DomainError("not_found", "Lançamento não encontrado.");
-    if (r.orderId || r.purchaseId) throw new DomainError("invalid_state", "Este lançamento vem de um pedido ou compra: cancele lá.");
     if (r.status === "cancelado") return;
-    await tx.update(finEntries).set({ status: "cancelado", canceledAt: new Date() }).where(eq(finEntries.id, id));
+    if (r.transferId) {   // transferência: as duas pontas juntas
+      await tx.update(finEntries).set({ status: "cancelado", canceledAt: new Date() }).where(eq(finEntries.transferId, r.transferId));
+    } else {
+      if (r.orderId || r.purchaseId) throw new DomainError("invalid_state", "Este lançamento vem de um pedido ou compra: cancele lá.");
+      await tx.update(finEntries).set({ status: "cancelado", canceledAt: new Date() }).where(eq(finEntries.id, id));
+    }
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "fin.entry.canceled", entityType: "fin_entry", entityId: id, ip: actor.ip });
   });
 }
@@ -326,5 +343,242 @@ export async function saveAccount(actor: Actor, id: string | null, input: z.inpu
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: id ? "fin.account.updated" : "fin.account.created", entityType: "fin_account",
       entityId: a.id, data: values, ip: actor.ip });
     return a;
+  });
+}
+
+// ---------------------------------------------------------------- edição
+
+export const updateSchema = z.object({
+  description: z.string().trim().min(2, "Descreva o lançamento.").max(200),
+  category: z.string().trim().min(2, "Escolha a categoria.").max(60),
+  counterparty: z.string().trim().max(160).optional().transform((v) => v || null),
+  amount: z.union([z.string(), z.number()]).optional(),       // só em aberto e que não venha de pedido
+  dueOn: dateStr,
+  notes: z.string().trim().max(500).optional().transform((v) => v || null),
+  // só para liquidado
+  settledOn: z.union([z.literal(""), dateStr]).optional().transform((v) => v || null),
+  accountId: z.union([z.literal(""), z.uuid()]).optional().transform((v) => v || null),
+  paymentMethod: z.union([z.literal(""), z.enum(PAYMENT_FORMS)]).optional().transform((v) => v || null),
+  paymentDetail: z.string().trim().max(120, "Detalhe: até 120 caracteres.").optional().transform((v) => v || null),
+});
+
+/** Edita um lançamento. O que já foi pago muda data/conta/forma; o valor só muda em aberto (para pago: desfazer a baixa). */
+export async function updateEntry(actor: Actor, id: string, input: z.input<typeof updateSchema>) {
+  const d = parseOrThrow(updateSchema, input);
+  return runAs(actor, "finance.manage", async (tx, ctx) => {
+    const [r] = await tx.select().from(finEntries).where(eq(finEntries.id, id)).for("update");
+    if (!r) throw new DomainError("not_found", "Lançamento não encontrado.");
+    if (r.status === "cancelado") throw new DomainError("invalid_state", "Lançamento cancelado não se edita.");
+    if (r.transferId) throw new DomainError("invalid_state", "Transferência: cancele e faça de novo.");
+    const set: Partial<typeof finEntries.$inferInsert> = {
+      description: d.description, category: d.category, counterparty: d.counterparty, notes: d.notes, dueOn: d.dueOn, updatedAt: new Date(),
+    };
+    const amountTxt = d.amount === undefined ? "" : String(d.amount).trim();
+    if (amountTxt) {
+      let v: bigint;
+      try { v = parseMoney(amountTxt); } catch { v = 0n; }
+      if (v <= 0n) throw new DomainError("validation", "Valor inválido.", { amount: "Valor maior que zero." });
+      if (toDecimalString(v) !== r.amount) {
+        if (r.status !== "aberto") throw new DomainError("invalid_state", "Para mudar o valor de algo já pago, desfaça a baixa primeiro.", { amount: "Desfaça a baixa antes." });
+        if (r.orderId) throw new DomainError("invalid_state", "O valor vem do pedido: ajuste no pedido.", { amount: "Vem do pedido." });
+        if (v < parseMoney(r.fee)) throw new DomainError("validation", "Valor menor que a tarifa.", { amount: "Menor que a tarifa." });
+        set.amount = toDecimalString(v);
+      }
+    }
+    if (r.status === "liquidado") {
+      if (!d.settledOn) throw new DomainError("validation", "Informe a data do pagamento.", { settledOn: "Obrigatório." });
+      if (d.settledOn > todayIn(ctx.timezone)) throw new DomainError("validation", "A data não pode ser no futuro.", { settledOn: "No futuro." });
+      if (!d.accountId) throw new DomainError("validation", "Escolha a conta.", { accountId: "Escolha a conta." });
+      Object.assign(set, { settledOn: d.settledOn, accountId: d.accountId, paymentMethod: d.paymentMethod, paymentDetail: d.paymentDetail });
+    }
+    await tx.update(finEntries).set(set).where(eq(finEntries.id, id));
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "fin.entry.updated", entityType: "fin_entry", entityId: id,
+      data: { before: { description: r.description, category: r.category, amount: r.amount, dueOn: r.dueOn, settledOn: r.settledOn, accountId: r.accountId },
+        after: set }, ip: actor.ip });
+  });
+}
+
+// ---------------------------------------------------------------- transferência entre contas
+
+export const TRANSFER_CATEGORY = "Transferência entre contas";
+
+export const transferSchema = z.object({
+  fromId: z.uuid("Escolha a conta de origem."),
+  toId: z.uuid("Escolha a conta de destino."),
+  amount: money("Valor"),
+  on: dateStr,
+  notes: z.string().trim().max(200).optional().transform((v) => v || null),
+});
+
+/** Ex.: saque do Mercado Pago para o Banco. Duas pontas liquidadas, ligadas pelo transfer_id. */
+export async function createTransfer(actor: Actor, input: z.input<typeof transferSchema>) {
+  const d = parseOrThrow(transferSchema, input);
+  if (d.fromId === d.toId) throw new DomainError("validation", "Origem e destino são a mesma conta.", { toId: "Escolha outra conta." });
+  return runAs(actor, "finance.manage", async (tx, ctx) => {
+    if (d.on > todayIn(ctx.timezone)) throw new DomainError("validation", "A data não pode ser no futuro.", { on: "No futuro." });
+    const acc = await accountsTx(tx, ctx.orgId);
+    const from = acc.find((a) => a.id === d.fromId), to = acc.find((a) => a.id === d.toId);
+    if (!from || !to) throw new DomainError("not_found", "Conta não encontrada.");
+    const [{ id: transferId }] = await tx.execute(sql`select gen_random_uuid() as id`) as unknown as [{ id: string }];
+    const base = { orgId: ctx.orgId, status: "liquidado" as const, category: TRANSFER_CATEGORY, amount: toDecimalString(d.amount),
+      dueOn: d.on, settledOn: d.on, notes: d.notes, createdBy: ctx.userId, transferId, paymentMethod: "Transferência" };
+    await tx.insert(finEntries).values([
+      { ...base, direction: "pagar" as const, description: `Transferência para ${to.name}`, accountId: from.id, counterparty: to.name },
+      { ...base, direction: "receber" as const, description: `Transferência de ${from.name}`, accountId: to.id, counterparty: from.name },
+    ]);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "fin.transfer.created", entityType: "fin_entry", entityId: transferId,
+      data: { from: from.name, to: to.name, amount: toDecimalString(d.amount), on: d.on }, ip: actor.ip });
+    return transferId;
+  });
+}
+
+// ---------------------------------------------------------------- lista por mês (tela principal)
+
+export type EntryStatusFilter = "vencidos" | "hoje" | "avencer" | "liquidados";
+export type EntryFilter = {
+  month?: string;                       // AAAA-MM (padrão: mês atual)
+  dir?: "receber" | "pagar";
+  st?: EntryStatusFilter;
+  q?: string; category?: string; accountId?: string;
+};
+
+const monthBounds = (m: string) => {
+  const [y, mo] = m.split("-").map(Number);
+  const last = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  return { start: `${m}-01`, end: `${m}-${String(last).padStart(2, "0")}` };
+};
+
+/**
+ * Lançamentos do mês: em aberto pela data de VENCIMENTO, pagos/recebidos pela data do PAGAMENTO.
+ * Os "Vencidos" pegam qualquer mês (conta atrasada não some ao virar o mês). Transferências ficam só no extrato.
+ * Os totalizadores usam os mesmos filtros (menos a situação) e servem de filtro.
+ */
+export async function listEntries(actor: Actor, f: EntryFilter = {}) {
+  return runAs(actor, "finance.read", async (tx, ctx) => {
+    const acc = await syncFromOperations(tx, ctx);
+    const today = todayIn(ctx.timezone);
+    const month = f.month && /^\d{4}-\d{2}$/.test(f.month) ? f.month : today.slice(0, 7);
+    const { start, end } = monthBounds(month);
+    const base = [sql`e.status <> 'cancelado'`, sql`e.transfer_id is null`];
+    if (f.dir) base.push(sql`e.direction = ${f.dir}::erp.fin_direction`);
+    if (f.category) base.push(sql`e.category = ${f.category}`);
+    if (f.accountId) base.push(sql`e.account_id = ${f.accountId}::uuid`);
+    const q = f.q?.trim();
+    if (q) {
+      const like = `%${q}%`;
+      const n = Number(q.replace(/^p0*/i, ""));
+      base.push(sql`(e.description ilike ${like} or e.counterparty ilike ${like} or e.notes ilike ${like} or e.payment_detail ilike ${like}
+        ${Number.isInteger(n) && n > 0 ? sql`or o.number = ${n}` : sql``})`);
+    }
+    const cond = {
+      vencidos: sql`e.status = 'aberto' and e.due_on < ${today}::date`,
+      hoje: sql`e.status = 'aberto' and e.due_on = ${today}::date`,
+      avencer: sql`e.status = 'aberto' and e.due_on > ${today}::date and e.due_on between ${start}::date and ${end}::date`,
+      liquidados: sql`e.status = 'liquidado' and e.settled_on between ${start}::date and ${end}::date`,
+      mes: sql`((e.status = 'aberto' and e.due_on between ${start}::date and ${end}::date)
+             or (e.status = 'liquidado' and e.settled_on between ${start}::date and ${end}::date))`,
+    };
+    // busca sem situação escolhida procura em todos os meses ("onde está aquele lançamento?")
+    const scope = f.st ? cond[f.st] : q ? sql`true` : cond.mes;
+    const where = sql.join([...base, scope], sql` and `);
+    const baseWhere = sql.join(base, sql` and `);
+    // valor que conta: a receber = líquido (bruto − tarifa); a pagar = bruto + juros
+    const val = sql`case when e.direction = 'receber' then e.amount - e.fee else e.amount + e.fee end`;
+    const [chips] = await tx.execute(sql`
+      select
+        count(*) filter (where ${cond.vencidos})::int as vencidos_n, coalesce(sum(${val}) filter (where ${cond.vencidos}), 0)::text as vencidos_v,
+        count(*) filter (where ${cond.hoje})::int as hoje_n, coalesce(sum(${val}) filter (where ${cond.hoje}), 0)::text as hoje_v,
+        count(*) filter (where ${cond.avencer})::int as avencer_n, coalesce(sum(${val}) filter (where ${cond.avencer}), 0)::text as avencer_v,
+        count(*) filter (where ${cond.liquidados})::int as liquidados_n, coalesce(sum(${val}) filter (where ${cond.liquidados}), 0)::text as liquidados_v,
+        count(*) filter (where ${cond.mes})::int as mes_n
+      from erp.fin_entries e left join erp.orders o on o.id = e.order_id where ${baseWhere}`) as unknown as [Record<string, string | number>];
+    const rows = await tx.execute(sql`
+      select e.id, e.direction::text as direction, e.status::text as status, e.description, e.category, e.counterparty,
+             e.amount::text as amount, e.fee::text as fee, e.due_on::text as due_on, e.settled_on::text as settled_on,
+             e.account_id, a.name as account_name, e.order_id, e.purchase_id, e.notes, e.payment_method, e.payment_detail, e.auto_settle,
+             o.number as order_number
+        from erp.fin_entries e
+        left join erp.fin_accounts a on a.id = e.account_id
+        left join erp.orders o on o.id = e.order_id
+       where ${where}
+       order by (e.status = 'liquidado'), coalesce(case when e.status = 'liquidado' then e.settled_on end, e.due_on), e.created_at
+       limit 1000`) as unknown as {
+      id: string; direction: "receber" | "pagar"; status: "aberto" | "liquidado"; description: string; category: string; counterparty: string | null;
+      amount: string; fee: string; due_on: string; settled_on: string | null; account_id: string | null; account_name: string | null;
+      order_id: string | null; purchase_id: string | null; notes: string | null; payment_method: string | null; payment_detail: string | null;
+      auto_settle: boolean; order_number: number | null }[];
+    const cats = await tx.execute(sql`select distinct category from erp.fin_entries where status <> 'cancelado' and transfer_id is null order by 1`) as unknown as { category: string }[];
+    const value = (r: (typeof rows)[number]) => r.direction === "receber" ? parseMoney(r.amount) - parseMoney(r.fee) : parseMoney(r.amount) + parseMoney(r.fee);
+    const m = (k: string) => parseMoney(String(chips[k]));
+    return {
+      today, month, accounts: acc, categories: cats.map((c) => c.category),
+      rows: rows.map((r) => ({ ...r, value: value(r) })),
+      chips: {
+        vencidos: { n: Number(chips.vencidos_n), v: m("vencidos_v") }, hoje: { n: Number(chips.hoje_n), v: m("hoje_v") },
+        avencer: { n: Number(chips.avencer_n), v: m("avencer_v") }, liquidados: { n: Number(chips.liquidados_n), v: m("liquidados_v") },
+        mes: { n: Number(chips.mes_n) },
+      },
+      totals: {
+        in: rows.filter((r) => r.direction === "receber").reduce((a, r) => a + value(r), 0n),
+        out: rows.filter((r) => r.direction === "pagar").reduce((a, r) => a + value(r), 0n),
+      },
+    };
+  });
+}
+
+/** Saldo de cada conta (inicial + tudo que foi baixado nela, inclusive transferências). */
+export async function accountBalances(actor: Actor) {
+  return runAs(actor, "finance.read", async (tx, ctx) => {
+    const acc = await accountsTx(tx, ctx.orgId);
+    const bal = await tx.execute(sql`
+      select a.id, coalesce(sum(case when e.direction = 'receber' then e.amount - e.fee else -(e.amount + e.fee) end)
+             filter (where e.status = 'liquidado'), 0)::text as moved,
+             coalesce(sum(case when e.direction = 'receber' then e.amount - e.fee else 0 end) filter (where e.status = 'aberto'), 0)::text as incoming
+        from erp.fin_accounts a left join erp.fin_entries e on e.account_id = a.id
+       where a.archived_at is null group by a.id`) as unknown as { id: string; moved: string; incoming: string }[];
+    return acc.map((a) => {
+      const b = bal.find((x) => x.id === a.id);
+      return { ...a, balance: parseMoney(a.openingBalance) + parseMoney(b?.moved ?? "0"), incoming: parseMoney(b?.incoming ?? "0") };
+    });
+  });
+}
+
+// ---------------------------------------------------------------- extrato da conta
+
+/** Extrato do mês: saldo anterior, cada entrada/saída com saldo depois dela, saldo final; e o que ainda vai cair nela. */
+export async function accountStatement(actor: Actor, accountId: string, monthIn?: string) {
+  return runAs(actor, "finance.read", async (tx, ctx) => {
+    await syncFromOperations(tx, ctx);
+    const [a] = await tx.select().from(finAccounts).where(eq(finAccounts.id, accountId));
+    if (!a) throw new DomainError("not_found", "Conta não encontrada.");
+    const today = todayIn(ctx.timezone);
+    const month = monthIn && /^\d{4}-\d{2}$/.test(monthIn) ? monthIn : today.slice(0, 7);
+    const { start, end } = monthBounds(month);
+    const signed = sql`case when e.direction = 'receber' then e.amount - e.fee else -(e.amount + e.fee) end`;
+    const [{ before }] = await tx.execute(sql`
+      select coalesce(sum(${signed}), 0)::text as before from erp.fin_entries e
+       where e.account_id = ${accountId}::uuid and e.status = 'liquidado' and e.settled_on < ${start}::date`) as unknown as [{ before: string }];
+    const rows = await tx.execute(sql`
+      select e.id, e.direction::text as direction, e.description, e.category, e.counterparty, e.settled_on::text as settled_on,
+             e.amount::text as amount, e.fee::text as fee, (${signed})::text as signed, e.payment_method, e.payment_detail,
+             e.order_id, e.transfer_id
+        from erp.fin_entries e
+       where e.account_id = ${accountId}::uuid and e.status = 'liquidado' and e.settled_on between ${start}::date and ${end}::date
+       order by e.settled_on, e.created_at`) as unknown as {
+      id: string; direction: "receber" | "pagar"; description: string; category: string; counterparty: string | null; settled_on: string;
+      amount: string; fee: string; signed: string; payment_method: string | null; payment_detail: string | null; order_id: string | null; transfer_id: string | null }[];
+    const pending = await tx.execute(sql`
+      select coalesce(sum(e.amount - e.fee), 0)::text as v, count(*)::int as n from erp.fin_entries e
+       where e.account_id = ${accountId}::uuid and e.status = 'aberto' and e.direction = 'receber'`) as unknown as [{ v: string; n: number }];
+    const opening = parseMoney(a.openingBalance);
+    let running = opening + parseMoney(before);
+    const startBalance = running;
+    const lines = rows.map((r) => { running += parseMoney(r.signed); return { ...r, value: parseMoney(r.signed), balance: running }; });
+    return {
+      account: a, month, today, startBalance, endBalance: running, lines,
+      inflow: lines.filter((l) => l.value > 0n).reduce((s2, l) => s2 + l.value, 0n),
+      outflow: lines.filter((l) => l.value < 0n).reduce((s2, l) => s2 - l.value, 0n),
+      pending: { value: parseMoney(pending[0].v), n: pending[0].n },
+    };
   });
 }

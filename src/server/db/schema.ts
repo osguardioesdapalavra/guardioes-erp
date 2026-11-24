@@ -619,6 +619,7 @@ export const finEntries = erp.table("fin_entries", {
   autoSettle: boolean("auto_settle").notNull().default(false),
   paymentMethod: text("payment_method"),
   paymentDetail: text("payment_detail"),
+  transferId: uuid("transfer_id"),
 });
 
 export const consignmentPoints = erp.table("consignment_points", {

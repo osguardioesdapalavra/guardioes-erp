@@ -1,21 +1,45 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { cancelEntry, createEntry, reopenEntry, saveAccount, settleEntries, updateEntryDue } from "@/server/modules/finance/finance";
+import { cancelEntry, createEntry, createTransfer, reopenEntry, saveAccount, settleEntries, updateEntry, updateEntryDue } from "@/server/modules/finance/finance";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
 
 const actorOf = async () => { const t = await requireTenant(); return { userId: t.userId, orgId: t.orgId, ip: t.ip }; };
-const done = (message: string): FormState => { revalidatePath("/app/financeiro"); revalidatePath("/app"); return { ok: true, message, at: Date.now() }; };
+const done = (message: string): FormState => {
+  revalidatePath("/app/financeiro", "layout"); revalidatePath("/app"); return { ok: true, message, at: Date.now() };
+};
 
 export async function createEntryAction(_: FormState, f: FormData): Promise<FormState> {
   try {
+    const mode = str(f, "mode");                 // unica | parcelada | mensal
+    const times = str(f, "times") || "1";
     const rows = await createEntry(await actorOf(), {
       direction: str(f, "direction") as "receber" | "pagar", description: str(f, "description"), category: str(f, "category"),
-      counterparty: str(f, "counterparty"), amount: str(f, "amount"), dueOn: str(f, "dueOn"), repeatMonths: str(f, "repeatMonths") || "1",
-      settleNow: str(f, "settleNow") === "on", accountId: str(f, "accountId"), notes: str(f, "notes"),
+      counterparty: str(f, "counterparty"), amount: str(f, "amount"), dueOn: str(f, "dueOn"),
+      repeatMonths: mode === "mensal" ? times : str(f, "repeatMonths") || "1", installments: mode === "parcelada" ? times : "1",
+      settleNow: str(f, "settleNow") === "on", accountId: str(f, "accountId"),
+      paymentMethod: str(f, "paymentMethod") as never, paymentDetail: str(f, "paymentDetail"), notes: str(f, "notes"),
     } as never);
     return done(rows.length > 1 ? `${rows.length} lançamentos criados (um por mês).` : "Lançamento criado.");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function updateEntryAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await updateEntry(await actorOf(), str(f, "id"), {
+      description: str(f, "description"), category: str(f, "category"), counterparty: str(f, "counterparty"), amount: str(f, "amount"),
+      dueOn: str(f, "dueOn"), notes: str(f, "notes"), settledOn: str(f, "settledOn"), accountId: str(f, "accountId"),
+      paymentMethod: str(f, "paymentMethod") as never, paymentDetail: str(f, "paymentDetail"),
+    });
+    return done("Lançamento salvo.");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function transferAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await createTransfer(await actorOf(), { fromId: str(f, "fromId"), toId: str(f, "toId"), amount: str(f, "amount"), on: str(f, "on"), notes: str(f, "notes") });
+    return done("Transferência registrada.");
   } catch (e) { return toFormState(e); }
 }
 

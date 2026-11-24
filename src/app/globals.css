@@ -335,3 +335,42 @@ dialog.modal { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 
 dialog.modal::backdrop { background: rgba(20, 27, 61, .45); }
 
 dialog.modal.modal-sm { width: min(560px, calc(100vw - 32px)); }
+dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
+
+/* ---------- financeiro */
+.month-nav { display: flex; align-items: center; gap: 6px; }
+.month-nav b { min-width: 150px; text-align: center; text-transform: capitalize; font-size: 17px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+.seg a { padding: 6px 14px; font-weight: 800; font-size: 13px; color: var(--text-2); text-decoration: none; }
+.seg a.on { background: var(--navy); color: #fff; }
+.chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.chip { display: block; padding: 10px 14px; border-radius: var(--radius-sm); border: 2px solid var(--line); background: var(--surface); text-decoration: none; color: var(--text); }
+.chip .k { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; color: var(--text-2); }
+.chip .v { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.chip .n { font-size: 12px; color: var(--text-2); font-weight: 700; }
+.chip.on { border-color: var(--navy); box-shadow: 0 0 0 2px rgba(27, 45, 149, .12); }
+.chip.danger .v { color: var(--danger); } .chip.warn .v { color: var(--warn); } .chip.ok .v { color: var(--ok); }
+.fin-table td.num, .fin-table th.num { text-align: right; }
+.fin-table tr.selected td { background: var(--sky); }
+.nowrap { white-space: nowrap; }
+.row-menu { position: relative; }
+.row-menu > summary { list-style: none; cursor: pointer; font-weight: 900; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); }
+.row-menu > summary::-webkit-details-marker { display: none; }
+.row-menu .menu-pop { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 200px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-sm); box-shadow: 0 12px 30px rgba(20, 27, 61, .18); padding: 6px; display: flex; flex-direction: column; }
+.menu-item { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 6px; font: inherit; font-weight: 700; cursor: pointer; color: var(--text); }
+.menu-item:hover { background: var(--surface-2); }
+.menu-item.danger { color: var(--danger); }
+.menu-note { padding: 6px 10px; }
+.bulk-bar { position: sticky; bottom: 12px; z-index: 30; margin-top: 12px; background: var(--navy); color: #fff; border-radius: var(--radius); padding: 10px 14px;
+  box-shadow: 0 12px 30px rgba(20, 27, 61, .3); }
+.bulk-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bulk-form input, .bulk-form select { min-height: 36px; }
+.bulk-form .alert { flex-basis: 100%; }
+.fin-foot { display: flex; flex-wrap: wrap; gap: 18px; justify-content: flex-end; margin-top: 10px; font-weight: 800; }
+.acc-strip { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.acc-card { flex: 1 1 160px; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); text-decoration: none; color: var(--text); }
+.acc-card .k { font-size: 12px; font-weight: 800; color: var(--text-2); }
+.acc-card .v { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.acc-card.total { background: var(--navy); color: #fff; border-color: var(--navy); } .acc-card.total .k { color: #c9d1ff; }
+@media (max-width: 920px) { .chips { grid-template-columns: 1fr 1fr; } }

@@ -39,12 +39,39 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(acerto.locator(".alert.ok")).toContainText("20 vendido(s), R$ 598,00 a receber");
 
   await page.locator(".side").getByRole("link", { name: "Financeiro" }).click();
+  await page.getByLabel("Buscar").fill("Shalom");
+  await page.getByRole("button", { name: "Filtrar" }).click();
   const row = page.getByRole("row", { name: /Livraria Shalom/ });
   await expect(row).toContainText("R$ 598,00");
+  await expect(row).toContainText("A vencer");
   await row.getByRole("checkbox").check();
-  await page.getByLabel("Conta", { exact: true }).selectOption({ label: "Banco" });
-  await page.getByRole("button", { name: "Dar baixa nos marcados" }).click();
-  await expect(page.locator(".alert.ok")).toContainText("Baixa feita");
-  await page.getByRole("link", { name: "Liquidados" }).click();
-  await expect(page.getByRole("row", { name: /Livraria Shalom/ })).toContainText("R$ 598,00");
+  const bar = page.locator(".bulk-bar");
+  await expect(bar).toContainText("1 marcado(s)");
+  await bar.locator("select[name=accountId]").selectOption({ label: "Banco" });
+  await bar.getByRole("button", { name: "Dar baixa nos marcados" }).click();
+  await expect(page.getByRole("row", { name: /Livraria Shalom/ })).toContainText("Recebido");
+  await expect(bar).toHaveCount(0);
+
+  // despesa nova pela janela, já paga, e saque do Mercado Pago para o banco
+  await page.getByRole("button", { name: "+ Despesa" }).click();
+  const dlg = page.locator("dialog[open]");
+  await dlg.getByLabel("Descrição").fill("Energia elétrica");
+  await dlg.getByLabel("Valor (R$)").fill("180,00");
+  await dlg.getByLabel("Já foi pago").check();
+  await dlg.getByLabel("Forma de pagamento").selectOption("Pix");
+  await dlg.getByRole("button", { name: "Lançar" }).click();
+  await expect(dlg.locator(".alert.ok")).toContainText("Lançamento criado");
+  await dlg.getByRole("button", { name: "Fechar" }).click();
+  await page.getByRole("link", { name: "Limpar filtros" }).click();
+  await expect(page.getByRole("row", { name: /Energia elétrica/ })).toContainText("Pago");
+
+  await page.getByRole("button", { name: "Transferir entre contas" }).click();
+  const tr = page.locator("dialog[open]");
+  await tr.getByLabel("Valor (R$)").fill("100");
+  await tr.getByRole("button", { name: "Transferir" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.locator(".acc-card", { hasText: "Banco" }).click();
+  await expect(page.getByRole("heading", { name: "Extrato · Banco" })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Transferência de Mercado Pago/ })).toContainText("+ R$ 100,00");
+  await expect(page.getByRole("row", { name: /Energia elétrica/ })).toContainText("− R$ 180,00");
 });
