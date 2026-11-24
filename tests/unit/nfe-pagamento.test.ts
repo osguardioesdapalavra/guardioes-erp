@@ -19,4 +19,3 @@ describe("NF-e · parcelas e forma de pagamento", () => {
     expect(d.paidUpfront).toBe(true);
   });
 });
-

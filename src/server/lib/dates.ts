@@ -8,4 +8,3 @@ export const addDays = (d: string, n: number) => new Date(toUtc(d) + n * dayMs).
 /** b − a, em dias. */
 export const daysBetween = (a: string, b: string) => Math.round((toUtc(b) - toUtc(a)) / dayMs);
 export const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
-

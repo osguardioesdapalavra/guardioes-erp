@@ -95,4 +95,3 @@ export async function seedColecaoOrigem(actor: Actor) {
     return { created: toCreate.length, skipped: SEED_ORIGEM.length - toCreate.length, composicoes };
   });
 }
-

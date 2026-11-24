@@ -44,4 +44,3 @@ IDs UUID; datas `timestamptz` em UTC exibidas no fuso da organização; dinheiro
 
 ## Ainda não implementado (planejado)
 Filas (Etapa 3: tabela `outbox` no Postgres + worker, antes de introduzir Redis), armazenamento de arquivos S3 (Etapa 2), observabilidade estruturada (logs JSON + Sentry), CI. Ver `docs/OPERATIONS.md`.
-

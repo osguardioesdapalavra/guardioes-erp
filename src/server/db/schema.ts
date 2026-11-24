@@ -683,4 +683,3 @@ export const printJobFilaments = erp.table("print_job_filaments", {
 }, (t) => [primaryKey({ columns: [t.orgId, t.jobId, t.filamentItemId] })]);
 
 Object.assign(tables, { print_job_filaments: printJobFilaments });
-

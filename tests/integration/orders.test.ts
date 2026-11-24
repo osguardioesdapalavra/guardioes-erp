@@ -309,4 +309,3 @@ describe("pedidos · permissões e isolamento", () => {
     expect(rows[0].n).toBe(0);
   });
 });
-

@@ -24,4 +24,3 @@ Node 22, PostgreSQL 16 local, Playwright/Chromium, acesso às APIs do Supabase e
 
 ## Dúvidas que bloqueiam decisões (precisam do Daniel)
 Ver seção "Decisões pendentes" em `docs/ROADMAP.md`.
-

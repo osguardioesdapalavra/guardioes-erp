@@ -28,4 +28,3 @@ export default async function AccessLayout({ children }: { children: React.React
     </div>
   );
 }
-

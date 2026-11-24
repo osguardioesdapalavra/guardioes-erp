@@ -52,4 +52,3 @@ export async function makeOrg(name = "Guardiões da Palavra") {
 // CNPJs válidos para testes (gerados pelo algoritmo, sem relação com empresas reais)
 export const CNPJ_OK = "11222333000181";
 export const CNPJ_ALFA_OK = "12ABC34501DE35";
-

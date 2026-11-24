@@ -45,4 +45,3 @@ export function formatOrderNumber(n: number) {
 /** Formas de pagamento sugeridas (o campo aceita texto livre). */
 export const PAYMENT_METHODS = ["pix", "cartão de crédito", "cartão de débito", "dinheiro", "boleto", "transferência",
   "Mercado Pago", "Mercado Livre", "Shopee", "TikTok Shop", "outro"] as const;
-

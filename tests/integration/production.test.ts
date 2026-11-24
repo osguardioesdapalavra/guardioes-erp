@@ -149,4 +149,3 @@ describe("produção · Ester (42 por bandeja, 49 h, 470 g, 38 boas)", () => {
     expect(r.n).toBe(0);
   });
 });
-

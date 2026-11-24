@@ -27,4 +27,3 @@ test("importar a planilha do Mercado Livre", async ({ page }) => {
   await page.goto("/app/pedidos?q=2000015985432801");
   await expect(page.getByRole("row", { name: /2000015985432801|Cliente Teste/ }).first()).toContainText(/Entregue/);
 });
-

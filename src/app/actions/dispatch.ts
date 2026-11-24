@@ -29,4 +29,3 @@ export async function shipAction(_: FormState, f: FormData): Promise<FormState> 
 export async function deliverAction(_: FormState, f: FormData): Promise<FormState> {
   try { return report("entregue(s)", await deliverOrders(await actorOf(), ids(f))); } catch (e) { return toFormState(e); }
 }
-

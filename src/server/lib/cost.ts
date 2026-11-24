@@ -77,4 +77,3 @@ export function unitCostLabel(v: string | null | undefined, unit: string): strin
   const bulk = unit === "g" || unit === "ml" || unit === "m";
   return `${formatCost(v, bulk ? 4 : 3)}/${unit}`;
 }
-

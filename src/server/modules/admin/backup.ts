@@ -25,4 +25,3 @@ export async function exportOrgBackup(actor: Actor) {
     return { formato: "erp-backup-v1", geradoEm: new Date().toISOString(), organizacao: { id: ctx.orgId, name }, tabelas: data };
   });
 }
-

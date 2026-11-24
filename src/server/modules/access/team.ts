@@ -212,5 +212,3 @@ export async function acceptInvitation(token: string, opts: {
   const session = opts.sessionUser ? null : await createSessionFor(userId, meta, inv.orgId);
   return { orgId: inv.orgId, userId, session };
 }
-
-

@@ -12,4 +12,3 @@ export async function GET(req: Request) {
     });
   } catch (e) { return apiError(e); }
 }
-

@@ -19,4 +19,3 @@ O sistema vai disparar e-mails transacionais (pedido pago, envio, rastreio, conv
 
 ## Consequências
 Templates de e-mail em código (React Email) com a identidade da marca. Custo inicial baixo; Pro transacional (US$ 20) quando o volume diário passar de 100 e-mails.
-

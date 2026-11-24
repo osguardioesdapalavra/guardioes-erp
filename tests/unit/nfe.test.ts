@@ -48,4 +48,3 @@ describe("leitura de NF-e e CT-e (notas reais, dados do comprador mascarados)", 
     expect(() => parseFiscalXml('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>')).toThrow(DocError);
   });
 });
-

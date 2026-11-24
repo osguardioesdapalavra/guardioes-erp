@@ -30,4 +30,3 @@ export async function listAudit(tx: Tx, opts: { before?: number; limit?: number;
     .orderBy(desc(auditLog.id)).limit(limit + 1);
   return { rows: rows.slice(0, limit), nextCursor: rows.length > limit ? rows[limit - 1].id : null };
 }
-

@@ -115,4 +115,3 @@ export function readFirstSheet(buf: Buffer): Cell[][] {
   for (let i = 0; i < out.length; i++) if (!out[i]) out[i] = [];
   return out;
 }
-

@@ -44,4 +44,3 @@ export function CreateItemsDialog({ purchaseId, lines }: { purchaseId: string; l
     </>
   );
 }
-

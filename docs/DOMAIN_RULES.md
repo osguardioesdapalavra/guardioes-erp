@@ -46,4 +46,3 @@
 ## Transversais
 15. Toda alteração relevante gera linha na auditoria (com antes/depois quando há edição), na mesma transação.
 16. Criações via API aceitam `Idempotency-Key`: repetir devolve o mesmo resultado; mesma chave com outro conteúdo é rejeitada; chamadas simultâneas com a mesma chave executam uma vez.
-

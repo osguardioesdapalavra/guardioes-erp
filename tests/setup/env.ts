@@ -10,4 +10,3 @@ process.env.MAIL_PROVIDER = "console";
 process.env.APP_URL = "http://localhost:3000";
 
 afterAll(async () => { await closeDb(); });
-

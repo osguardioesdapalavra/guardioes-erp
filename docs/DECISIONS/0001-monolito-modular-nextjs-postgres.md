@@ -16,4 +16,3 @@ Uma aplicação Next.js (App Router) com Server Actions e API REST `/api/v1`, do
 
 ## Consequências
 Deploy simples e barato; um único lugar para regras; dependência do Postgres (aceita). Migrações SQL exigem o espelho `schema.ts`, protegido por teste de divergência.
-

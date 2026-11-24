@@ -243,4 +243,3 @@ export async function resetPassword(token: string, nextPassword: string, meta: R
     orgId: null, actorUserId: userId, action: "auth.password_reset", entityType: "user", entityId: userId, ip: meta.ip,
   }));
 }
-

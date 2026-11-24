@@ -115,7 +115,3 @@ export async function shipOrders(actor: Actor, rows: z.input<typeof shipRowsSche
 export async function deliverOrders(actor: Actor, ids: string[]) {
   return bulk(actor, parseOrThrow(idsSchema, ids), (id) => advanceOrder(actor, id, "entregue"));
 }
-
-
-
-

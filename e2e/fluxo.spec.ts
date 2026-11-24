@@ -293,4 +293,3 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
   await expect(page.getByRole("row", { name: /PACOTE-ORIGEM/ }).first()).toContainText("2 un");
   await expect(page.getByRole("row", { name: /ENVELOPE-ENVIO/ }).first()).toContainText("1 un");
 });
-

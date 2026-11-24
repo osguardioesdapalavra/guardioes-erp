@@ -22,4 +22,3 @@ Matéria-prima por grama e cor · componentes · embalagem por pacote e por pedi
 Toda métrica terá definição única, fórmula documentada, origem rastreável até o registro e data de atualização. Lista inicial: receita bruta/líquida, margem de contribuição por produto e canal, ticket médio, custo por pacote previsto × realizado, taxa de falha de impressão, ocupação de máquina, caixa disponível e projetado (7/30/60/90 dias, cenários conservador/base/otimista).
 
 A DRE gerencial não substitui as demonstrações contábeis oficiais.
-

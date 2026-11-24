@@ -79,4 +79,3 @@ export const DEFAULT_ROLES: RoleDef[] = [
 ];
 
 export const PROTECTED_ROLE = "admin";
-

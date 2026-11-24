@@ -97,4 +97,3 @@ export function PurchaseForm({ action, items, units, suppliers }: {
     </ActionForm>
   );
 }
-

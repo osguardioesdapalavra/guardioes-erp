@@ -22,4 +22,3 @@ export async function POST(req: Request) {
     return json({ data: result }, replayed ? 200 : 201, replayed ? { "idempotent-replayed": "true" } : {});
   } catch (e) { return apiError(e); }
 }
-

@@ -63,4 +63,3 @@ export async function settleAction(_: FormState, f: FormData): Promise<FormState
       : "Acerto registrado: nada vendido desde a última visita." };
   } catch (e) { return toFormState(e); }
 }
-

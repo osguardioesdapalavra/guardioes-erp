@@ -9,4 +9,3 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     return json({ data: await getCompany(actor, id) });
   } catch (e) { return apiError(e); }
 }
-

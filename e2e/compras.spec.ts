@@ -64,4 +64,3 @@ test("importar XML, lançar e ver o custo médio no estoque", async ({ page }) =
   await expect(page.getByText(/Pedidos pagos · /)).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/12-painel.png`, fullPage: true });
 });
-

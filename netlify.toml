@@ -11,4 +11,3 @@
 # O runtime de Next.js do Netlify precisa ser declarado: em projeto criado por API ele não entra sozinho.
 [[plugins]]
   package = "@netlify/plugin-nextjs"
-

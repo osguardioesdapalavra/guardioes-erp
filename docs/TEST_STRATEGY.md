@@ -19,4 +19,3 @@
 
 ## Falhas a simular nas próximas etapas
 Evento duplicado de webhook, pagamento repetido, cancelamento durante produção, falta de material, falha de impressora, token expirado de integração, reembolso parcial, divergência de estoque, pedidos concorrentes pelo último item, falha no fechamento mensal.
-

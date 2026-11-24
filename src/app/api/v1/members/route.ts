@@ -6,4 +6,3 @@ export async function GET(req: Request) {
     return json({ data: await listMembers(await apiActor(req)) });
   } catch (e) { return apiError(e); }
 }
-

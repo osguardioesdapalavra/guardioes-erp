@@ -45,4 +45,3 @@ export async function runAs<T>(actor: Actor, need: Permission | null, fn: (tx: T
     return fn(tx, ctx);
   });
 }
-

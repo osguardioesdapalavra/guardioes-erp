@@ -41,4 +41,3 @@ describe("contagem em lote", () => {
     expect(await bal("ENVELOPE-ENVIO")).toBe(40);
   });
 });
-

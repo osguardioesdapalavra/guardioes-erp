@@ -137,4 +137,3 @@ describe("primeira entrada", () => {
     expect((await resolveSession(s2.token))!.activeOrgId).toBeNull();
   });
 });
-

@@ -115,4 +115,3 @@ export function SplitBar({ parts }: { parts: { label: string; value: number; col
     </div>
   );
 }
-

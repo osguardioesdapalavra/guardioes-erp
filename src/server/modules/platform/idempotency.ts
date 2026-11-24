@@ -37,4 +37,3 @@ export async function idempotent<T>(tx: Tx, orgId: string, scope: string, key: s
   await tx.insert(idempotencyKeys).values({ orgId, scope, key, requestHash, response: JSON.parse(JSON.stringify(result ?? null)) });
   return { result, replayed: false };
 }
-

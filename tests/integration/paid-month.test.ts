@@ -54,4 +54,3 @@ describe("lista de pedidos · pagos no mês (mesmo número do painel)", () => {
     expect(await listOrders(o.actor, { from: "2026-11-01", to: "2026-11-30", dateBy: "pagamento", status: "pago", lotId: lot.id })).toHaveLength(1);
   });
 });
-

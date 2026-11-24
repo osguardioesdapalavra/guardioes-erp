@@ -54,4 +54,3 @@ docs/                   visão, arquitetura, regras, decisões, operação
 ```
 
 Documentação: comece por [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) e [`docs/ROADMAP.md`](docs/ROADMAP.md).
-

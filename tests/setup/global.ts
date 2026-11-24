@@ -8,4 +8,3 @@ export default async function setup() {
   if (!owner) throw new Error("Defina TEST_DATABASE_OWNER_URL para rodar os testes.");
   await migrate(owner, () => {});
 }
-

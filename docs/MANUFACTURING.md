@@ -17,4 +17,3 @@
 
 ## Integração com impressoras
 Começa em modo **manual** (apontamento). Integração automática só após verificar a API oficial e a autorização de cada modelo; nenhuma capacidade de equipamento será presumida.
-

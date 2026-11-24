@@ -365,4 +365,3 @@ export async function countSheet(actor: Actor, unitId: string) {
     onHand: sql<string>`coalesce((select b.on_hand::text from erp.stock_balances b where b.item_id = ${items.id} and b.unit_id = ${unitId}), '0')`,
   }).from(items).where(and(isNull(items.archivedAt), eq(items.stockTracked, true))).orderBy(asc(items.kind), asc(items.sku)));
 }
-

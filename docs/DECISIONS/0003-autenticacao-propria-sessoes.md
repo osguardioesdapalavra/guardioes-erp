@@ -11,4 +11,3 @@ Contas e sessões no próprio banco: senha com scrypt (`node:crypto`, sem depend
 
 ## Consequências
 Somos responsáveis por 2FA, limite de tentativas e e-mail transacional (planejados). Cada requisição consulta a sessão no banco (custo aceitável nesta escala).
-

@@ -9,4 +9,3 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return json({ data: await createUnit(actor, id, body as never) }, 201);
   } catch (e) { return apiError(e); }
 }
-

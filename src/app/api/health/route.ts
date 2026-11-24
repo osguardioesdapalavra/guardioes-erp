@@ -11,4 +11,3 @@ export async function GET() {
     return Response.json({ status: "degraded", db: "erro" }, { status: 503, headers: { "cache-control": "no-store" } });
   }
 }
-

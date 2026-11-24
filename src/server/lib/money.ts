@@ -50,4 +50,3 @@ export function allocate(total: Cents, parts: number): Cents[] {
   const n = BigInt(parts), base = total / n, rest = total - base * n;
   return Array.from({ length: parts }, (_, i) => base + (BigInt(i) < rest ? 1n : 0n));
 }
-

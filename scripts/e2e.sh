@@ -34,4 +34,3 @@ npx playwright test e2e/financeiro.spec.ts
 echo "↻ reiniciando o servidor para testar persistência…"
 stop; start
 npx playwright test e2e/persistencia.spec.ts
-

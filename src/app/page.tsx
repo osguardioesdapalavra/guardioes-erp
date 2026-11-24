@@ -4,4 +4,3 @@ import { getSession } from "@/server/web/session";
 export default async function Home() {
   redirect((await getSession()) ? "/app" : "/entrar");
 }
-

@@ -28,4 +28,3 @@ test("senha errada não entra", async ({ page }) => {
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(page.locator(".alert.error")).toHaveText("E-mail ou senha incorretos.");
 });
-

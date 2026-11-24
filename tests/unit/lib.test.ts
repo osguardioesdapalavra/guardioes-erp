@@ -149,4 +149,3 @@ describe("custo com 6 casas", () => {
     expect(allocateProportional(10n, [0n, 0n])).toEqual([5n, 5n]);
   });
 });
-

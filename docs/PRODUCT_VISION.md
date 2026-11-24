@@ -15,4 +15,3 @@ Um sistema único para uma fábrica de impressão 3D administrar a operação in
 
 ## Princípios (inegociáveis)
 Uma fonte oficial por informação; nada duplicado por integração; todo movimento de dinheiro ou estoque com origem rastreável; nada de número inventado na tela; nada de uma empresa visível para outra; nenhuma ação sensível de IA sem autorização.
-

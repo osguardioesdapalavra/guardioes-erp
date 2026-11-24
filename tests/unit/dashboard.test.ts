@@ -19,4 +19,3 @@ describe("ritmo da meta (lote de pré-venda)", () => {
     expect(daysBetween("2026-10-25", "2026-11-30")).toBe(36);
   });
 });
-

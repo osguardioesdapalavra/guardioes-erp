@@ -190,4 +190,3 @@ describe("idempotência", () => {
     expect(new Set(rs.map((r) => r.result!.id)).size).toBe(1);
   });
 });
-

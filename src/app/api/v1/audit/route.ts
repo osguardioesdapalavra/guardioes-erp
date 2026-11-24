@@ -13,4 +13,3 @@ export async function GET(req: Request) {
     return json({ data: page.rows, nextCursor: page.nextCursor });
   } catch (e) { return apiError(e); }
 }
-

@@ -47,4 +47,3 @@ export async function readJson(req: Request): Promise<Record<string, unknown>> {
   try { const v = JSON.parse(text); if (v && typeof v === "object" && !Array.isArray(v)) return v; } catch { /* abaixo */ }
   throw new DomainError("validation", "JSON inválido.");
 }
-

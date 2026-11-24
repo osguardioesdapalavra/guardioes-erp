@@ -10,4 +10,3 @@ export async function GET(req: Request) {
     return json({ data: { userId: ctx.userId, orgId: ctx.orgId, role: ctx.roleKey, permissions: [...ctx.permissions].sort() } });
   } catch (e) { return apiError(e); }
 }
-

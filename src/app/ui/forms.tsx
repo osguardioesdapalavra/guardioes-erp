@@ -83,4 +83,3 @@ export function Submit({ children, className = "btn btn-primary", pendingText = 
   const pending = useContext(Pending);
   return <button type="submit" className={className} disabled={pending} aria-busy={pending}>{pending ? pendingText : children}</button>;
 }
-

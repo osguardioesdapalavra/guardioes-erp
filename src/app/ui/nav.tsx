@@ -8,4 +8,3 @@ export function NavLink({ href, children, exact = false }: { href: string; child
   const active = exact ? path === href : path === href || path.startsWith(`${href}/`);
   return <Link href={href} aria-current={active ? "page" : undefined}>{children}</Link>;
 }
-

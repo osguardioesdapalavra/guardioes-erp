@@ -668,4 +668,3 @@ export async function updateLot(actor: Actor, lotId: string, input: z.input<type
     return updated;
   });
 }
-

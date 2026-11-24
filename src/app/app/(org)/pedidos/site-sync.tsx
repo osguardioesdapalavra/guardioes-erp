@@ -31,4 +31,3 @@ export function SiteSync({ s, manage, tz }: { s: Awaited<ReturnType<typeof getSi
     </section>
   );
 }
-

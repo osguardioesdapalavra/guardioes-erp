@@ -13,4 +13,3 @@ Banco compartilhado com `org_id` em todas as tabelas de negócio, protegido em d
 - Até o dono das tabelas é barrado pela RLS: inspeção e suporte precisam de papel administrativo próprio e auditado.
 - Funções que precisam ler fora do tenant (ex.: convite por token) usam política específica e restauram o contexto (migração 0002), em vez de `SECURITY DEFINER` amplo.
 - Testes de isolamento rodam em SQL puro com o papel da aplicação.
-

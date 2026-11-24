@@ -59,4 +59,3 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   migrate(url).catch((e) => { console.error(e.message ?? e); process.exit(1); });
 }
-

@@ -120,4 +120,3 @@ export async function rolePermissionsAction(_: FormState, f: FormData): Promise<
     return { ok: true, message: "Permissões salvas. Valem imediatamente para quem tem esse papel.", at: Date.now() };
   } catch (e) { return toFormState(e); }
 }
-

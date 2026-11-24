@@ -194,4 +194,3 @@ export function OrderForm({ action, items, units, lots, initial, editing = false
     </ActionForm>
   );
 }
-

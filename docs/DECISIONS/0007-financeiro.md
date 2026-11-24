@@ -14,4 +14,3 @@ Data: 18/11/2026 · Pedido do Daniel: "tudo isso precisa gerar caixa, seja receb
 ## Ainda não
 
 DRE/resultado do mês, conciliação com extrato, cadastro de canais com tarifas, devolução de pedido com estoque já baixado.
-

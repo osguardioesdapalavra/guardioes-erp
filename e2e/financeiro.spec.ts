@@ -48,4 +48,3 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByRole("link", { name: "Liquidados" }).click();
   await expect(page.getByRole("row", { name: /Livraria Shalom/ })).toContainText("R$ 598,00");
 });
-

@@ -134,4 +134,3 @@ export function PackForm({ action, packs, figures, units, today, laborSet }: {
     </ActionForm>
   );
 }
-

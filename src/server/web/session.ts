@@ -72,4 +72,3 @@ export const requireTenant = cache(async (): Promise<Tenant> => {
   if (r.to || !r.tenant) redirect(r.to ?? "/entrar");
   return markVerified(r.tenant);
 });
-

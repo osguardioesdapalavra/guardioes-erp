@@ -39,4 +39,3 @@ Assistente com ferramentas restritas, previsão de demanda, planejamento sugerid
 | Aplicação | Netlify (Daniel aceita subir de plano se necessário), site separado do site de vendas |
 | E-mail | **Resend** (transacional + marketing), domínios separados por tipo de envio. Ver `docs/DECISIONS/0004` |
 | Ainda em aberto | Nome do produto; data da migração dos pedidos da pré-venda (sugestão: depois de 30/11) |
-

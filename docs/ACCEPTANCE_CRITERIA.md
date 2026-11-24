@@ -17,4 +17,3 @@ Ver lista 5.8 da especificação: clientes, produtos e fornecedores; orçamento 
 
 ## Etapas 2 a 5
 Conforme seções 6.11, 7.13, 8.10 e 9.6 da especificação (`docs/especificacao.md`).
-

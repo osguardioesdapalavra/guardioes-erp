@@ -128,4 +128,3 @@ export function gramsPerUnitFromText(description: string): number | null {
   const g = description.match(/(\d{2,5})\s?g\b/i);
   return g ? Number(g[1]) : null;
 }
-

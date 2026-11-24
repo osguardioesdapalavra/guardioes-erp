@@ -85,4 +85,3 @@ paths:
         - { name: antes, in: query, schema: { type: integer } }
         - { name: limite, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
       responses: { "200": { description: "OK — { data, nextCursor }" } }
-

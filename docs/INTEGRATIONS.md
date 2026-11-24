@@ -20,4 +20,3 @@ Regras: adaptador converte dados externos em entidades internas; IDs externos gu
 | 8 | Contabilidade (exportação) | Fechamento com o contador | Formato combinado com o escritório |
 
 Antes de implementar cada um: conferir a documentação oficial atual do fornecedor. Nenhum endpoint será inventado.
-

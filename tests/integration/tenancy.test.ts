@@ -187,4 +187,3 @@ describe("validações de cadastro", () => {
       .rejects.toMatchObject({ code: "validation" });
   });
 });
-

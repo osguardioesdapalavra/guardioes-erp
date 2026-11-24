@@ -25,4 +25,3 @@ Catálogo em `src/server/modules/access/permissions.ts` (39 permissões, já inc
 - Política de retenção de `auth_attempts`, sessões expiradas e convites vencidos (rotina de limpeza).
 - Acesso de suporte da plataforma (SaaS) com consentimento e auditoria — Etapa 5.
 - Procedimento de incidentes e registro de tratamento LGPD — antes de clientes externos.
-

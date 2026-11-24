@@ -65,4 +65,3 @@ describe("planilha de vendas do Mercado Livre", () => {
     expect(() => parseMlSheet(Buffer.from("não é excel"))).toThrow(/Excel/);
   });
 });
-

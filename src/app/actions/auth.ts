@@ -125,4 +125,3 @@ export async function revokeSessionAction(f: FormData) {
   if (id && id !== s.sessionId) await revokeSession(s.userId, id).catch(() => {});
   redirect("/app/conta");
 }
-

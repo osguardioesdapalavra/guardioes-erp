@@ -32,4 +32,3 @@ describe("reconhecer item da nota (marca, linha e cor exatas)", () => {
     expect(bestMatch({ description: "Sache chapeu mexicano", gtin: "7891234567895" }, cat)).toMatchObject({ item: { id: "s" }, by: "gtin" });
   });
 });
-

@@ -44,4 +44,3 @@ Visão `org_members` (security_invoker): membros com nome, e-mail e papel.
 - Dinheiro: `numeric(14,2)`; quantidades com unidade explícita (`qty numeric(14,3)` + `unit text`, filamento em gramas).
 - Estoque e financeiro: tabelas de **movimento** imutáveis (o saldo é derivado ou materializado com trava), nunca "editar saldo".
 - Identificadores externos (Mercado Pago, Nuvemshop…) em tabela de mapeamento própria (`external_refs`), nunca no lugar do ID interno.
-

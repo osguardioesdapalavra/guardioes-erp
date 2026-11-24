@@ -195,4 +195,3 @@ export async function shouldAutoSync(actor: Actor) {
   const s = await getSiteSync(actor);
   return s.configured && s.autoImport && (!s.lastRunAt || Date.now() - new Date(s.lastRunAt).getTime() > 10 * 60_000);
 }
-

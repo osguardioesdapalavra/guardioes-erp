@@ -35,4 +35,3 @@ export function PointFields({ p = {} }: { p?: P }) {
     </>
   );
 }
-

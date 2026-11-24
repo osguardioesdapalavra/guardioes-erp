@@ -174,4 +174,3 @@ export async function itemOptions(tx: Tx, kinds?: ItemKind[]) {
     .from(items).where(and(isNull(items.archivedAt), kinds?.length ? inArray(items.kind, kinds) : undefined))
     .orderBy(asc(items.sku));
 }
-

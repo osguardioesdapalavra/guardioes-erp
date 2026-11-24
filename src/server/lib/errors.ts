@@ -25,4 +25,3 @@ export function fromPg(e: unknown, uniqueMessage: string): never {
   if (code === "23505") throw new DomainError("conflict", uniqueMessage);
   throw e;
 }
-

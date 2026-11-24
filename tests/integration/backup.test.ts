@@ -19,4 +19,3 @@ describe("backup da organização", () => {
     expect(bk.tabelas).toHaveProperty("fin_entries");
   });
 });
-

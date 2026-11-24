@@ -20,4 +20,3 @@ describe("schema.ts × migrações", () => {
     expect([...db.keys()].sort()).toEqual(Object.keys(tables).sort());
   });
 });
-

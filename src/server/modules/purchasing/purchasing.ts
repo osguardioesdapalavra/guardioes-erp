@@ -668,5 +668,3 @@ export async function purchaseFormOptions(actor: Actor) {
     return { items: its, units: us, suppliers: sups };
   });
 }
-
-

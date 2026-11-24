@@ -53,4 +53,3 @@ export async function inScope<T>(ctx: ScopeContext, fn: (tx: Tx) => Promise<T>):
     return fn(tx);
   });
 }
-

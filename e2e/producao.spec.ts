@@ -85,4 +85,3 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Margem por produto" })).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/14-painel-completo.png`, fullPage: true });
 });
-

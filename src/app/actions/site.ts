@@ -57,4 +57,3 @@ export async function mapSkuAction(_: FormState, f: FormData): Promise<FormState
     return { ok: true, message: `${str(f, "sku")} ligado. Envie a mesma planilha de novo para importar essas vendas.`, at: Date.now() };
   } catch (e) { return toFormState(e); }
 }
-

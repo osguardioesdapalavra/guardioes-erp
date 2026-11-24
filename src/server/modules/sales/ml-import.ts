@@ -223,4 +223,3 @@ export async function mapChannelSku(actor: Actor, input: { channel: "mercado_liv
       data: { channel: input.channel, sku, itemId: it.id }, ip: actor.ip });
   });
 }
-

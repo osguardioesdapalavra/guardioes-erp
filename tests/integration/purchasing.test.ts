@@ -299,4 +299,3 @@ describe("compras · permissões e isolamento", () => {
     expect(await avg(g.actor, it.id)).toBe("0.125000");   // entrada sem custo entra pelo médio
   });
 });
-

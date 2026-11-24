@@ -33,4 +33,3 @@ export function pgError(e: unknown): { code?: string; constraint?: string } {
   const err = e as { code?: string; constraint_name?: string; cause?: { code?: string; constraint_name?: string } };
   return { code: err?.code ?? err?.cause?.code, constraint: err?.constraint_name ?? err?.cause?.constraint_name };
 }
-

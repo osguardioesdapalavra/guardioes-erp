@@ -56,4 +56,3 @@ export function bestMatch(line: { description: string; gtin?: string | null }, c
   });
   return same.length === 1 ? { item: same[0], score: 1, sure: true, by: "nome" } : null;
 }
-

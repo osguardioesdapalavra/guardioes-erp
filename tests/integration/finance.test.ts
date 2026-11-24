@@ -174,4 +174,3 @@ describe("consignado · remessa, acerto e a receber", () => {
     expect(r3).toMatchObject({ sold: 0, orderId: null });
   });
 });
-

@@ -58,4 +58,3 @@ describe("fila de envios em lote", () => {
     expect(q2.shipped.map((x) => x.o.id)).toEqual([c.id]);
   });
 });
-

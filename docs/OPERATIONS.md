@@ -45,4 +45,3 @@ O domínio `mail.osguardioesdapalavra.com.br` foi adicionado no Resend (região 
 - Supabase faz backup diário (planos pagos incluem recuperação ponto a ponto). Testar a restauração em ramo de homologação **antes** de colocar dados reais.
 - Migração com problema: nunca editar uma migração aplicada; escrever uma nova que corrija. Toda migração destrutiva precisa de plano de volta escrito no próprio arquivo.
 - Exportação de dados da organização: prevista (requisito transversal), ainda não implementada.
-

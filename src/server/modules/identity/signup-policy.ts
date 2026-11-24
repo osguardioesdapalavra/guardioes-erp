@@ -16,4 +16,3 @@ export function assertSignupAllowed(email: string) {
     throw new DomainError("forbidden", "Cadastro fechado neste ambiente. Peça um convite ao administrador.");
   }
 }
-

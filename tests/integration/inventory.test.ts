@@ -203,4 +203,3 @@ describe("estoque", () => {
     expect((await listItems(B.actor)).map((i) => i.item.sku)).toEqual(["PLA-AZUL"]);
   });
 });
-

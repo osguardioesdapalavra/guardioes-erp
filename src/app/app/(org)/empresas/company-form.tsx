@@ -34,4 +34,3 @@ export function CompanyFields({ c = {} }: { c?: C }) {
     </>
   );
 }
-

@@ -31,4 +31,3 @@ describe("envio pelo Resend", () => {
     await expect(sendMail({ to: "a@b.com", subject: "x", text: "y" })).rejects.toThrow(/403.*domain not verified/);
   });
 });
-
