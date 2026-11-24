@@ -109,6 +109,23 @@ describe("financeiro · a receber nasce dos pedidos", () => {
     await reopenEntry(actor, rows[0].id);
     o = await financeOverview(actor);
     expect(o.accounts.find((a) => a.id === conta.id)!.balance).toBe(100000n);
+
+    // pagar pela janela: forma, detalhe, juros quando paga a mais, desconto quando paga a menos
+    await settleEntries(actor, { ids: [rows[0].id], settledOn: "2026-02-02", accountId: conta.id, received: "183,60",
+      paymentMethod: "Pix", paymentDetail: "Banco do Brasil, comprovante 123" });
+    let liq = (await financeOverview(actor, { view: "liquidados" })).entries.find((x) => x.e.id === rows[0].id)!.e;
+    expect(liq).toMatchObject({ amount: "180.00", fee: "3.60", paymentMethod: "Pix", paymentDetail: "Banco do Brasil, comprovante 123" });
+    o = await financeOverview(actor);
+    expect(o.accounts.find((a) => a.id === conta.id)!.balance).toBe(100000n - 18360n);
+    await settleEntries(actor, { ids: [rows[1].id], settledOn: "2026-02-28", accountId: conta.id, received: "170", paymentMethod: "Boleto" });
+    liq = (await financeOverview(actor, { view: "liquidados" })).entries.find((x) => x.e.id === rows[1].id)!.e;
+    expect(liq).toMatchObject({ amount: "170.00", fee: "0.00", paymentMethod: "Boleto" });
+    expect(liq.notes).toContain("Desconto de 10,00");
+    await reopenEntry(actor, rows[1].id);
+    liq = (await financeOverview(actor, { view: "pagar" })).entries.find((x) => x.e.id === rows[1].id)!.e;
+    expect(liq).toMatchObject({ status: "aberto", paymentMethod: null, paymentDetail: null, amount: "180.00", notes: null });
+    await expect(settleEntries(actor, { ids: [rows[1].id], settledOn: "2026-02-28", accountId: conta.id, paymentMethod: "Cheque" as never }))
+      .rejects.toThrow();
   });
 });
 

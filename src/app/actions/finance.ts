@@ -23,8 +23,20 @@ export async function createEntryAction(_: FormState, f: FormData): Promise<Form
 export async function settleAction(_: FormState, f: FormData): Promise<FormState> {
   try {
     const ids = f.getAll("ids").filter((v): v is string => typeof v === "string");
-    const n = await settleEntries(await actorOf(), { ids, settledOn: str(f, "settledOn"), accountId: str(f, "accountId"), received: str(f, "received") || undefined });
+    const n = await settleEntries(await actorOf(), { ids, settledOn: str(f, "settledOn"), accountId: str(f, "accountId"), received: str(f, "received") || undefined,
+      paymentMethod: str(f, "paymentMethod") as never });
     return done(n > 1 ? `${n} lançamentos baixados.` : "Baixa feita.");
+  } catch (e) { return toFormState(e); }
+}
+
+/** Janela "Pagar"/"Receber" de uma linha: data, valor, forma de pagamento, conta e detalhe. */
+export async function settleOneAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await settleEntries(await actorOf(), {
+      ids: [str(f, "id")], settledOn: str(f, "settledOn"), accountId: str(f, "accountId"), received: str(f, "received") || undefined,
+      paymentMethod: str(f, "paymentMethod") as never, paymentDetail: str(f, "paymentDetail"),
+    });
+    return done(str(f, "direction") === "pagar" ? "Pagamento registrado." : "Recebimento registrado.");
   } catch (e) { return toFormState(e); }
 }
 

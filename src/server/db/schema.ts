@@ -617,6 +617,8 @@ export const finEntries = erp.table("fin_entries", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
   canceledAt: ts("canceled_at"),
   autoSettle: boolean("auto_settle").notNull().default(false),
+  paymentMethod: text("payment_method"),
+  paymentDetail: text("payment_detail"),
 });
 
 export const consignmentPoints = erp.table("consignment_points", {

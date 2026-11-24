@@ -318,3 +318,4 @@ dialog.modal { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 
   padding: 20px; background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(20, 27, 61, .25); }
 dialog.modal::backdrop { background: rgba(20, 27, 61, .45); }
 
+dialog.modal.modal-sm { width: min(560px, calc(100vw - 32px)); }

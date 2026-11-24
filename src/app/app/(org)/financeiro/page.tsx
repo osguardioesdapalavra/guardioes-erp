@@ -4,9 +4,10 @@ import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { formatBRL, parseMoney } from "@/server/lib/money";
-import { ACCOUNT_KINDS, financeOverview, PAY_CATEGORIES, RECEIVE_CATEGORIES } from "@/server/modules/finance/finance";
+import { ACCOUNT_KINDS, financeOverview, PAY_CATEGORIES, PAYMENT_FORMS, RECEIVE_CATEGORIES } from "@/server/modules/finance/finance";
 import { CHANNEL_LABEL } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
+import { PayDialog } from "./pay-dialog";
 
 export const metadata = { title: "Financeiro" };
 
@@ -53,7 +54,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                 <td>{br(e.settledOn)}</td>
                 <td>{e.direction === "pagar" ? "↑ " : "↓ "}{orderNumber && e.orderId ? <Link href={`/app/pedidos/${e.orderId}`}>{e.description}</Link> : e.description}
                   <div className="muted small">{e.category}{e.counterparty ? ` · ${e.counterparty}` : ""}</div></td>
-                <td>{account ?? "—"}</td>
+                <td>{account ?? "—"}{(e.paymentMethod || e.paymentDetail) && <div className="muted small">{[e.paymentMethod, e.paymentDetail].filter(Boolean).join(" · ")}</div>}</td>
                 <td className="money">{formatBRL(parseMoney(e.amount))}</td>
                 <td className="money">{parseMoney(e.fee) ? formatBRL(parseMoney(e.fee)) : "—"}</td>
                 <td className="money" style={{ color: e.direction === "pagar" ? "var(--danger)" : undefined }}>
@@ -68,7 +69,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           <ActionForm action={openTableAction} resetOnOk>
             <div className="table-wrap"><table>
               <thead><tr>{manage && <th><span className="sr-only">Marcar</span></th>}<th>Vence</th><th>Descrição</th><th>Bruto</th>
-                <th>{view === "receber" ? "Previsto líquido" : "Valor"}</th>{manage && <th>Mudar vencimento</th>}</tr></thead>
+                <th>{view === "receber" ? "Previsto líquido" : "Valor"}</th>{manage && <th><span className="sr-only">Baixar</span></th>}{manage && <th>Mudar vencimento</th>}</tr></thead>
               <tbody>{entries.map(({ e, orderNumber }) => {
                 const late = e.dueOn < today;
                 return (
@@ -80,6 +81,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                     <td className="money">{formatBRL(parseMoney(e.amount))}</td>
                     <td className="money">{formatBRL(view === "receber" ? net(e) : parseMoney(e.amount))}
                       {parseMoney(e.fee) > 0n && <div className="muted small">tarifa {formatBRL(parseMoney(e.fee))}</div>}</td>
+                    {manage && <td><PayDialog id={e.id} direction={e.direction} description={e.description} today={today}
+                      amount={view === "receber" ? (Number(net(e)) / 100).toFixed(2) : e.amount}
+                      amountLabel={formatBRL(view === "receber" ? net(e) : parseMoney(e.amount))}
+                      accounts={accounts.map((a) => ({ id: a.id, name: a.name }))} defaultAccountId={e.accountId} forms={PAYMENT_FORMS} /></td>}
                     {manage && <td><div className="row" style={{ flexWrap: "nowrap" }}>
                       <label className="sr-only" htmlFor={`due_${e.id}`}>Novo vencimento</label>
                       <input id={`due_${e.id}`} name={`due_${e.id}`} type="date" defaultValue={e.dueOn} style={{ width: 150 }} />
@@ -96,12 +101,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
                   <input id="settledOn" name="settledOn" type="date" defaultValue={today} max={today} /></div>
                 <div className="field" style={{ margin: 0 }}><label htmlFor="accountId">Conta</label>
                   <select id="accountId" name="accountId">{accountOptions}</select></div>
+                <div className="field" style={{ margin: 0 }}><label htmlFor="paymentMethod">Forma</label>
+                  <select id="paymentMethod" name="paymentMethod" defaultValue=""><option value="">—</option>{PAYMENT_FORMS.map((f) => <option key={f}>{f}</option>)}</select></div>
                 {view === "receber" && <div className="field" style={{ margin: 0 }}><label htmlFor="received">Valor que entrou (opcional, só 1 marcado)</label>
                   <input id="received" name="received" inputMode="decimal" placeholder="ex.: 106,85" style={{ width: 170 }} /></div>}
-                <button className="btn btn-primary" name="op" value="settle">Dar baixa nos marcados</button>
+                <button className="btn btn-ghost" name="op" value="settle">Dar baixa nos marcados</button>
               </div>
             )}
             <p className="muted small" style={{ marginTop: 8 }}>
+              {`Use o botão ${view === "receber" ? "Receber" : "Pagar"} da linha para registrar como foi (Pix, cartão, qual conta). Para vários de uma vez, marque e use "Dar baixa nos marcados". `}
               {view === "receber"
                 ? "Mercado Livre e Mercado Pago já vêm com a tarifa descontada e o vencimento na data de liberação. Se entrou valor diferente, informe e a diferença vira tarifa."
                 : "Compras lançadas aparecem aqui com vencimento na data da nota. Despesas fixas (energia, internet, MEI) você lança abaixo, com repetição mensal."}

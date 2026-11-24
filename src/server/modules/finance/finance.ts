@@ -26,6 +26,8 @@ import { parseOrThrow } from "@/server/modules/identity/identity";
 export const RECEIVE_CATEGORIES = ["Vendas", "Vendas consignado", "Outras receitas", "Aporte do sócio"] as const;
 export const PAY_CATEGORIES = ["Compras de material", "Embalagem", "Frete e envio", "Tarifas de venda", "Marketing e anúncios",
   "Ferramentas e sistemas", "Contador", "Impostos", "Equipamentos", "Retirada do sócio", "Outras despesas"] as const;
+/** Como foi pago/recebido (fica gravado na baixa). */
+export const PAYMENT_FORMS = ["Pix", "Boleto", "Cartão de crédito", "Cartão de débito", "Transferência", "Dinheiro", "Débito automático", "Outro"] as const;
 export const ACCOUNT_KINDS = { banco: "Banco", carteira: "Carteira digital", dinheiro: "Dinheiro", marketplace: "Marketplace" } as const;
 
 /** Dias até o canal liberar o dinheiro (padrão; o vencimento pode ser editado no lançamento). */
@@ -215,7 +217,9 @@ export const settleSchema = z.object({
   ids: z.array(z.uuid()).min(1, "Escolha pelo menos um lançamento.").max(300),
   settledOn: dateStr,
   accountId: z.uuid("Escolha a conta."),
-  received: z.union([z.string(), z.number()]).optional(),   // só para um lançamento: valor que entrou (a diferença vira tarifa)
+  received: z.union([z.string(), z.number()]).optional(),   // só para um lançamento: valor que entrou/saiu de fato
+  paymentMethod: z.union([z.literal(""), z.enum(PAYMENT_FORMS)]).optional().transform((v) => v || null),
+  paymentDetail: z.string().trim().max(120, "Detalhe: até 120 caracteres.").optional().transform((v) => v || null),
 });
 
 /** Baixa (liquida) um ou vários lançamentos na mesma data e conta. */
@@ -228,23 +232,34 @@ export async function settleEntries(actor: Actor, input: z.input<typeof settleSc
     if (rows.some((r) => r.status !== "aberto")) throw new DomainError("invalid_state", "Algum lançamento escolhido já não está em aberto.");
     for (const r of rows) {
       let fee = r.fee;
-      const rec = d.received !== undefined && String(d.received).trim() !== "" && rows.length === 1 ? parseMoney(String(d.received)) : null;
+      let amountOut = r.amount;
+      let notes = r.notes;
+      let rec: bigint | null = null;
+      if (d.received !== undefined && String(d.received).trim() !== "" && rows.length === 1) {
+        try { rec = parseMoney(String(d.received)); } catch { rec = -1n; }
+        if (rec <= 0n) throw new DomainError("validation", "Valor inválido.", { received: "Valor inválido." });
+      }
       if (rec !== null) {
         const amount = parseMoney(r.amount);
-        if (rec <= 0n) throw new DomainError("validation", "Valor recebido inválido.");
         if (r.direction === "receber") {
-          if (rec > amount) throw new DomainError("validation", "Entrou mais que o valor do lançamento: ajuste o valor do pedido.");
+          if (rec > amount) throw new DomainError("validation", "Entrou mais que o valor do lançamento: ajuste o valor do pedido.", { received: "Maior que o lançamento." });
           fee = toDecimalString(amount - rec);
+        } else if (rec > amount) {   // pagou a mais: a diferença é juros/multa
+          fee = toDecimalString(rec - amount);
+        } else if (rec < amount) {   // pagou a menos: desconto
+          amountOut = toDecimalString(rec);
+          notes = [notes, `Desconto de ${toDecimalString(amount - rec).replace(".", ",")} (valor original ${r.amount.replace(".", ",")})`].filter(Boolean).join(" · ");
         }
       }
-      await tx.update(finEntries).set({ status: "liquidado", settledOn: d.settledOn, accountId: d.accountId, fee }).where(eq(finEntries.id, r.id));
+      await tx.update(finEntries).set({ status: "liquidado", settledOn: d.settledOn, accountId: d.accountId, fee, amount: amountOut, notes,
+        paymentMethod: d.paymentMethod, paymentDetail: d.paymentDetail }).where(eq(finEntries.id, r.id));
       if (r.orderId) {   // a prazo: o pedido passa a constar como pago
         await tx.update(orders).set({ paidAt: sql`coalesce(paid_at, (${d.settledOn}::date + time '12:00') at time zone ${ctx.timezone})`,
           paymentMethod: sql`coalesce(payment_method, 'recebido no financeiro')` }).where(eq(orders.id, r.orderId));
       }
     }
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "fin.entry.settled", entityType: "fin_entry", entityId: d.ids[0],
-      data: { ids: d.ids, settledOn: d.settledOn, accountId: d.accountId }, ip: actor.ip });
+      data: { ids: d.ids, settledOn: d.settledOn, accountId: d.accountId, paymentMethod: d.paymentMethod, paymentDetail: d.paymentDetail, received: d.received ?? null }, ip: actor.ip });
     return rows.length;
   });
 }
@@ -253,7 +268,12 @@ export async function reopenEntry(actor: Actor, id: string) {
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     const [r] = await tx.select().from(finEntries).where(eq(finEntries.id, id)).for("update");
     if (!r || r.status !== "liquidado") throw new DomainError("invalid_state", "Só dá para desfazer a baixa de um lançamento liquidado.");
-    await tx.update(finEntries).set({ status: "aberto", settledOn: null, accountId: r.accountId && r.orderId ? r.accountId : null, autoSettle: false })
+    // desfaz também o desconto dado na baixa (volta ao valor original anotado)
+    const disc = /\s*(?:· )?Desconto de [\d.,]+ \(valor original ([\d.,]+)\)/.exec(r.notes ?? "");
+    const amount = disc ? disc[1].replace(",", ".") : r.amount;
+    const notes = disc ? (r.notes ?? "").replace(disc[0], "").replace(/^ · /, "").trim() || null : r.notes;
+    await tx.update(finEntries).set({ status: "aberto", settledOn: null, accountId: r.accountId && r.orderId ? r.accountId : null, autoSettle: false,
+      paymentMethod: null, paymentDetail: null, amount, notes, fee: r.direction === "pagar" ? "0" : r.fee })
       .where(eq(finEntries.id, id));
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "fin.entry.reopened", entityType: "fin_entry", entityId: id, ip: actor.ip });
   });
