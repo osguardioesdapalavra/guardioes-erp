@@ -1,0 +1,152 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createItem, getItem, listItems } from "@/server/modules/catalog/catalog";
+import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
+import { listBalances, moveStock } from "@/server/modules/inventory/inventory";
+import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
+import {
+  cancelPack, cancelPrint, createPrinter, hourlyCost, listPrinters, listProfiles, recordPack, recordPrint, saveParams, saveProfile, trayCost,
+} from "@/server/modules/production/production";
+import { parseMicro } from "@/server/lib/cost";
+import { adminSql, makeOrg, resetDb } from "../helpers";
+
+beforeEach(resetDb);
+
+async function setup() {
+  const o = await makeOrg("Guardiões");
+  await seedColecaoOrigem(o.actor);
+  const [company] = await listCompanies(o.actor);
+  const { units } = await getCompany(o.actor, company.id);
+  const unit = units[0].id;
+  const pla = await createItem(o.actor, { sku: "PLA-PRETO", name: "PLA preto", kind: "materia_prima", unit: "g" });
+  const all = await listItems(o.actor);
+  const id = (sku: string) => all.find((r) => r.item.sku === sku)!.item.id;
+  // filamento a R$ 117,872 o kg (R$ 55,40 por 470 g), sachê e ficha com custo de compra
+  await moveStock(o.actor, { itemId: pla!.id, unitId: unit, kind: "entrada", qty: "1000", unitCost: "0.117872", reason: "Compra de 1 rolo" });
+  await moveStock(o.actor, { itemId: id("SACHE-100X150"), unitId: unit, kind: "entrada", qty: "100", unitCost: "1.975028", reason: "Compra Packster" });
+  await moveStock(o.actor, { itemId: id("FICHA-PERSONAGEM"), unitId: unit, kind: "entrada", qty: "100", unitCost: "1.38", reason: "Compra gráfica" });
+  await saveParams(o.actor, { energyKwhPrice: "0,34", laborHourCost: "20" });
+  const a1 = await createPrinter(o.actor, { name: "A1 #1", model: "Bambu Lab A1", unitId: unit, purchasePrice: "4.607,09", lifeHours: 3000, powerWatts: 200 });
+  return { ...o, unit, id, pla: pla!.id, a1: a1!.id };
+}
+const onHand = async (actor: { userId: string; orgId: string }, itemId: string) =>
+  Number((await listBalances(actor)).find((b) => b.itemId === itemId)?.onHand ?? 0);
+const avg = async (actor: { userId: string; orgId: string }, itemId: string) => (await getItem(actor, itemId)).item.avgCost;
+
+describe("custo por hora da impressora", () => {
+  it("A1: R$ 4.607,09 ÷ 3.000 h + 200 W × R$ 0,34/kWh = R$ 1,603697/h (amortização só aqui)", () => {
+    const c = hourlyCost({ purchasePrice: "4607.09", lifeHours: 3000, powerWatts: 200, maintenancePerHour: "0" }, "0.34");
+    expect(c).toEqual({ amortization: 1_535_697n, energy: 68_000n, maintenance: 0n, total: 1_603_697n });
+  });
+  it("falha entra uma vez só: bandeja ÷ peças boas, sem linha de falha", () => {
+    const t = trayCost({ grams: "470", filamentUnitCost: parseMicro("0.117872"), hours: "49", hourly: 1_603_697n, good: 38 });
+    expect(t).toEqual({ filament: 5540n, machine: 7858n, total: 13398n, unit: 3_525_789n });
+    expect(t.total).toBe(t.filament + t.machine);
+  });
+});
+
+describe("produção · Ester (42 por bandeja, 49 h, 470 g, 38 boas)", () => {
+  it("ficha técnica estima R$ 3,525789 por peça boa", async () => {
+    const { actor, id, pla, a1 } = await setup();
+    await saveProfile(actor, { itemId: id("ORI-11-ESTER"), filamentItemId: pla, printerId: a1, unitsPerTray: 42, trayGrams: "470", trayHours: "49", usualGood: 38 });
+    const [p] = await listProfiles(actor);
+    expect(p).toMatchObject({ sku: "ORI-11-ESTER", gramsPerPiece: "11.2", minutesPerPiece: 70, printerName: "A1 #1" });
+    expect(p.estimate).toEqual({ filament: 5540n, machine: 7858n, total: 13398n, unit: 3_525_789n });
+    const { printers } = await listPrinters(actor);
+    expect(printers[0].cost.total).toBe(1_603_697n);
+  });
+
+  it("apontar bandeja, embalar e cancelar na ordem certa", async () => {
+    const { actor, unit, id, pla, a1 } = await setup();
+    const ester = id("ORI-11-ESTER");
+    const job = await recordPrint(actor, { printerId: a1, itemId: ester, filamentItemId: pla, unitId: unit, printedOn: "2026-11-17",
+      hours: "49", grams: "470", planned: 42, good: 38 });
+    expect(job).toMatchObject({ number: 1, filamentCost: "55.40", machineCost: "78.58", totalCost: "133.98", unitCost: "3.525789",
+      hourlyCost: "1.603697", filamentUnitCost: "0.117872" });
+    expect(await onHand(actor, pla)).toBe(530);
+    expect(await onHand(actor, ester)).toBe(38);
+    expect(await avg(actor, ester)).toBe("3.525789");
+    expect(await avg(actor, pla)).toBe("0.117872");          // saída não muda o médio
+
+    // embalar: figuras precisam somar os pacotes
+    await expect(recordPack(actor, { outputItemId: id("PACOTE-ORIGEM"), unitId: unit, packedOn: "2026-11-17", qty: 10,
+      picks: [{ itemId: ester, qty: 9 }] })).rejects.toMatchObject({ code: "validation" });
+    const pack = await recordPack(actor, { outputItemId: id("PACOTE-ORIGEM"), unitId: unit, packedOn: "2026-11-17", qty: 10, minutes: "30",
+      picks: [{ itemId: ester, qty: 10 }] });
+    // sachê 19,75 + ficha 13,80 + Ester 35,26 = 68,81; mão de obra 30 min × R$ 20/h = 10,00
+    expect(pack).toMatchObject({ materialsCost: "68.81", laborCost: "10.00", totalCost: "78.81", unitCost: "7.881000" });
+    expect(await onHand(actor, id("PACOTE-ORIGEM"))).toBe(10);
+    expect(await onHand(actor, id("SACHE-100X150"))).toBe(90);
+    expect(await onHand(actor, ester)).toBe(28);
+
+    // a bandeja não cancela enquanto as figuras estiverem dentro de pacotes… (só 28 de 38 em estoque)
+    await expect(cancelPrint(actor, job.id, "teste")).rejects.toMatchObject({ code: "invalid_state" });
+    await cancelPack(actor, pack.id, "embalei errado");
+    expect(await onHand(actor, id("PACOTE-ORIGEM"))).toBe(0);
+    expect(await onHand(actor, ester)).toBe(38);
+    expect(await onHand(actor, id("FICHA-PERSONAGEM"))).toBe(100);
+    // …depois de desfazer a embalagem, cancela e o filamento volta
+    await cancelPrint(actor, job.id, "bandeja lançada em dobro");
+    expect(await onHand(actor, ester)).toBe(0);
+    expect(await onHand(actor, pla)).toBe(1000);
+    expect(await avg(actor, pla)).toBe("0.117872");
+    await expect(cancelPrint(actor, job.id, "de novo")).rejects.toMatchObject({ code: "invalid_state" });
+  });
+
+  it("bandeja toda perdida: filamento sai, nada entra, custo fica registrado", async () => {
+    const { actor, unit, id, pla, a1 } = await setup();
+    const job = await recordPrint(actor, { printerId: a1, itemId: id("ORI-05-DAVI"), filamentItemId: pla, unitId: unit, printedOn: "2026-11-17",
+      hours: "2", grams: "30", planned: 10, good: 0 });
+    expect(job).toMatchObject({ unitCost: null, totalCost: "6.75" });   // 30 g × 0,117872 = 3,54 + 2 h × 1,603697 = 3,21
+    expect(await onHand(actor, id("ORI-05-DAVI"))).toBe(0);
+    expect(await onHand(actor, pla)).toBe(970);
+  });
+
+  it("bandeja multicor: cada filamento sai do seu estoque com o seu custo; cancelar devolve cada um", async () => {
+    const { actor, unit, id, pla, a1 } = await setup();
+    const azul = (await createItem(actor, { sku: "PLA-AZUL", name: "PLA 3N3 Azul Celeste", kind: "materia_prima", unit: "g" }))!.id;
+    await moveStock(actor, { itemId: azul, unitId: unit, kind: "entrada", qty: "1000", unitCost: "0.099", reason: "Compra" });
+    const daniel = id("ORI-09-DANIEL");
+    const j = await recordPrint(actor, { printerId: a1, itemId: daniel, unitId: unit, printedOn: "2026-11-18", hours: "10", planned: 10, good: 10,
+      filaments: [{ itemId: pla, grams: "100" }, { itemId: azul, grams: "40" }, { itemId: pla, grams: "10" }] });   // linha repetida soma
+    expect(j).toMatchObject({ grams: "150.000", filamentItemId: pla, filamentCost: "16.93" });   // 110 g × 0,117872 = 12,97 + 40 g × 0,099 = 3,96
+    expect([await onHand(actor, pla), await onHand(actor, azul)]).toEqual([890, 960]);
+    await cancelPrint(actor, j.id, "lancei errado");
+    expect([await onHand(actor, pla), await onHand(actor, azul)]).toEqual([1000, 1000]);
+    await expect(recordPrint(actor, { printerId: a1, itemId: daniel, unitId: unit, printedOn: "2026-11-18", hours: "1", planned: 1, good: 1,
+      filaments: [{ itemId: azul, grams: "0" }] })).rejects.toMatchObject({ code: "validation" });
+  });
+
+  it("teste/protótipo: filamento sai, nenhuma peça entra, não mexe no custo do produto; cancelar devolve o filamento", async () => {
+    const { actor, unit, id, pla, a1 } = await setup();
+    const daniel = id("ORI-05-DAVI");
+    const before = await avg(actor, daniel);
+    await expect(recordPrint(actor, { purpose: "teste", printerId: a1, filamentItemId: pla, unitId: unit, printedOn: "2026-11-17",
+      hours: "3", grams: "60", planned: 6, good: 0 })).rejects.toMatchObject({ code: "validation" });   // sem dizer o que testou
+    const t = await recordPrint(actor, { purpose: "teste", testLabel: "Plaquinha Guardião Fundador v1", printerId: a1, filamentItemId: pla,
+      unitId: unit, printedOn: "2026-11-17", hours: "3", grams: "60", planned: 6, good: 0, notes: "suporte soltou" });
+    expect(t).toMatchObject({ purpose: "teste", itemId: null, unitCost: null, good: 0 });
+    const t2 = await recordPrint(actor, { purpose: "teste", testLabel: "Plaquinha v2", itemId: daniel, printerId: a1, filamentItemId: pla,
+      unitId: unit, printedOn: "2026-11-18", hours: "0.5", grams: "10", planned: 1, good: 1 });
+    expect(t2.unitCost).toBeNull();
+    expect(await onHand(actor, pla)).toBe(930);
+    expect(await onHand(actor, daniel)).toBe(0);              // peça de teste não vai para o estoque de venda
+    expect(await avg(actor, daniel)).toBe(before);
+    await cancelPrint(actor, t2.id, "lançado errado");
+    expect(await onHand(actor, pla)).toBe(940);
+    // produção normal continua exigindo a peça
+    await expect(recordPrint(actor, { printerId: a1, filamentItemId: pla, unitId: unit, printedOn: "2026-11-18", hours: "1", grams: "10", planned: 1, good: 1 }))
+      .rejects.toMatchObject({ code: "validation" });
+  });
+
+  it("isolamento: outra organização não vê nem usa as impressoras", async () => {
+    const a = await setup();
+    const b = await makeOrg("Outra fábrica");
+    expect((await listPrinters(b.actor)).printers).toHaveLength(0);
+    await expect(recordPrint(b.actor, { printerId: a.a1, itemId: a.id("ORI-11-ESTER"), filamentItemId: a.pla, unitId: a.unit,
+      printedOn: "2026-11-17", hours: "1", grams: "1", planned: 1, good: 1 })).rejects.toMatchObject({ code: "validation" });
+    const sql = adminSql();
+    const [r] = await sql`select count(*)::int as n from erp.print_jobs`;
+    expect(r.n).toBe(0);
+  });
+});
+

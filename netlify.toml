@@ -1,0 +1,14 @@
+# ERP Guardiões no Netlify (site separado do site de vendas).
+# O adaptador de Next.js do Netlify vem do plugin declarado no fim deste arquivo.
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+
+# O runtime de Next.js do Netlify precisa ser declarado: em projeto criado por API ele não entra sozinho.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+

@@ -1,0 +1,639 @@
+/**
+ * Pedidos de venda e lotes de pré-venda.
+ *
+ * Regras (ver docs/DOMAIN_RULES.md, seção Pedidos):
+ * - Preço vem do catálogo no momento da venda; desconto acima de 10% do subtotal exige "sales.discount".
+ * - Pronta entrega reserva o estoque ao criar o pedido (kits viram seus componentes com estoque).
+ * - Pré-venda NÃO reserva estoque físico: gera demanda de produção. O limite é o lote
+ *   (capacidade em pedidos pagos), conferido com trava de linha no lote ao registrar o pagamento.
+ * - Separação ("pronto") de pré-venda reserva os pacotes; envio baixa as reservas; cancelamento libera.
+ * - Status só anda pelo fluxo permitido; todo passo grava histórico imutável e auditoria.
+ * - Pagamento é idempotente: repetir com a mesma referência não duplica; outra referência é conflito.
+ */
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { z } from "zod";
+import type { Tx } from "@/server/db/client";
+import {
+  itemComponents, items, orderEvents, orderItems, orders, presaleLots, stockReservations, units, users,
+  type ShippingAddress,
+} from "@/server/db/schema";
+import { isValidCnpj, isValidCpf, normalizeCnpj, UFS } from "@/server/lib/documentos";
+import { DomainError, fromPg } from "@/server/lib/errors";
+import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
+import { formatQty } from "@/server/lib/qty";
+import { choosePackaging, shippingTx } from "@/server/modules/sales/shipping";
+import { audit } from "@/server/modules/audit/audit";
+import { can, runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
+import type { Permission } from "@/server/modules/access/permissions";
+import { parseOrThrow } from "@/server/modules/identity/identity";
+import { closeReservationInTx, reserveInTx } from "@/server/modules/inventory/inventory";
+import {
+  formatOrderNumber, nextStatuses, ORDER_CHANNELS, ORDER_KINDS, PAID_STATUSES, STATUS_LABEL, type OrderStatus,
+} from "./format";
+
+const REF_TYPE = "pedido";
+const DISCOUNT_FREE_PERCENT = 10n;   // até 10% do subtotal sem permissão especial
+
+function assertAny(ctx: TenantCtx, perms: Permission[]) {
+  if (!perms.some((p) => can(ctx, p))) throw new DomainError("forbidden", "Seu papel não permite esta ação.");
+}
+
+const optText = (max: number) => z.string().trim().max(max).nullish().transform((v) => (v ? v : null));
+const moneyField = z.union([z.string(), z.number()]).nullish().transform((v, ctx): Cents => {
+  if (v === null || v === undefined || String(v).trim() === "") return 0n;
+  try {
+    const c = parseMoney(v);
+    if (c < 0n) throw new Error();
+    return c;
+  } catch {
+    ctx.addIssue({ code: "custom", message: "Valor inválido." });
+    return z.NEVER;
+  }
+});
+
+const addressSchema = z.object({
+  cep: z.string().trim().nullish().transform((v) => (v ? v.replace(/\D/g, "") : undefined))
+    .refine((v) => v === undefined || /^\d{8}$/.test(v), "CEP tem 8 dígitos."),
+  logradouro: z.string().trim().max(160).optional(),
+  numero: z.string().trim().max(20).optional(),
+  complemento: z.string().trim().max(80).optional(),
+  bairro: z.string().trim().max(80).optional(),
+  cidade: z.string().trim().max(80).optional(),
+  uf: z.string().trim().toUpperCase().nullish().transform((v) => v || undefined)
+    .refine((v) => v === undefined || (UFS as readonly string[]).includes(v), "UF inválida."),
+}).partial().default({}).transform((a) => Object.fromEntries(Object.entries(a).filter(([, v]) => v)) as ShippingAddress);
+
+const customerSchema = z.object({
+  customerName: z.string().trim().min(2, "Informe o nome do cliente.").max(160),
+  customerEmail: z.string().trim().toLowerCase().nullish().transform((v) => (v ? v : null))
+    .refine((v) => v === null || z.email().safeParse(v).success, "E-mail inválido."),
+  customerPhone: z.string().trim().nullish().transform((v) => (v ? v.replace(/\D/g, "") : null))
+    .refine((v) => v === null || /^\d{10,13}$/.test(v), "Telefone com DDD (10 a 13 dígitos)."),
+  customerDoc: z.string().trim().nullish().transform((v) => (v ? normalizeCnpj(v) : null))
+    .refine((v) => v === null || (v.length === 11 ? isValidCpf(v) : v.length === 14 && isValidCnpj(v)), "CPF ou CNPJ inválido."),
+  shippingAddress: addressSchema,
+});
+
+const linePrice = z.union([z.string(), z.number()]).nullish().transform((v, ctx): Cents | null => {
+  if (v === null || v === undefined || String(v).trim() === "") return null;   // vazio = preço do catálogo
+  try { const c = parseMoney(v); if (c < 0n) throw new Error(); return c; }
+  catch { ctx.addIssue({ code: "custom", message: "Preço inválido." }); return z.NEVER; }
+});
+const linesSchema = z.array(z.object({
+  itemId: z.uuid("Escolha o item."),
+  qty: z.coerce.number().int("Quantidade inteira.").min(1, "Quantidade mínima 1.").max(10000),
+  unitPrice: linePrice,   // preço praticado no canal (ex.: Mercado Livre); vazio = catálogo
+})).min(1, "Inclua pelo menos um item.").max(50)
+  .transform((ls) => {   // mesmo item duas vezes vira uma linha só (vale o primeiro preço informado)
+    const m = new Map<string, { qty: number; unitPrice: Cents | null }>();
+    for (const l of ls) {
+      const cur = m.get(l.itemId);
+      m.set(l.itemId, { qty: (cur?.qty ?? 0) + l.qty, unitPrice: cur?.unitPrice ?? l.unitPrice ?? null });
+    }
+    return [...m].map(([itemId, v]) => ({ itemId, ...v }));
+  });
+const dayField = z.string().trim().nullish().transform((v) => (v ? v : null))
+  .refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data inválida.");
+
+export const orderSchema = customerSchema.extend({
+  kind: z.enum(ORDER_KINDS),
+  channel: z.enum(ORDER_CHANNELS).default("manual"),
+  lotId: z.uuid().nullish().transform((v) => v ?? null),
+  unitId: z.uuid("Escolha de qual unidade o pedido sai."),
+  lines: linesSchema,
+  discount: moneyField,
+  shipping: moneyField,
+  externalRef: optText(60),
+  notes: optText(2000),
+  soldOn: dayField,                       // data da venda (vendas antigas lançadas depois); vazio = hoje
+  payment: z.object({                     // "já foi pago": registra o pagamento junto
+    paymentMethod: z.string().trim().min(2, "Informe a forma de pagamento.").max(40),
+    paidOn: dayField,
+    paymentRef: optText(120),
+  }).nullish().transform((v) => v ?? null),
+  // venda que já foi entregue antes do controle de estoque: entra como entregue e NÃO mexe no estoque
+  alreadyDelivered: z.boolean().default(false),
+  paymentDueOn: dayField,                 // entregue sem pagamento: vencimento do a receber
+  takeStock: z.boolean().default(false),  // entregue agora: tira do estoque (venda antiga, antes da contagem: não)
+});
+export type OrderInput = z.input<typeof orderSchema>;
+
+export const orderUpdateSchema = orderSchema.omit({ kind: true, channel: true, lotId: true, externalRef: true, soldOn: true, payment: true, alreadyDelivered: true, paymentDueOn: true, takeStock: true });
+export type OrderUpdateInput = z.input<typeof orderUpdateSchema>;
+
+// ---------------------------------------------------------------- apoio
+
+/** milésimos inteiros para somar quantidades de estoque sem float */
+const toMilli = (s: string) => {
+  const [i, f = ""] = s.split(".");
+  return BigInt(i) * 1000n + BigInt((f + "000").slice(0, 3));
+};
+const fromMilli = (m: bigint) => `${m / 1000n}.${String(m % 1000n).padStart(3, "0")}`;
+
+/**
+ * Converte linhas de venda (produtos e kits) nos itens que têm estoque.
+ * Kits são abertos nos componentes (recursivo, até 6 níveis); itens com estoque param a expansão.
+ */
+export async function expandToStock(tx: Tx, lines: { itemId: string; qty: number }[]) {
+  const need = new Map<string, bigint>();
+  let frontier = lines.map((l) => ({ itemId: l.itemId, milli: BigInt(l.qty) * 1000n }));
+  for (let depth = 0; frontier.length; depth++) {
+    if (depth > 6) throw new DomainError("invalid_state", "Composição de kit profunda demais.");
+    const ids = [...new Set(frontier.map((f) => f.itemId))];
+    const rows = await tx.select({ id: items.id, stockTracked: items.stockTracked }).from(items).where(inArray(items.id, ids));
+    const tracked = new Map(rows.map((r) => [r.id, r.stockTracked]));
+    const kits = frontier.filter((f) => tracked.get(f.itemId) === false);
+    for (const f of frontier) if (tracked.get(f.itemId)) need.set(f.itemId, (need.get(f.itemId) ?? 0n) + f.milli);
+    if (!kits.length) break;
+    const comps = await tx.select().from(itemComponents).where(inArray(itemComponents.parentId, [...new Set(kits.map((k) => k.itemId))]));
+    const next: typeof frontier = [];
+    for (const k of kits) {
+      const cs = comps.filter((c) => c.parentId === k.itemId);
+      if (!cs.length) throw new DomainError("invalid_state", "Há um kit sem composição no pedido. Defina os componentes no catálogo.");
+      for (const c of cs) next.push({ itemId: c.componentId, milli: (k.milli * toMilli(c.qty)) / 1000n });
+    }
+    frontier = next;
+  }
+  return [...need].map(([itemId, milli]) => ({ itemId, qty: fromMilli(milli) }));
+}
+
+export async function nextNumber(tx: Tx, orgId: string) {
+  const [r] = await tx.execute(sql`
+    insert into erp.org_counters (org_id, key, value) values (${orgId}, 'pedido', 1)
+    on conflict (org_id, key) do update set value = erp.org_counters.value + 1
+    returning value::int as value`) as unknown as [{ value: number }];
+  return r.value;
+}
+
+async function priceLines(tx: Tx, lines: { itemId: string; qty: number; unitPrice?: Cents | null }[]) {
+  const rows = await tx.select().from(items).where(inArray(items.id, lines.map((l) => l.itemId)));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  let subtotal = 0n, belowCatalog = 0n;
+  const priced = lines.map((l) => {
+    const it = byId.get(l.itemId);
+    if (!it) throw new DomainError("not_found", "Item do pedido não encontrado.");
+    if (it.archivedAt) throw new DomainError("invalid_state", `${it.sku} está arquivado.`);
+    if (!it.sellable) throw new DomainError("invalid_state", `${it.sku} não está marcado como vendável.`);
+    if (it.price === null && (l.unitPrice === null || l.unitPrice === undefined)) {
+      throw new DomainError("invalid_state", `${it.sku} está sem preço no catálogo: informe o preço na linha.`);
+    }
+    const catalog = it.price === null ? null : parseMoney(it.price);
+    const unit = l.unitPrice ?? catalog!;
+    if (catalog !== null && unit < catalog) belowCatalog += (catalog - unit) * BigInt(l.qty);
+    const total = unit * BigInt(l.qty);
+    subtotal += total;
+    return { itemId: l.itemId, description: `${it.sku} · ${it.name}`, qty: l.qty, unitPrice: toDecimalString(unit), total: toDecimalString(total) };
+  });
+  return { priced, subtotal, belowCatalog };
+}
+
+function checkDiscount(ctx: TenantCtx, subtotal: Cents, discount: Cents, belowCatalog = 0n) {
+  if (discount > subtotal) throw new DomainError("validation", "Desconto maior que o subtotal.", { discount: "Maior que o subtotal." });
+  // preço abaixo do catálogo conta como desconto para a regra dos 10%
+  if ((discount + belowCatalog) * 100n > (subtotal + belowCatalog) * DISCOUNT_FREE_PERCENT && !can(ctx, "sales.discount")) {
+    throw new DomainError("forbidden", `Desconto acima de ${DISCOUNT_FREE_PERCENT}% precisa de quem pode conceder descontos.`);
+  }
+}
+
+function todayIn(tz: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+
+async function paidCount(tx: Tx, lotId: string) {
+  const [r] = await tx.select({ n: sql<number>`count(*)::int` }).from(orders)
+    .where(and(eq(orders.lotId, lotId), inArray(orders.status, PAID_STATUSES)));
+  return r.n;
+}
+
+/** Lote travado (FOR UPDATE): quem registra pagamento no mesmo lote espera a vez. */
+async function lockOpenLot(tx: Tx, lotId: string) {
+  const [lot] = await tx.select().from(presaleLots).where(eq(presaleLots.id, lotId)).for("update");
+  if (!lot) throw new DomainError("not_found", "Lote de pré-venda não encontrado.");
+  return lot;
+}
+
+function assertLotOpen(lot: typeof presaleLots.$inferSelect, tz: string) {
+  const today = todayIn(tz);
+  if (lot.closedAt) throw new DomainError("invalid_state", `O lote "${lot.name}" está encerrado.`);
+  if (lot.opensOn && today < lot.opensOn) throw new DomainError("invalid_state", `O lote "${lot.name}" abre em ${lot.opensOn.split("-").reverse().join("/")}.`);
+  if (lot.closesOn && today > lot.closesOn) throw new DomainError("invalid_state", `O lote "${lot.name}" fechou em ${lot.closesOn.split("-").reverse().join("/")}.`);
+}
+
+async function reserveForOrder(tx: Tx, ctx: TenantCtx, order: { id: string; unitId: string; number: number }) {
+  const lines = await tx.select({ itemId: orderItems.itemId, qty: orderItems.qty }).from(orderItems).where(eq(orderItems.orderId, order.id));
+  const needs = await expandToStock(tx, lines);
+  // embalagem de envio: uma por pedido (envelope ou caixa, pela quantidade de itens; Configurações › Expedição)
+  const pack = choosePackaging(await shippingTx(tx, ctx.orgId), needs);
+  if (pack) {
+    const same = needs.find((n) => n.itemId === pack);
+    if (same) same.qty = fromMilli(toMilli(same.qty) + 1000n); else needs.push({ itemId: pack, qty: "1.000" });
+  }
+  // confere tudo antes para dizer de uma vez o que falta (o CHECK do banco continua garantindo sob concorrência)
+  const info = await tx.select({ id: items.id, sku: items.sku, unit: items.unit,
+    free: sql<string>`coalesce((select (b.on_hand - b.reserved)::text from erp.stock_balances b
+      where b.item_id = items.id and b.unit_id = ${order.unitId}), '0')` })
+    .from(items).where(inArray(items.id, needs.map((n) => n.itemId)));
+  const short = needs.map((n) => ({ n, it: info.find((i) => i.id === n.itemId)! }))
+    .filter(({ n, it }) => toMilli(n.qty) > toMilli(Number(it.free).toFixed(3)))
+    .sort((a, b) => a.it.sku.localeCompare(b.it.sku));
+  if (short.length) {
+    throw new DomainError("invalid_state", `Falta estoque nesta unidade: ${short.map(({ n, it }) =>
+      `${it.sku} (precisa ${formatQty(n.qty, it.unit)}, livre ${formatQty(it.free, it.unit)})`).join("; ")}.`);
+  }
+  for (const n of needs) {
+    await reserveInTx(tx, ctx, { itemId: n.itemId, unitId: order.unitId, qty: n.qty, refType: REF_TYPE, refId: order.id });
+  }
+  return needs;
+}
+
+async function activeReservations(tx: Tx, orderId: string) {
+  return tx.select().from(stockReservations)
+    .where(and(eq(stockReservations.refType, REF_TYPE), eq(stockReservations.refId, orderId), eq(stockReservations.status, "ativa")));
+}
+
+export async function releaseAll(tx: Tx, ctx: TenantCtx, orderId: string) {
+  for (const r of await activeReservations(tx, orderId)) await closeReservationInTx(tx, ctx, r.id, "liberada");
+}
+
+export async function logEvent(tx: Tx, ctx: TenantCtx, orderId: string, from: OrderStatus | null, to: OrderStatus, note?: string | null) {
+  await tx.insert(orderEvents).values({ orgId: ctx.orgId, orderId, fromStatus: from, toStatus: to, note: note ?? null, actorUserId: ctx.userId });
+}
+
+async function lockOrder(tx: Tx, orderId: string) {
+  const [o] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
+  if (!o) throw new DomainError("not_found", "Pedido não encontrado.");
+  return o;
+}
+
+async function loadUnit(tx: Tx, unitId: string) {
+  const [u] = await tx.select().from(units).where(eq(units.id, unitId)).limit(1);
+  if (!u) throw new DomainError("not_found", "Unidade não encontrada.");
+  if (u.archivedAt) throw new DomainError("invalid_state", "Unidade arquivada.");
+  return u;
+}
+
+// ---------------------------------------------------------------- pedidos
+
+export async function createOrder(actor: Actor, input: OrderInput) {
+  const d = parseOrThrow(orderSchema, input);
+  if (d.kind === "pre_venda" && !d.lotId) throw new DomainError("validation", "Pré-venda precisa de um lote.", { lotId: "Escolha o lote." });
+  if (d.kind === "pronta_entrega" && d.lotId) throw new DomainError("validation", "Pronta entrega não usa lote.");
+  if (d.alreadyDelivered && d.kind !== "pronta_entrega") throw new DomainError("validation", "\"Já entregue\" vale para venda de pronta entrega.");
+  if (d.alreadyDelivered && !d.payment && !d.paymentDueOn) {
+    throw new DomainError("validation", "Entregue sem pagamento: informe quando o cliente vai pagar.", { paymentDueOn: "Informe o vencimento." });
+  }
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    await loadUnit(tx, d.unitId);
+    if (d.lotId) {
+      const [lot] = await tx.select().from(presaleLots).where(eq(presaleLots.id, d.lotId)).limit(1);
+      if (!lot) throw new DomainError("not_found", "Lote de pré-venda não encontrado.");
+      assertLotOpen(lot, ctx.timezone);
+      if (await paidCount(tx, lot.id) >= lot.capacity) throw new DomainError("invalid_state", `O lote "${lot.name}" está esgotado.`);
+    }
+    const { priced, subtotal, belowCatalog } = await priceLines(tx, d.lines);
+    checkDiscount(ctx, subtotal, d.discount, belowCatalog);
+    const total = subtotal - d.discount + d.shipping;
+    const today = todayIn(ctx.timezone);
+    for (const [day, field] of [[d.soldOn, "soldOn"], [d.payment?.paidOn ?? null, "paidOn"]] as const) {
+      if (day && day > today) throw new DomainError("validation", "A data não pode ser no futuro.", { [field]: "Data no futuro." });
+    }
+    const number = await nextNumber(tx, ctx.orgId);
+    let order;
+    try {
+      [order] = await tx.transaction(async (sp) => sp.insert(orders).values({
+        orgId: ctx.orgId, number, kind: d.kind, channel: d.channel, lotId: d.lotId, unitId: d.unitId,
+        customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
+        customerDoc: d.customerDoc, shippingAddress: d.shippingAddress,
+        subtotal: toDecimalString(subtotal), discount: toDecimalString(d.discount), shipping: toDecimalString(d.shipping),
+        total: toDecimalString(total), externalRef: d.externalRef, createdBy: ctx.userId,
+        notes: d.alreadyDelivered && !d.takeStock ? [d.notes, "Entregue antes do controle de estoque: o estoque não foi baixado."].filter(Boolean).join(" ") : d.notes,
+        ...(d.soldOn && d.soldOn !== today ? { createdAt: localNoon(d.soldOn, ctx.timezone) } : {}),
+      }).returning());
+    } catch (e) { fromPg(e, `Já existe pedido com a referência ${d.externalRef} neste canal.`); }
+    await tx.insert(orderItems).values(priced.map((p) => ({ ...p, orgId: ctx.orgId, orderId: order.id })));
+    if (d.kind === "pronta_entrega" && (!d.alreadyDelivered || d.takeStock)) await reserveForOrder(tx, ctx, order);
+    if (d.alreadyDelivered && d.takeStock) {   // entregue na hora: a reserva vira baixa
+      for (const r of await activeReservations(tx, order.id)) await closeReservationInTx(tx, ctx, r.id, "consumida", `Entrega do pedido ${formatOrderNumber(number)}`);
+    }
+    await logEvent(tx, ctx, order.id, null, "aberto", d.alreadyDelivered ? (d.takeStock ? "Entregue na hora: estoque baixado." : "Venda anterior ao controle de estoque.")
+      : d.kind === "pronta_entrega" ? "Estoque reservado." : null);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.created", entityType: "order", entityId: order.id,
+      data: { number, kind: d.kind, total: toDecimalString(total), soldOn: d.soldOn }, ip: actor.ip });
+    if (d.alreadyDelivered && !d.payment) {   // entregue, paga depois: vira a receber no financeiro
+      const when = d.soldOn && d.soldOn !== today ? localNoon(d.soldOn, ctx.timezone) : new Date();
+      const [done] = await tx.update(orders).set({ status: "entregue", shippedAt: when, deliveredAt: when, paymentDueOn: d.paymentDueOn })
+        .where(eq(orders.id, order.id)).returning();
+      await logEvent(tx, ctx, order.id, "aberto", "entregue", `Entregue; pagamento a receber em ${d.paymentDueOn!.split("-").reverse().join("/")}.`);
+      return done;
+    }
+    if (d.payment) {   // venda já paga (ex.: Mercado Livre, ponto de venda): registra o pagamento junto
+      const paid = (await markPaidTx(tx, ctx, actor, order, { ...d.payment, overCapacity: true, note: null })).order;
+      if (!d.alreadyDelivered) return paid;
+      const when = paid.paidAt ?? new Date();
+      const [done] = await tx.update(orders).set({ status: "entregue", shippedAt: when, deliveredAt: when }).where(eq(orders.id, order.id)).returning();
+      await logEvent(tx, ctx, order.id, "pago", "entregue", d.takeStock ? "Entregue na hora." : "Entregue antes do controle de estoque (sem baixa).");
+      return done;
+    }
+    return order;
+  });
+}
+
+/** Meio-dia do dia informado no fuso da organização (data de venda/pagamento lançada depois). */
+function localNoon(day: string, tz: string) {
+  const guess = new Date(`${day}T12:00:00Z`);
+  const h = Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(guess));
+  return new Date(guess.getTime() + (12 - h) * 3_600_000);
+}
+
+export async function updateOrder(actor: Actor, orderId: string, input: OrderUpdateInput) {
+  const d = parseOrThrow(orderUpdateSchema, input);
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const o = await lockOrder(tx, orderId);
+    if (o.status !== "aberto") throw new DomainError("invalid_state", "Só dá para editar pedido aguardando pagamento.");
+    await loadUnit(tx, d.unitId);
+    const { priced, subtotal, belowCatalog } = await priceLines(tx, d.lines);
+    checkDiscount(ctx, subtotal, d.discount, belowCatalog);
+    const total = subtotal - d.discount + d.shipping;
+    if (o.kind === "pronta_entrega") await releaseAll(tx, ctx, o.id);
+    await tx.delete(orderItems).where(eq(orderItems.orderId, o.id));
+    await tx.insert(orderItems).values(priced.map((p) => ({ ...p, orgId: ctx.orgId, orderId: o.id })));
+    const [order] = await tx.update(orders).set({
+      unitId: d.unitId, customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
+      customerDoc: d.customerDoc, shippingAddress: d.shippingAddress, notes: d.notes,
+      subtotal: toDecimalString(subtotal), discount: toDecimalString(d.discount), shipping: toDecimalString(d.shipping),
+      total: toDecimalString(total),
+    }).where(eq(orders.id, o.id)).returning();
+    if (o.kind === "pronta_entrega") await reserveForOrder(tx, ctx, order);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.updated", entityType: "order", entityId: o.id,
+      data: { total: toDecimalString(total) }, ip: actor.ip });
+    return order;
+  });
+}
+
+export const paySchema = z.object({
+  paymentMethod: z.string().trim().min(2, "Informe a forma de pagamento.").max(40),
+  paymentRef: optText(120),
+  paidOn: dayField,                        // data do pagamento (vazio = agora)
+  overCapacity: z.boolean().default(false),
+  note: optText(300),
+});
+
+/** Registra o pagamento. Repetir com a mesma referência não faz nada (idempotente). */
+export async function markPaid(actor: Actor, orderId: string, input: z.input<typeof paySchema>) {
+  const d = parseOrThrow(paySchema, input);
+  return runAs(actor, "sales.manage", async (tx, ctx) => markPaidTx(tx, ctx, actor, await lockOrder(tx, orderId), d));
+}
+
+async function markPaidTx(tx: Tx, ctx: TenantCtx, actor: Actor, o: typeof orders.$inferSelect, d: z.output<typeof paySchema>) {
+  if (o.paidAt) {
+    if (d.paymentRef && o.paymentRef === d.paymentRef) return { order: o, repeated: true };
+    throw new DomainError("conflict", "Este pedido já está pago.");
+  }
+  const onCredit = !o.paidAt && !!o.paymentDueOn && o.status !== "cancelado";   // entregue a prazo: recebe sem mudar a situação
+  if (o.status !== "aberto" && !onCredit) throw new DomainError("invalid_state", `Pedido ${STATUS_LABEL[o.status as OrderStatus].toLowerCase()} não recebe pagamento.`);
+  const today = todayIn(ctx.timezone);
+  if (d.paidOn && d.paidOn > today) throw new DomainError("validation", "A data do pagamento não pode ser no futuro.", { paidOn: "Data no futuro." });
+  let note = d.note;
+  if (o.lotId) {
+    const lot = await lockOpenLot(tx, o.lotId);
+    const n = await paidCount(tx, lot.id);
+    if (n >= lot.capacity) {
+      if (!d.overCapacity) {
+        throw new DomainError("invalid_state", `O lote "${lot.name}" já tem ${n} de ${lot.capacity} pedidos pagos. Se o pagamento já foi recebido, marque "registrar acima do limite".`);
+      }
+      note = [note, `Registrado acima do limite do lote (${n + 1}/${lot.capacity}).`].filter(Boolean).join(" ");
+    }
+  }
+  const paidAt = d.paidOn && d.paidOn !== today ? localNoon(d.paidOn, ctx.timezone) : new Date();
+  const [order] = await tx.update(orders).set({ status: onCredit ? o.status : "pago", paidAt, paymentMethod: d.paymentMethod, paymentRef: d.paymentRef })
+    .where(eq(orders.id, o.id)).returning();
+  await logEvent(tx, ctx, o.id, o.status as OrderStatus, onCredit ? (o.status as OrderStatus) : "pago",
+    [`Forma: ${d.paymentMethod}.`, d.paidOn && d.paidOn !== today ? `Pago em ${d.paidOn.split("-").reverse().join("/")}.` : null, note].filter(Boolean).join(" "));
+  await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.paid", entityType: "order", entityId: o.id,
+    data: { method: d.paymentMethod, ref: d.paymentRef, paidOn: d.paidOn, overCapacity: d.overCapacity }, ip: actor.ip });
+  return { order, repeated: false };
+}
+
+const STEP_PERMS: Partial<Record<OrderStatus, Permission[]>> = {
+  em_producao: ["production.plan", "sales.manage"],
+  pronto: ["shipping.manage", "sales.manage"],
+  enviado: ["shipping.manage", "sales.manage"],
+  entregue: ["shipping.manage", "sales.manage"],
+};
+
+/** Avança o pedido no fluxo (produção, separação, envio, entrega). Pagamento e cancelamento têm funções próprias. */
+export async function advanceOrder(actor: Actor, orderId: string, to: OrderStatus, opts: { note?: string; trackingCode?: string } = {}) {
+  const perms = STEP_PERMS[to];
+  if (!perms) throw new DomainError("validation", "Use as ações de pagamento ou cancelamento.");
+  return runAs(actor, null, async (tx, ctx) => {
+    assertAny(ctx, perms);
+    const o = await lockOrder(tx, orderId);
+    const from = o.status as OrderStatus;
+    if (!nextStatuses(from, o.kind).includes(to)) {
+      throw new DomainError("invalid_state", `Não dá para ir de "${STATUS_LABEL[from]}" para "${STATUS_LABEL[to]}".`);
+    }
+    const patch: Partial<typeof orders.$inferInsert> = { status: to };
+    let note = opts.note?.trim() || null;
+    if (to === "pronto") {
+      // pré-venda reserva agora (pacotes prontos); pronta entrega já reservou ao criar
+      const active = await activeReservations(tx, o.id);
+      if (!active.length) {
+        await reserveForOrder(tx, ctx, o);
+        note = [note, "Estoque reservado para envio."].filter(Boolean).join(" ");
+      }
+    }
+    if (to === "enviado") {
+      const tracking = opts.trackingCode?.trim() || null;
+      if (tracking && tracking.length > 60) throw new DomainError("validation", "Código de rastreio longo demais.");
+      const active = await activeReservations(tx, o.id);
+      if (!active.length) throw new DomainError("invalid_state", "Pedido sem estoque reservado. Separe antes de enviar.");
+      for (const r of active) await closeReservationInTx(tx, ctx, r.id, "consumida", `Envio do pedido ${formatOrderNumber(o.number)}`);
+      Object.assign(patch, { shippedAt: new Date(), trackingCode: tracking ?? o.trackingCode });
+      if (tracking) note = [note, `Rastreio: ${tracking}.`].filter(Boolean).join(" ");
+    }
+    if (to === "entregue") patch.deliveredAt = new Date();
+    const [order] = await tx.update(orders).set(patch).where(eq(orders.id, o.id)).returning();
+    await logEvent(tx, ctx, o.id, from, to, note);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.status", entityType: "order", entityId: o.id,
+      data: { from, to }, ip: actor.ip });
+    return order;
+  });
+}
+
+export async function cancelOrder(actor: Actor, orderId: string, reason: string) {
+  const r = parseOrThrow(z.string().trim().min(3, "Explique o motivo do cancelamento.").max(300), reason);
+  return runAs(actor, "sales.cancel", async (tx, ctx) => {
+    const o = await lockOrder(tx, orderId);
+    const from = o.status as OrderStatus;
+    // enviado/entregue: só dá para cancelar o LANÇAMENTO se o estoque não foi baixado
+    // (venda antiga, planilha do ML). Com baixa, é devolução (ainda não existe) para o estoque voltar certo.
+    const shippedWithoutStock = (from === "enviado" || from === "entregue") && !(await tx.select({ id: stockReservations.id }).from(stockReservations)
+      .where(and(eq(stockReservations.refType, REF_TYPE), eq(stockReservations.refId, o.id), eq(stockReservations.status, "consumida"))).limit(1)).length;
+    if (!nextStatuses(from, o.kind).includes("cancelado") && !shippedWithoutStock) {
+      throw new DomainError("invalid_state", from === "enviado" || from === "entregue"
+        ? "Este pedido já baixou estoque no envio. Para desfazer, registre uma devolução (em breve) ou ajuste o estoque e me avise."
+        : `Pedido ${STATUS_LABEL[from].toLowerCase()} não pode ser cancelado aqui.`);
+    }
+    await releaseAll(tx, ctx, o.id);
+    const [order] = await tx.update(orders).set({ status: "cancelado", canceledAt: new Date(), cancelReason: r })
+      .where(eq(orders.id, o.id)).returning();
+    const note = o.paidAt ? `${r} Atenção: pedido já pago, faça o estorno no meio de pagamento.` : r;
+    await logEvent(tx, ctx, o.id, from, "cancelado", note);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.canceled", entityType: "order", entityId: o.id,
+      data: { from, reason: r }, ip: actor.ip });
+    return order;
+  });
+}
+
+export async function getOrder(actor: Actor, orderId: string) {
+  return runAs(actor, "sales.read", async (tx) => {
+    const [order] = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!order) throw new DomainError("not_found", "Pedido não encontrado.");
+    const lines = await tx.select({ line: orderItems, sku: items.sku, kind: items.kind }).from(orderItems)
+      .innerJoin(items, eq(items.id, orderItems.itemId)).where(eq(orderItems.orderId, orderId)).orderBy(asc(items.sku));
+    const events = await tx.select({ e: orderEvents, actorName: users.name }).from(orderEvents)
+      .leftJoin(users, eq(users.id, orderEvents.actorUserId)).where(eq(orderEvents.orderId, orderId)).orderBy(asc(orderEvents.id));
+    const reservations = await tx.select({ r: stockReservations, sku: items.sku, name: items.name, unit: items.unit }).from(stockReservations)
+      .innerJoin(items, eq(items.id, stockReservations.itemId))
+      .where(and(eq(stockReservations.refType, REF_TYPE), eq(stockReservations.refId, orderId))).orderBy(asc(items.sku));
+    const [unit] = await tx.select({ id: units.id, name: units.name }).from(units).where(eq(units.id, order.unitId));
+    const lot = order.lotId ? (await tx.select().from(presaleLots).where(eq(presaleLots.id, order.lotId)))[0] : null;
+    return { order, lines, events, reservations, unit, lot };
+  });
+}
+
+export async function listOrders(actor: Actor,
+  f: { status?: OrderStatus; kind?: "pre_venda" | "pronta_entrega"; lotId?: string; q?: string; paidMonth?: string } = {}) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const where = [];
+    // "pagos no mês" (o mesmo número do painel): pela data do pagamento, em qualquer situação atual, menos cancelado
+    if (f.paidMonth && /^\d{4}-\d{2}$/.test(f.paidMonth)) {
+      where.push(sql`${orders.paidAt} is not null and ${orders.status} <> 'cancelado'
+        and to_char(${orders.paidAt} at time zone ${ctx.timezone}, 'YYYY-MM') = ${f.paidMonth}`);
+    }
+    if (f.status) where.push(eq(orders.status, f.status));
+    if (f.kind) where.push(eq(orders.kind, f.kind));
+    if (f.lotId) where.push(eq(orders.lotId, f.lotId));
+    const q = f.q?.trim();
+    if (q) {
+      const n = Number(q.replace(/^p0*/i, ""));
+      where.push(or(ilike(orders.customerName, `%${q}%`), ilike(orders.customerEmail, `%${q}%`), ilike(orders.externalRef, `%${q}%`),
+        Number.isInteger(n) && n > 0 ? eq(orders.number, n) : undefined));
+    }
+    return tx.select({
+      order: orders,
+      lotName: presaleLots.name,
+      itemsCount: sql<number>`(select coalesce(sum(qty), 0)::int from erp.order_items oi where oi.order_id = orders.id)`,
+    }).from(orders).leftJoin(presaleLots, eq(presaleLots.id, orders.lotId))
+      .where(where.length ? and(...where) : undefined).orderBy(desc(orders.number)).limit(200);
+  });
+}
+
+/** Resumo por status para o topo da tela de pedidos. */
+export async function orderSummary(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx) => tx.select({
+    status: orders.status, n: sql<number>`count(*)::int`, total: sql<string>`coalesce(sum(${orders.total}), 0)::text`,
+  }).from(orders).groupBy(orders.status));
+}
+
+/**
+ * Demanda de produção da pré-venda: pedidos pagos ainda não separados, abertos até os itens com estoque,
+ * comparados ao saldo livre de todas as unidades.
+ */
+export async function productionDemand(actor: Actor, opts: { lotId?: string } = {}) {
+  return runAs(actor, null, async (tx, ctx) => {
+    assertAny(ctx, ["sales.read", "production.read"]);
+    // pedidos pendentes e suas linhas numa consulta só (cada ida ao banco conta)
+    const lines = await tx.select({ itemId: orderItems.itemId, qty: sql<number>`sum(${orderItems.qty})::int` })
+      .from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))
+      .where(and(eq(orders.kind, "pre_venda"), inArray(orders.status, ["pago", "em_producao"]), opts.lotId ? eq(orders.lotId, opts.lotId) : undefined))
+      .groupBy(orderItems.itemId);
+    if (!lines.length) return { orders: 0, rows: [] };
+    const [[{ n: pendingCount }], needs] = await Promise.all([   // mesma conexão: o driver envia as duas juntas
+      tx.select({ n: sql<number>`count(*)::int` }).from(orders)
+        .where(and(eq(orders.kind, "pre_venda"), inArray(orders.status, ["pago", "em_producao"]), opts.lotId ? eq(orders.lotId, opts.lotId) : undefined)),
+      expandToStock(tx, lines),
+    ]);
+    const ids = needs.map((n) => n.itemId);
+    const info = await tx.select({ id: items.id, sku: items.sku, name: items.name, unit: items.unit, kind: items.kind,
+      free: sql<string>`coalesce((select sum(b.on_hand - b.reserved) from erp.stock_balances b where b.item_id = items.id), 0)::text` })
+      .from(items).where(inArray(items.id, ids));
+    const rows = needs.map((n) => {
+      const it = info.find((i) => i.id === n.itemId)!;
+      const missing = Math.max(0, Number(n.qty) - Number(it.free));
+      return { id: it.id, sku: it.sku, name: it.name, unit: it.unit, kind: it.kind, needed: n.qty, free: it.free, missing: missing.toFixed(3) };
+    }).sort((a, b) => a.sku.localeCompare(b.sku));
+    return { orders: pendingCount, rows };
+  });
+}
+
+/** Opções para o formulário de pedido. */
+export async function orderFormOptions(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const sellable = await tx.select({ id: items.id, sku: items.sku, name: items.name, price: items.price, kind: items.kind })
+      .from(items).where(and(eq(items.sellable, true), isNull(items.archivedAt))).orderBy(asc(items.sku));
+    const unitRows = await tx.select({ id: units.id, name: units.name }).from(units).where(and(isNull(units.archivedAt), sql`${units.kind} <> 'consignacao'`)).orderBy(asc(units.name));
+    const lots = await listLotsTx(tx);
+    const today = todayIn(ctx.timezone);
+    const openLots = lots.filter((l) => !l.closedAt && (!l.closesOn || l.closesOn >= today) && (!l.opensOn || l.opensOn <= today) && l.paid < l.capacity);
+    return { items: sellable.filter((i) => i.price !== null), units: unitRows, lots: openLots };
+  });
+}
+
+// ---------------------------------------------------------------- lotes
+
+async function listLotsTx(tx: Tx) {
+  return tx.select({
+    id: presaleLots.id, name: presaleLots.name, capacity: presaleLots.capacity, opensOn: presaleLots.opensOn,
+    closesOn: presaleLots.closesOn, shipsOn: presaleLots.shipsOn, closedAt: presaleLots.closedAt, notes: presaleLots.notes,
+    paid: sql<number>`(select count(*)::int from erp.orders o where o.lot_id = presale_lots.id and o.status in ('pago','em_producao','pronto','enviado','entregue'))`,
+    open: sql<number>`(select count(*)::int from erp.orders o where o.lot_id = presale_lots.id and o.status = 'aberto')`,
+  }).from(presaleLots).orderBy(desc(presaleLots.createdAt));
+}
+
+export async function listLots(actor: Actor) {
+  return runAs(actor, "sales.read", (tx) => listLotsTx(tx));
+}
+
+const dateField = z.string().trim().nullish().transform((v) => (v ? v : null))
+  .refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data inválida.");
+
+export const lotSchema = z.object({
+  name: z.string().trim().min(2, "Dê um nome ao lote.").max(80),
+  capacity: z.coerce.number().int("Número inteiro.").min(1, "Mínimo 1 pedido.").max(100000),
+  opensOn: dateField,
+  closesOn: dateField,
+  shipsOn: dateField,
+  notes: optText(500),
+}).refine((l) => !l.opensOn || !l.closesOn || l.closesOn >= l.opensOn, { message: "O fim vem depois do início.", path: ["closesOn"] });
+
+export async function createLot(actor: Actor, input: z.input<typeof lotSchema>) {
+  const d = parseOrThrow(lotSchema, input);
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    let lot;
+    try {
+      [lot] = await tx.transaction((sp) => sp.insert(presaleLots).values({ orgId: ctx.orgId, ...d }).returning());
+    } catch (e) { fromPg(e, "Já existe um lote com esse nome."); }
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "lot.created", entityType: "presale_lot", entityId: lot.id,
+      data: { name: d.name, capacity: d.capacity }, ip: actor.ip });
+    return lot;
+  });
+}
+
+export async function updateLot(actor: Actor, lotId: string, input: z.input<typeof lotSchema> & { closed?: boolean }) {
+  const d = parseOrThrow(lotSchema, input);
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const lot = await lockOpenLot(tx, lotId);
+    const n = await paidCount(tx, lotId);
+    if (d.capacity < n) throw new DomainError("validation", `O lote já tem ${n} pedidos pagos; a capacidade não pode ser menor.`, { capacity: `Mínimo ${n}.` });
+    const closedAt = input.closed === undefined ? lot.closedAt : input.closed ? (lot.closedAt ?? new Date()) : null;
+    let updated;
+    try {
+      [updated] = await tx.transaction((sp) => sp.update(presaleLots).set({ ...d, closedAt }).where(eq(presaleLots.id, lotId)).returning());
+    } catch (e) { fromPg(e, "Já existe um lote com esse nome."); }
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "lot.updated", entityType: "presale_lot", entityId: lotId,
+      data: { capacity: d.capacity, closed: !!closedAt }, ip: actor.ip });
+    return updated;
+  });
+}
+

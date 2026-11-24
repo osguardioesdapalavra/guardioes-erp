@@ -1,0 +1,268 @@
+import Link from "next/link";
+import { financeOverview } from "@/server/modules/finance/finance";
+import { after } from "next/server";
+import { shouldAutoSync, syncFromSite } from "@/server/modules/sales/site-import";
+import { CurveChart, GoalBar, HBars, SplitBar, fmtNum } from "@/app/ui/charts";
+import { can } from "@/server/modules/access/context";
+import { ddmm } from "@/server/lib/dates";
+import { formatBRL, parseMoney } from "@/server/lib/money";
+import { loadDashboard, type Pace } from "@/server/modules/insights/dashboard";
+import { orgOverview } from "@/server/modules/organizations/organizations";
+import { productionDemand } from "@/server/modules/sales/orders";
+import { CHANNEL_LABEL, formatOrderNumber, type OrderChannel } from "@/server/modules/sales/format";
+import { requireTenant } from "@/server/web/session";
+
+export const metadata = { title: "Painel" };
+
+const STATUS: Record<Pace["status"], [string, string]> = {
+  acima: ["Acima do ritmo", "ok"], no_ritmo: ["No ritmo", "ok"], abaixo: ["Abaixo", "danger"],
+  nao_comecou: ["Ainda não abriu", "info"], encerrado: ["Encerrado", "info"],
+};
+const CH_COLORS = ["var(--navy-2)", "#8b6fe0", "#e59a3a", "var(--green)", "var(--pink)", "#8a91a8"];
+const pct = (a: bigint, b: bigint) => (b > 0n ? Math.round(Number((a * 1000n) / b) / 10) - 100 : null);
+
+export default async function Painel() {
+  const t = await requireTenant();
+  const salesOk = can(t, "sales.read");
+  // importação automática dos pedidos do site (se ligada): roda depois da resposta, não atrasa o painel
+  if (can(t, "sales.manage")) {
+    const actor = { userId: t.userId, orgId: t.orgId, ip: t.ip };
+    after(async () => { try { if (await shouldAutoSync(actor)) await syncFromSite(actor); } catch { /* aparece na tela de pedidos */ } });
+  }
+  const [d, ov, demand, fin] = await Promise.all([
+    loadDashboard(t), orgOverview(t), salesOk ? productionDemand(t) : Promise.resolve({ orders: 0, rows: [] }),
+    can(t, "finance.read") ? financeOverview(t).then((x) => x.totals) : Promise.resolve(null),
+  ]);
+  const first = t.session.user.name.split(" ")[0];
+  const s = d.sales, p = s?.lotPace ?? null;
+  const todayMonth = new Date().toLocaleDateString("en-CA", { timeZone: t.timezone }).slice(0, 7);
+  const missingRows = demand.rows.filter((r) => Number(r.missing) > 0).sort((a, b) => Number(b.missing) - Number(a.missing));
+  const growth = s ? pct(s.month.revenue, s.month.prevRevenue) : null;
+  const monthName = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" }).format(new Date(`${d.monthStart}T12:00:00Z`));
+
+  const alerts: { tone: "danger" | "warn" | "ok"; title: string; text: string; href: string; cta: string }[] = [];
+  if (s) {
+    for (const o of s.awaiting.filter((x) => x.days >= 2)) alerts.push({ tone: o.days >= 5 ? "danger" : "warn",
+      title: `Pedido aguardando pagamento há ${o.days} dias`, text: `${formatOrderNumber(o.number)} · ${o.customer_name} · ${formatBRL(parseMoney(o.total))}`,
+      href: `/app/pedidos/${o.id}`, cta: "Abrir" });
+    if (s.month.toMake) alerts.push({ tone: "warn", title: `${s.month.toMake} pedido(s) pago(s) para produzir ou separar`,
+      text: missingRows.length ? `Falta produzir: ${missingRows.slice(0, 3).map((r) => `${r.sku} ${fmtNum(Number(r.missing))}`).join(" · ")}` : "O estoque livre cobre tudo: dá para separar.",
+      href: "/app/pedidos?status=pago", cta: "Ver" });
+    if (s.month.ready) alerts.push({ tone: "warn", title: `${s.month.ready} pedido(s) separado(s) esperando envio`, text: "Gerar etiqueta e marcar como enviado.",
+      href: "/app/pedidos?status=pronto", cta: "Ver" });
+  }
+  if (fin?.recLateN) alerts.push({ tone: "danger", title: `${fin.recLateN} recebimento(s) vencido(s)`, text: `${formatBRL(fin.recLate)} para cobrar ou dar baixa.`,
+    href: "/app/financeiro", cta: "Ver" });
+  if (fin?.payLateN) alerts.push({ tone: "danger", title: `${fin.payLateN} conta(s) a pagar vencida(s)`, text: `${formatBRL(fin.payLate)} em aberto.`,
+    href: "/app/financeiro?v=pagar", cta: "Ver" });
+  if (d.stock?.low) alerts.push({ tone: "danger", title: `${d.stock.low} item(ns) abaixo do estoque mínimo`, text: "Repor antes que trave a produção ou a separação.",
+    href: "/app/estoque?baixo=1", cta: "Ver" });
+  if (d.purchases?.drafts) alerts.push({ tone: "warn", title: `${d.purchases.drafts} nota(s) de compra em rascunho`, text: "Ligar os itens e lançar para atualizar estoque e custo.",
+    href: "/app/compras?status=rascunho", cta: "Lançar" });
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Olá, {first}.</h1>
+          <p>Como está o negócio hoje, {ddmm(d.today)}. Tudo aqui vem dos registros do sistema.</p>
+        </div>
+      </div>
+
+      {s && (
+        <section className="card dash-hero" aria-label="Meta de vendas">
+          {s.lot && p ? (
+            <div>
+              <div className="eyebrow">Pedidos pagos · {s.lot.name}</div>
+              <div className="dash-big"><b>{p.done}</b><span>de {p.target}</span></div>
+              <GoalBar done={p.done} target={p.target} expected={p.status === "nao_comecou" ? undefined : p.expectedToday} />
+              <div className="dash-foot">
+                <span>{ddmm(s.lot.start)} a {ddmm(s.lot.end)} · dia {p.elapsed} de {p.totalDays} · {p.goalPct}% da meta</span>
+                <span className={`badge ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</span>
+              </div>
+              {s.lot.open > 0 && <p className="muted small" style={{ marginTop: 10 }}>+ {s.lot.open} pedido(s) do lote aguardando pagamento.</p>}
+            </div>
+          ) : (
+            <div>
+              <div className="eyebrow">Vendido em {monthName}</div>
+              <div className="dash-big"><b>{formatBRL(s.month.revenue)}</b></div>
+              <p className="muted">{s.month.paid} pedido(s) pago(s). Crie um lote em Configurações › Lotes para acompanhar uma meta.</p>
+            </div>
+          )}
+          <div className="tiles">
+            {p ? <>
+              <div className="tile"><div className="label">Alvo de hoje</div><div className="value">{fmtNum(p.expectedToday)}</div><div className="hint">pedidos pagos até hoje</div></div>
+              <div className={`tile ${p.gap < 0 ? "danger" : "ok"}`}><div className="label">Gap</div><div className="value">{p.gap > 0 ? "+" : ""}{fmtNum(p.gap)}</div><div className="hint">realizado − alvo</div></div>
+              <div className={`tile ${p.pacePct !== null && p.pacePct < 95 ? "danger" : "ok"}`}><div className="label">% do ritmo</div><div className="value">{p.pacePct ?? "—"}{p.pacePct !== null && "%"}</div><div className="hint">{p.pacePct === null ? "cedo para medir · " : ""}{p.goalPct}% da meta do lote</div></div>
+              <div className="tile"><div className="label">Faltam</div><div className="value">{p.missing}</div><div className="hint">{p.remaining} dia(s) até fechar</div></div>
+              <div className="tile"><div className="label">Por dia</div><div className="value">{p.perDay === null ? "—" : fmtNum(p.perDay)}</div><div className="hint">amanhã precisa ter {p.tomorrow}</div></div>
+              <div className="tile warn"><div className="label">Previsão</div><div className="value">{p.forecast ?? "—"}</div><div className="hint">no ritmo atual</div></div>
+            </> : <>
+              <div className="tile"><div className="label">Pedidos pagos</div><div className="value">{s.month.paid}</div><div className="hint">no mês</div></div>
+              <div className="tile"><div className="label">Ticket médio</div><div className="value">{formatBRL(s.month.ticket)}</div><div className="hint">por pedido pago</div></div>
+              <div className={`tile ${growth !== null && growth < 0 ? "danger" : "ok"}`}><div className="label">x mês anterior</div>
+                <div className="value">{growth === null ? "—" : `${growth > 0 ? "+" : ""}${growth}%`}</div><div className="hint">até o mesmo dia</div></div>
+            </>}
+          </div>
+        </section>
+      )}
+
+      {s && (
+        <div className="grid-curve" style={{ marginTop: 16 }}>
+          <section className="card">
+            <div className="card-head"><h2>Curva de vendas</h2>
+              <div className="chart-legend"><span><i />Pagos acumulados</span>{s.lot && <span><i className="dash" />Meta do lote</span>}</div></div>
+            <div className="chart-scroll">
+              <CurveChart start={s.curve.start} end={s.curve.end} today={d.today} target={s.lot?.capacity ?? null} daily={s.curve.daily} />
+            </div>
+            {(() => {
+              const todayN = s.curve.daily.find((x) => x.d === d.today)?.n ?? 0;
+              const best = s.curve.daily.reduce((a, x) => (x.n > a.n ? x : a), { d: "", n: 0 });
+              const days = p ? p.elapsed : Number(d.today.slice(8, 10));
+              const total = s.curve.daily.reduce((a, x) => a + x.n, 0);
+              const value = s.curve.daily.reduce((a, x) => a + x.v, 0n);
+              return <div className="curve-sum">
+                <div className="tile"><div className="label">Hoje</div><div className="value">{todayN}</div></div>
+                <div className="tile"><div className="label">Média por dia</div><div className="value">{days ? fmtNum(total / days) : "—"}</div></div>
+                <div className="tile"><div className="label">Melhor dia</div><div className="value">{best.n || "—"}</div><div className="hint">{best.d ? ddmm(best.d) : ""}</div></div>
+                <div className="tile" style={{ flexGrow: 1.6 }}><div className="label">Faturado no lote</div><div className="value">{formatBRL(value)}</div></div>
+              </div>;
+            })()}
+          </section>
+          <section className="card">
+            <div className="card-head"><h2>Pendências</h2><span className="muted small">{alerts.length ? `${alerts.length} pedem ação` : ""}</span></div>
+            {alerts.length === 0 ? <div className="empty"><h3>Nada pendente</h3><p>Pedidos, estoque e compras em dia.</p></div> : (
+              <ul className="alerts">{alerts.slice(0, 6).map((a, i) => (
+                <li key={i} className={a.tone}><div><b>{a.title}</b><small>{a.text}</small></div>
+                  <Link className="btn btn-ghost btn-sm" href={a.href}>{a.cta}</Link></li>))}</ul>
+            )}
+          </section>
+        </div>
+      )}
+
+
+      {s && s.weeks.weeks.length > 1 && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <div className="card-head"><h2>Ritmo semana a semana</h2>
+            <span className="muted small">Semanas passadas: acumulado <sub>/alvo</sub>. Seguintes: quanto o acumulado precisa ter.</span></div>
+          <div className="table-wrap"><table className="weeks">
+            <thead><tr><th>Produto</th>{s.weeks.weeks.map((w) => <th key={w.from} className={w.current ? "now" : undefined}>{ddmm(w.from)}<small>a {ddmm(w.to)}</small></th>)}<th>Total</th></tr></thead>
+            <tbody>
+              {s.weeks.items.map((it) => (
+                <tr key={it.name}><td>{it.name}</td>
+                  {it.cells.map((c, i) => <td key={i} className={s.weeks.weeks[i].current ? "now" : undefined}>{s.weeks.weeks[i].past || s.weeks.weeks[i].current ? c : ""}</td>)}
+                  <td><b>{it.total}</b></td></tr>))}
+              <tr className="total"><td>Pedidos pagos</td>
+                {s.weeks.weeks.map((w) => (
+                  <td key={w.from} className={w.current ? "now" : undefined}>{w.past || w.current
+                    ? <span className={`wk ${w.target === null ? "" : w.acc >= w.target ? "ok" : "bad"}`}>{w.acc}{w.target !== null && <sub>/{w.target}</sub>}</span>
+                    : <b>{w.target ?? ""}</b>}</td>))}
+                <td><b>{s.weeks.weeks.at(-1)?.target ?? ""}</b></td></tr>
+            </tbody>
+          </table></div>
+        </section>
+      )}
+
+      {s && (
+        <div className="grid-3-even" style={{ marginTop: 16 }}>
+          <section className="card">
+            <div className="card-head"><h2>Mais vendidos</h2><span className="muted small">{monthName}</span></div>
+            {s.mix.length === 0 ? <p className="muted">Nenhum pedido pago no mês ainda.</p>
+              : <HBars rows={s.mix.map((m) => ({ label: m.name, value: m.qty, sub: formatBRL(m.v) }))} />}
+            {s.channels.length > 0 && <div style={{ marginTop: 18 }}><div className="eyebrow" style={{ marginBottom: 8 }}>Canais</div>
+              <SplitBar parts={s.channels.map((c, i) => ({ label: CHANNEL_LABEL[c.channel as OrderChannel] ?? c.channel, value: c.n, color: CH_COLORS[i % CH_COLORS.length], display: formatBRL(c.v) }))} /></div>}
+          </section>
+          <section className="card">
+            <div className="card-head"><h2>Pagamentos</h2><span className="muted small">{monthName}</span></div>
+            <div className="tiles" style={{ gridTemplateColumns: "1fr 1fr" }}>
+              <Link href={`/app/pedidos?pagos=${todayMonth}`} className="tile ok"><div className="label">Pagos no mês</div><div className="value">{s.month.paid}</div><div className="hint">{formatBRL(s.month.revenue)}</div></Link>
+              <Link href="/app/pedidos?status=aberto" className="tile warn"><div className="label">Aguardando</div><div className="value">{s.month.open}</div><div className="hint">{formatBRL(s.month.openValue)}</div></Link>
+              <div className="tile"><div className="label">Ticket médio</div><div className="value sm">{formatBRL(s.month.ticket)}</div>
+                <div className="hint">{growth === null ? "sem mês anterior" : `${growth > 0 ? "+" : ""}${growth}% vs. mês anterior`}</div></div>
+              <div className={`tile ${s.month.canceled ? "danger" : ""}`}><div className="label">Cancelados</div><div className="value">{s.month.canceled}</div><div className="hint">no mês</div></div>
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-head"><h2>Produção</h2><Link className="muted small" href="/app/producao">{monthName}</Link></div>
+            {d.production && (
+              <div className="tiles" style={{ gridTemplateColumns: "1fr 1fr", marginBottom: 14 }}>
+                <div className="tile ok"><div className="label">Peças boas</div><div className="value">{d.production.good}</div>
+                  <div className="hint">{d.production.trays} bandeja(s) · {fmtNum(d.production.hours)} h</div></div>
+                <div className={`tile ${d.production.failPct !== null && d.production.failPct > 10 ? "danger" : ""}`}><div className="label">Falha</div>
+                  <div className="value">{d.production.failPct === null ? "—" : `${fmtNum(d.production.failPct)}%`}</div>
+                  <div className="hint">{d.production.planned - d.production.good} de {d.production.planned} peças</div></div>
+                <div className="tile"><div className="label">Custo por peça</div><div className="value sm">{d.production.perGood === null ? "—" : formatBRL(d.production.perGood)}</div>
+                  <div className="hint">bandeja ÷ peças boas</div></div>
+                <div className="tile warn"><div className="label">Pacotes</div><div className="value">{d.production.packed}</div>
+                  <div className="hint">{fmtNum(d.production.packsFree)} pronto(s) livre(s){d.production.perPack !== null ? ` · ${formatBRL(d.production.perPack)} cada` : ""}</div></div>
+              </div>
+            )}
+            <div className="eyebrow" style={{ marginBottom: 8 }}>Fila da pré-venda · {demand.orders} pedido(s)</div>
+            {demand.rows.length === 0 ? <p className="muted small">Nenhum pedido pago esperando produção.</p>
+              : missingRows.length === 0 ? <ul className="alerts"><li className="ok"><div><b>Estoque cobre a fila</b><small>Todos os itens dos pedidos pagos estão livres no estoque.</small></div></li></ul>
+              : <HBars rows={missingRows.slice(0, 5).map((r) => ({ label: r.sku, value: Number(r.missing), sub: `precisa ${fmtNum(Number(r.needed))}`, tone: "danger" as const }))} />}
+          </section>
+        </div>
+      )}
+
+      <section className="grid grid-4" aria-label="Números do mês" style={{ marginTop: 16 }}>
+        {s && <Link href="/app/pedidos?status=enviado" className="stat" style={{ textDecoration: "none" }}>
+          <div className="label">Enviados no mês</div><div className="value">{s.month.shipped}</div><div className="hint">{s.month.ready} separado(s) esperando</div></Link>}
+        {d.stock && <Link href="/app/estoque" className="stat" style={{ textDecoration: "none" }}>
+          <div className="label">Valor em estoque</div><div className="value money">{formatBRL(d.stock.value)}</div>
+          <div className="hint">{d.stock.withoutCost ? `${d.stock.withoutCost} item(ns) ainda sem custo` : "pelo custo médio"}</div></Link>}
+        {d.purchases && <Link href="/app/compras" className="stat" style={{ textDecoration: "none" }}>
+          <div className="label">Compras no mês</div><div className="value money">{formatBRL(d.purchases.monthSpent)}</div>
+          <div className="hint">{d.purchases.monthCount} nota(s) lançada(s)</div></Link>}
+        {fin ? <Link href="/app/financeiro" className="stat" style={{ textDecoration: "none" }}>
+          <div className="label">A receber</div><div className="value money">{formatBRL(fin.recOpen)}</div>
+          <div className="hint">{fin.recLateN ? `${formatBRL(fin.recLate)} vencido` : `${formatBRL(fin.rec30)} nos próximos 30 dias`} · saldo {formatBRL(fin.cash)}</div></Link>
+        : <Link href="/app/catalogo" className="stat" style={{ textDecoration: "none" }}>
+          <div className="label">Itens no catálogo</div><div className="value">{ov.itens}</div><div className="hint">{ov.membros} pessoa(s) na equipe</div></Link>}
+      </section>
+
+      {(ov.empresas === 0 || ov.membros === 1) && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <div className="card-head"><h2>Primeiros passos</h2></div>
+          <div className="stack">
+            {ov.empresas === 0 && (
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <span>Cadastre a empresa (CNPJ) que vende e fabrica.</span>
+                {can(t, "company.manage") && <Link className="btn btn-accent btn-sm" href="/app/empresas/nova">Cadastrar empresa</Link>}
+              </div>
+            )}
+            {ov.membros === 1 && can(t, "team.manage") && (
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <span>Convide quem vai operar com você (cada um com o papel certo).</span>
+                <Link className="btn btn-ghost btn-sm" href="/app/equipe">Convidar equipe</Link>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {d.margin && d.margin.length > 0 && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <div className="card-head"><h2>Margem por produto</h2><span className="badge info">antes de taxas, frete e impostos</span></div>
+          <div className="margins">
+            {d.margin.map((k) => (
+              <div key={k.sku} className="margin-row">
+                <div className="margin-name"><b>{k.name}</b><small>{formatBRL(k.price)}{k.estimated ? " · com custo de referência" : ""}</small></div>
+                {k.cost === null ? <div className="muted small">Falta custo: {k.missing.join(", ")}</div> : <>
+                  <div className="margin-bar" role="img" aria-label={`custo ${formatBRL(k.cost)}, margem ${formatBRL(k.margin!)}`}>
+                    <span className="cost" style={{ flexGrow: Number(k.cost) }}>{formatBRL(k.cost)}</span>
+                    <span className="gain" style={{ flexGrow: Math.max(0, Number(k.margin)) }}>{formatBRL(k.margin!)}</span>
+                  </div>
+                  <b className={`margin-pct ${k.marginPct !== null && k.marginPct < 0 ? "bad" : ""}`}>{k.marginPct === null ? "—" : `${fmtNum(k.marginPct)}%`}</b>
+                </>}
+              </div>
+            ))}
+          </div>
+          <p className="muted small" style={{ marginTop: 10 }}>Custo = custo médio de compra (revenda) ou a composição: pacote = sachê + ficha + Guardião; kit = pacotes; cada produto vendido sozinho leva a embalagem de envio do pedido (Configurações › Expedição). Taxa do Mercado Pago, etiqueta e
+            impostos entram na Etapa 4 (financeiro).</p>
+        </section>
+      )}
+    </>
+  );
+}
+

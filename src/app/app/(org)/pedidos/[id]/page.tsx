@@ -1,0 +1,163 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { advanceOrderAction, cancelOrderAction, payOrderAction } from "@/app/actions/sales";
+import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
+import { NoAccess } from "@/app/ui/no-access";
+import { can } from "@/server/modules/access/context";
+import { formatCnpj } from "@/server/lib/documentos";
+import { isDomainError } from "@/server/lib/errors";
+import { formatBRL, parseMoney } from "@/server/lib/money";
+import { formatQty } from "@/server/lib/qty";
+import { getOrder } from "@/server/modules/sales/orders";
+import {
+  CHANNEL_LABEL, formatOrderNumber, KIND_LABEL, nextStatuses, STATUS_LABEL, STATUS_TONE, PAYMENT_METHODS, } from "@/server/modules/sales/format";
+import { requireTenant } from "@/server/web/session";
+
+export const metadata = { title: "Pedido" };
+
+const METHODS = PAYMENT_METHODS.map((m) => ({ value: m, label: m[0].toUpperCase() + m.slice(1) }));
+const STEP_TEXT = {
+  em_producao: { label: "Iniciar produção", help: "Marca que os bonecos deste pedido entraram na fila de impressão." },
+  pronto: { label: "Separar para envio", help: "Reserva os pacotes e a caixa no estoque. Precisa ter pacotes prontos." },
+  enviado: { label: "Marcar como enviado", help: "Baixa do estoque o que foi reservado." },
+  entregue: { label: "Confirmar entrega", help: "" },
+} as const;
+
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const t = await requireTenant();
+  if (!can(t, "sales.read")) return <NoAccess />;
+  const { id } = await params;
+  if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
+  const d = await getOrder(t, id).catch((e) => { if (isDomainError(e) && e.code === "not_found") notFound(); throw e; });
+  const o = d.order;
+  const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: t.timezone });
+  const next = nextStatuses(o.status, o.kind);
+  // venda já entregue que não baixou estoque (antiga, planilha do ML): dá para cancelar o lançamento e lançar de novo
+  const stockless = (o.status === "enviado" || o.status === "entregue") && !d.reservations.some((x) => x.r.status === "consumida");
+  const canCancel = next.includes("cancelado") || stockless;
+  const canSteps = {
+    em_producao: can(t, "production.plan") || can(t, "sales.manage"),
+    pronto: can(t, "shipping.manage") || can(t, "sales.manage"),
+    enviado: can(t, "shipping.manage") || can(t, "sales.manage"),
+    entregue: can(t, "shipping.manage") || can(t, "sales.manage"),
+  };
+  const steps = (["em_producao", "pronto", "enviado", "entregue"] as const).filter((s) => next.includes(s) && canSteps[s]);
+  const a = o.shippingAddress;
+  const addr = [a.logradouro && `${a.logradouro}${a.numero ? `, ${a.numero}` : ""}`, a.complemento, a.bairro,
+    a.cidade && `${a.cidade}${a.uf ? `/${a.uf}` : ""}`, a.cep && `CEP ${a.cep.replace(/(\d{5})(\d{3})/, "$1-$2")}`].filter(Boolean).join(" · ");
+  const phone = o.customerPhone ? o.customerPhone.replace(/^(\d{2})(\d{4,5})(\d{4})$/, "($1) $2-$3") : null;
+  const doc = o.customerDoc ? (o.customerDoc.length === 14 ? formatCnpj(o.customerDoc) : o.customerDoc.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")) : null;
+  return (
+    <>
+      <div className="crumbs"><Link href="/app/pedidos">Pedidos</Link> / {formatOrderNumber(o.number)}</div>
+      <div className="page-head">
+        <div>
+          <h1>Pedido {formatOrderNumber(o.number)} <span className={`badge ${STATUS_TONE[o.status]}`}>{STATUS_LABEL[o.status]}</span></h1>
+          <p>{KIND_LABEL[o.kind]}{d.lot && <> · {d.lot.name}</>} · {CHANNEL_LABEL[o.channel]}{o.externalRef && <> · {o.externalRef}</>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
+        </div>
+        {o.status === "aberto" && can(t, "sales.manage") && <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link>}
+      </div>
+
+      <div className="grid grid-2">
+        <section className="card">
+          <div className="card-head"><h2>Itens</h2></div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>Item</th><th>Qtd</th><th>Preço</th><th>Total</th></tr></thead>
+            <tbody>{d.lines.map(({ line: l }) => (
+              <tr key={l.id}><td>{l.description}</td><td>{l.qty}</td><td className="money">{formatBRL(parseMoney(l.unitPrice))}</td><td className="money">{formatBRL(parseMoney(l.total))}</td></tr>
+            ))}</tbody>
+            <tfoot>
+              <tr><td colSpan={3}>Subtotal</td><td className="money">{formatBRL(parseMoney(o.subtotal))}</td></tr>
+              {Number(o.discount) > 0 && <tr><td colSpan={3}>Desconto</td><td className="money">− {formatBRL(parseMoney(o.discount))}</td></tr>}
+              {Number(o.shipping) > 0 && <tr><td colSpan={3}>Frete</td><td className="money">{formatBRL(parseMoney(o.shipping))}</td></tr>}
+              <tr><td colSpan={3}><b>Total</b></td><td className="money"><b>{formatBRL(parseMoney(o.total))}</b></td></tr>
+            </tfoot>
+          </table></div>
+          {o.paidAt && <p className="muted small" style={{ marginTop: 8 }}>Pago em {fmt.format(o.paidAt)} · {o.paymentMethod}{o.paymentRef && ` · ${o.paymentRef}`}</p>}
+          {o.trackingCode && <p className="muted small">Rastreio: <span className="mono">{o.trackingCode}</span></p>}
+          {o.cancelReason && <div className="alert warn" style={{ marginTop: 8 }}>Cancelado: {o.cancelReason}</div>}
+        </section>
+
+        <section className="card">
+          <div className="card-head"><h2>Cliente</h2></div>
+          <p><b>{o.customerName}</b></p>
+          <p className="muted">{[o.customerEmail, phone, doc].filter(Boolean).join(" · ") || "Sem contato informado."}</p>
+          <p>{addr || <span className="muted">Sem endereço de entrega.</span>}</p>
+          {o.notes && <p className="muted small" style={{ whiteSpace: "pre-wrap" }}>{o.notes}</p>}
+        </section>
+      </div>
+
+      {(next.length > 0 || stockless) && (
+        <div className="grid grid-3" style={{ marginTop: 16 }}>
+          {next.includes("pago") && can(t, "sales.manage") && (
+            <section className="card">
+              <div className="card-head"><h2>Registrar pagamento</h2></div>
+              <ActionForm action={payOrderAction}>
+                <input type="hidden" name="id" value={o.id} />
+                <SelectField name="paymentMethod" label="Forma" options={METHODS} />
+                <Field name="paidOn" label="Data do pagamento" type="date" help="Vazio = hoje." />
+                <Field name="paymentRef" label="Referência / comprovante" placeholder="Ex.: ID do Mercado Pago" help="Com referência, registrar de novo não duplica." />
+                {o.lotId && <label className="check"><input type="checkbox" name="overCapacity" /> Registrar acima do limite do lote (pagamento já recebido)</label>}
+                <div><Submit>Confirmar pagamento</Submit></div>
+              </ActionForm>
+            </section>
+          )}
+          {steps.map((s) => (
+            <section className="card" key={s}>
+              <div className="card-head"><h2>{STEP_TEXT[s].label}</h2></div>
+              <ActionForm action={advanceOrderAction}>
+                <input type="hidden" name="id" value={o.id} />
+                <input type="hidden" name="to" value={s} />
+                {STEP_TEXT[s].help && <p className="muted small">{STEP_TEXT[s].help}</p>}
+                {s === "enviado" && <Field name="trackingCode" label="Código de rastreio" placeholder="Ex.: BR123456789BR" />}
+                <Field name="note" label="Observação (opcional)" />
+                <div><Submit>{STEP_TEXT[s].label}</Submit></div>
+              </ActionForm>
+            </section>
+          ))}
+          {canCancel && can(t, "sales.cancel") && (
+            <section className="card">
+              <div className="card-head"><h2>{stockless ? "Cancelar lançamento" : "Cancelar"}</h2></div>
+              {stockless && <p className="muted small">Lançou errado? Cancele com o motivo e lance de novo. O estoque não muda (esta venda não baixou estoque).</p>}
+              <ActionForm action={cancelOrderAction} confirm="Cancelar este pedido? As reservas de estoque serão liberadas.">
+                <input type="hidden" name="id" value={o.id} />
+                <Field name="reason" label="Motivo" required />
+                {o.paidAt && <p className="muted small">Pedido pago: o estorno é feito no meio de pagamento.</p>}
+                <div><Submit className="btn btn-danger">Cancelar pedido</Submit></div>
+              </ActionForm>
+            </section>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-2" style={{ marginTop: 16 }}>
+        <section className="card">
+          <div className="card-head"><h2>Estoque do pedido</h2></div>
+          {d.reservations.length === 0 ? (
+            <p className="muted">{o.kind === "pre_venda" ? "Pré-venda não reserva estoque até a separação." : "Sem reservas."}</p>
+          ) : (
+            <table>
+              <thead><tr><th>Item</th><th>Qtd</th><th>Situação</th></tr></thead>
+              <tbody>{d.reservations.map(({ r, sku, unit }) => (
+                <tr key={r.id}><td className="mono">{sku}</td><td>{formatQty(r.qty, unit)}</td>
+                  <td><span className={`badge ${r.status === "ativa" ? "info" : r.status === "consumida" ? "ok" : ""}`}>{r.status === "ativa" ? "Reservado" : r.status === "consumida" ? "Baixado" : "Liberado"}</span></td></tr>
+              ))}</tbody>
+            </table>
+          )}
+        </section>
+        <section className="card">
+          <div className="card-head"><h2>Histórico</h2></div>
+          <ol className="stack" style={{ paddingLeft: 18 }}>
+            {d.events.map(({ e, actorName }) => (
+              <li key={e.id}>
+                <b>{STATUS_LABEL[e.toStatus]}</b> <span className="muted small">· {fmt.format(e.at)}{actorName && ` · ${actorName}`}</span>
+                {e.note && <div className="muted small">{e.note}</div>}
+              </li>
+            ))}
+          </ol>
+        </section>
+      </div>
+    </>
+  );
+}
+

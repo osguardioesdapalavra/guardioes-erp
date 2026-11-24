@@ -1,0 +1,82 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import {
+  cancelPack, cancelPrint, createPrinter, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
+} from "@/server/modules/production/production";
+import { requireTenant } from "@/server/web/session";
+import { str, toFormState, type FormState } from "@/server/web/form";
+
+const actorOf = async () => {
+  const t = await requireTenant();
+  return { userId: t.userId, orgId: t.orgId, ip: t.ip };
+};
+const done = (message: string, ...paths: string[]): FormState => {
+  for (const p of ["/app/producao", "/app", ...paths]) revalidatePath(p);
+  return { ok: true, message, at: Date.now() };
+};
+
+export async function recordPrintAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const j = await recordPrint(await actorOf(), {
+      purpose: (str(f, "purpose") || "producao") as "producao", testLabel: str(f, "testLabel"),
+      printerId: str(f, "printerId"), itemId: str(f, "itemId"), unitId: str(f, "unitId"),
+      filaments: f.getAll("filItem").map((itemId, i) => ({ itemId: String(itemId), grams: String(f.getAll("filGrams")[i] ?? "") })),
+      printedOn: str(f, "printedOn"), hours: str(f, "hours"), planned: str(f, "planned"), good: str(f, "good"), notes: str(f, "notes"),
+    });
+    return done(j.purpose === "teste" ? `Teste #${j.number} lançado: ${Number(j.grams).toLocaleString("pt-BR")} g de filamento como desenvolvimento.`
+      : `Bandeja #${j.number} lançada: ${j.good} peça(s) boa(s) no estoque.`, "/app/estoque");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function recordPackAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const ids = f.getAll("pickItem").map(String), qs = f.getAll("pickQty").map(String);
+    const j = await recordPack(await actorOf(), {
+      outputItemId: str(f, "outputItemId"), unitId: str(f, "unitId"), packedOn: str(f, "packedOn"), qty: str(f, "qty"), minutes: str(f, "minutes"),
+      picks: ids.map((itemId, i) => ({ itemId, qty: qs[i] || "0" })), notes: str(f, "notes"),
+    });
+    return done(`Embalagem #${j.number} lançada: ${j.qty} pacote(s) no estoque.`, "/app/estoque");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function cancelPrintAction(_: FormState, f: FormData): Promise<FormState> {
+  try { await cancelPrint(await actorOf(), str(f, "id"), str(f, "reason")); return done("Bandeja cancelada: estoque e custo refeitos.", "/app/estoque"); }
+  catch (e) { return toFormState(e); }
+}
+
+export async function cancelPackAction(_: FormState, f: FormData): Promise<FormState> {
+  try { await cancelPack(await actorOf(), str(f, "id"), str(f, "reason")); return done("Embalagem cancelada: materiais voltaram ao estoque.", "/app/estoque"); }
+  catch (e) { return toFormState(e); }
+}
+
+export async function saveParamsAction(_: FormState, f: FormData): Promise<FormState> {
+  try { await saveParams(await actorOf(), { energyKwhPrice: str(f, "energyKwhPrice"), laborHourCost: str(f, "laborHourCost") }); return done("Parâmetros salvos.", "/app/producao/fichas"); }
+  catch (e) { return toFormState(e); }
+}
+
+const printerFields = (f: FormData) => ({
+  name: str(f, "name"), model: str(f, "model"), unitId: str(f, "unitId"), purchasePrice: str(f, "purchasePrice"),
+  lifeHours: str(f, "lifeHours"), powerWatts: str(f, "powerWatts"), maintenancePerHour: str(f, "maintenancePerHour"), notes: str(f, "notes"),
+});
+
+export async function createPrinterAction(_: FormState, f: FormData): Promise<FormState> {
+  try { await createPrinter(await actorOf(), printerFields(f)); return done("Impressora cadastrada.", "/app/producao/fichas"); }
+  catch (e) { return toFormState(e); }
+}
+
+export async function updatePrinterAction(_: FormState, f: FormData): Promise<FormState> {
+  try { await updatePrinter(await actorOf(), str(f, "id"), printerFields(f)); return done("Impressora salva.", "/app/producao/fichas"); }
+  catch (e) { return toFormState(e); }
+}
+
+export async function saveProfileAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await saveProfile(await actorOf(), {
+      itemId: str(f, "itemId"), filamentItemId: str(f, "filamentItemId"), printerId: str(f, "printerId"), unitsPerTray: str(f, "unitsPerTray"),
+      trayGrams: str(f, "trayGrams"), trayHours: str(f, "trayHours"), usualGood: str(f, "usualGood"), notes: str(f, "notes"),
+    });
+    return done("Ficha técnica salva.", "/app/producao/fichas");
+  } catch (e) { return toFormState(e); }
+}
+

@@ -1,0 +1,455 @@
+/**
+ * Produção 3D: impressoras (custo por hora), ficha técnica de bandeja e apontamentos de impressão e embalagem.
+ *
+ * Regras de custo (obrigatórias, ver db/migrations/0007_producao.sql):
+ *   - custo/hora da impressora = preço ÷ vida útil (h) + watts ÷ 1000 × R$/kWh + manutenção/h.
+ *     A amortização vive SÓ aqui; nunca volta como despesa fixa.
+ *   - bandeja = gramas × custo médio do filamento + horas × custo/hora. Custo da peça = bandeja ÷ peças BOAS.
+ *     A falha não ganha linha própria em reais: ela já encarece cada peça boa.
+ *   - pacote = componentes da composição (sachê, ficha) + figuras escolhidas, pelo custo médio, + mão de obra opcional.
+ */
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { z } from "zod";
+import type { Tx } from "@/server/db/client";
+import {
+  itemComponents, items, packJobInputs, packJobs, printJobFilaments, printJobs, printProfiles, printers, productionParams, units,
+} from "@/server/db/schema";
+import { microToString, parseMicro, parseMilli, parseScaled, toScaledString, unitCostOf, valueOf, type Micro } from "@/server/lib/cost";
+
+const milliToString = (m: bigint) => toScaledString(m, 3);
+const valueOfMilli = (grams: string, unitCost: string) => valueOf(parseMilli(grams), parseMicro(unitCost));
+import { todayIn } from "@/server/lib/dates";
+import { DomainError, fromPg } from "@/server/lib/errors";
+import { divRoundHalfEven, parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
+import { audit } from "@/server/modules/audit/audit";
+import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
+import { parseOrThrow } from "@/server/modules/identity/identity";
+import { applyBalance, costIn, costOut, insertMovement } from "@/server/modules/inventory/inventory";
+
+// ---------------------------------------------------------------- contas (puras, testadas à parte)
+
+/** Custo por hora em micro-reais e suas partes. */
+export function hourlyCost(p: { purchasePrice: string; lifeHours: number; powerWatts: number; maintenancePerHour: string }, kwhPrice: string) {
+  const amortization = divRoundHalfEven(parseMoney(p.purchasePrice) * 10_000n, BigInt(p.lifeHours));
+  const energy = divRoundHalfEven(BigInt(p.powerWatts) * parseMicro(kwhPrice), 1000n);
+  const maintenance = parseMicro(p.maintenancePerHour);
+  return { amortization, energy, maintenance, total: amortization + energy + maintenance };
+}
+
+/** Custo de uma bandeja: filamento + máquina, e o custo de cada peça boa. */
+export function trayCost(t: { grams: string; filamentUnitCost: Micro; hours: string; hourly: Micro; good: number }) {
+  const filament = valueOf(parseMilli(t.grams), t.filamentUnitCost);
+  const machine = valueOf(parseMilli(t.hours), t.hourly);
+  const total = filament + machine;
+  return { filament, machine, total, unit: t.good > 0 ? unitCostOf(total, BigInt(t.good) * 1000n) : null };
+}
+
+// ---------------------------------------------------------------- parâmetros
+
+/** decimal com até 6 casas ("0,34", "1.5", "R$ 2,00") → "0.340000"; vazio = 0 */
+const dec = (max = 10) => z.union([z.string(), z.number()]).transform((v, c) => {
+  const s = String(v).trim();
+  if (!s) return "0.000000";
+  try {
+    const n = parseScaled(s, 6);
+    if (n < 0n) throw new Error();
+    return toScaledString(n, 6);
+  } catch { c.addIssue({ code: "custom", message: "Número inválido." }); return z.NEVER; }
+}).refine((v) => Number(v) <= 10 ** max, "Valor alto demais.");
+
+export const paramsSchema = z.object({ energyKwhPrice: dec(3), laborHourCost: dec(6) });
+
+export async function getParams(actor: Actor) {
+  return runAs(actor, "production.read", (tx, ctx) => paramsTx(tx, ctx.orgId));
+}
+async function paramsTx(tx: Tx, orgId: string) {
+  const [p] = await tx.select().from(productionParams).where(eq(productionParams.orgId, orgId));
+  return p ?? { orgId, energyKwhPrice: "0", laborHourCost: "0", updatedAt: null };
+}
+
+export async function saveParams(actor: Actor, input: z.input<typeof paramsSchema>) {
+  const d = parseOrThrow(paramsSchema, input);
+  const labor = toDecimalString(divRoundHalfEven(parseMicro(d.laborHourCost), 10_000n));
+  return runAs(actor, "production.plan", async (tx, ctx) => {
+    const [p] = await tx.insert(productionParams).values({ orgId: ctx.orgId, energyKwhPrice: d.energyKwhPrice, laborHourCost: labor })
+      .onConflictDoUpdate({ target: productionParams.orgId, set: { energyKwhPrice: d.energyKwhPrice, laborHourCost: labor, updatedAt: new Date() } })
+      .returning();
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "production.params", entityType: "production_params", entityId: ctx.orgId,
+      data: { energyKwhPrice: d.energyKwhPrice, laborHourCost: labor }, ip: actor.ip });
+    return p;
+  });
+}
+
+// ---------------------------------------------------------------- impressoras
+
+export const printerSchema = z.object({
+  name: z.string().trim().min(1, "Dê um nome (ex.: A1 #1).").max(60),
+  model: z.string().trim().max(60).optional().transform((v) => v || null),
+  unitId: z.uuid("Escolha a unidade."),
+  purchasePrice: z.union([z.string(), z.number()]).transform((v, c) => {
+    try { return toDecimalString(parseMoney(String(v || "0"))); } catch { c.addIssue({ code: "custom", message: "Valor inválido." }); return z.NEVER; }
+  }),
+  lifeHours: z.coerce.number().int("Horas inteiras.").min(1, "Informe a vida útil em horas.").max(1_000_000),
+  powerWatts: z.coerce.number().int("Watts inteiros.").min(0).max(100_000),
+  maintenancePerHour: dec(3).optional().default("0"),
+  notes: z.string().trim().max(300).optional().transform((v) => v || null),
+});
+
+export async function listPrinters(actor: Actor) {
+  return runAs(actor, "production.read", async (tx, ctx) => {
+    const params = await paramsTx(tx, ctx.orgId);
+    const rows = await tx.select({ p: printers, unitName: units.name,
+      hours: sql<string>`(select coalesce(sum(j.hours), 0)::text from erp.print_jobs j where j.printer_id = printers.id and j.status = 'lancado')`,
+    }).from(printers).innerJoin(units, eq(units.id, printers.unitId)).where(isNull(printers.archivedAt)).orderBy(asc(printers.name));
+    return { params, printers: rows.map((r) => ({ ...r.p, unitName: r.unitName, usedHours: r.hours, cost: hourlyCost(r.p, params.energyKwhPrice) })) };
+  });
+}
+
+export async function createPrinter(actor: Actor, input: z.input<typeof printerSchema>) {
+  const d = parseOrThrow(printerSchema, input);
+  return runAs(actor, "production.plan", async (tx, ctx) => {
+    try {
+      const [p] = await tx.insert(printers).values({ orgId: ctx.orgId, ...d }).returning();
+      await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "printer.created", entityType: "printer", entityId: p.id, data: { name: d.name }, ip: actor.ip });
+      return p;
+    } catch (e) { fromPg(e, "Já existe impressora com esse nome."); }
+  });
+}
+
+export async function updatePrinter(actor: Actor, id: string, input: z.input<typeof printerSchema>) {
+  const d = parseOrThrow(printerSchema, input);
+  return runAs(actor, "production.plan", async (tx, ctx) => {
+    try {
+      const [p] = await tx.update(printers).set(d).where(eq(printers.id, id)).returning();
+      if (!p) throw new DomainError("not_found", "Impressora não encontrada.");
+      await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "printer.updated", entityType: "printer", entityId: id, data: d, ip: actor.ip });
+      return p;
+    } catch (e) { fromPg(e, "Já existe impressora com esse nome."); }
+  });
+}
+
+// ---------------------------------------------------------------- ficha técnica
+
+export const profileSchema = z.object({
+  itemId: z.uuid("Escolha o item."),
+  filamentItemId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),
+  printerId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),
+  unitsPerTray: z.coerce.number().int().min(1, "Peças por bandeja."),
+  trayGrams: z.union([z.string(), z.number()]).transform((v) => String(v).replace(",", ".")).refine((v) => Number(v) > 0, "Gramas da bandeja."),
+  trayHours: z.union([z.string(), z.number()]).transform((v) => String(v).replace(",", ".")).refine((v) => Number(v) > 0, "Horas da bandeja."),
+  usualGood: z.union([z.string(), z.number()]).optional().transform((v) => (v === undefined || v === "" ? null : Number(v)))
+    .refine((v) => v === null || (Number.isInteger(v) && v > 0), "Peças boas: número inteiro."),
+  notes: z.string().trim().max(300).optional().transform((v) => v || null),
+}).refine((d) => d.usualGood === null || d.usualGood <= d.unitsPerTray, { path: ["usualGood"], message: "Não pode passar das peças da bandeja." });
+
+export async function saveProfile(actor: Actor, input: z.input<typeof profileSchema>) {
+  const d = parseOrThrow(profileSchema, input);
+  return runAs(actor, "production.plan", async (tx, ctx) => {
+    const [it] = await tx.select().from(items).where(eq(items.id, d.itemId));
+    if (!it || !it.stockTracked) throw new DomainError("validation", "Escolha um item com estoque (a peça impressa).", { itemId: "Item inválido." });
+    if (d.filamentItemId) await assertFilament(tx, d.filamentItemId);
+    const v = { ...d, trayGrams: d.trayGrams, trayHours: d.trayHours };
+    const [p] = await tx.insert(printProfiles).values({ orgId: ctx.orgId, ...v })
+      .onConflictDoUpdate({ target: [printProfiles.orgId, printProfiles.itemId], set: { ...v, updatedAt: new Date() } }).returning();
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_profile.saved", entityType: "item", entityId: d.itemId, data: v, ip: actor.ip });
+    return p;
+  });
+}
+
+async function assertFilament(tx: Tx, id: string) {
+  const [f] = await tx.select().from(items).where(eq(items.id, id));
+  if (!f || !f.stockTracked || f.unit !== "g") throw new DomainError("validation", "O filamento precisa ser um item controlado em gramas.", { filamentItemId: "Use um item em gramas." });
+  return f;
+}
+
+/** Fichas técnicas com o custo estimado por peça boa (filamento pelo médio de hoje, impressora padrão). */
+export async function listProfiles(actor: Actor) {
+  return runAs(actor, "production.read", async (tx, ctx) => {
+    const params = await paramsTx(tx, ctx.orgId);
+    const rows = await tx.select({ pr: printProfiles, sku: items.sku, name: items.name }).from(printProfiles)
+      .innerJoin(items, eq(items.id, printProfiles.itemId)).orderBy(asc(items.sku));
+    const fil = await tx.select({ id: items.id, sku: items.sku, avg: items.avgCost, ref: items.costRef }).from(items)
+      .where(inArray(items.id, [...new Set(rows.map((r) => r.pr.filamentItemId).filter((x): x is string => !!x)), "00000000-0000-0000-0000-000000000000"]));
+    const prs = await tx.select().from(printers).where(isNull(printers.archivedAt));
+    return rows.map(({ pr, sku, name }) => {
+      const f = fil.find((x) => x.id === pr.filamentItemId);
+      const printer = prs.find((x) => x.id === pr.printerId) ?? (prs.length === 1 ? prs[0] : undefined);
+      const gramCost = f?.avg ?? f?.ref ?? null;
+      const good = pr.usualGood ?? pr.unitsPerTray;
+      const est = gramCost && printer
+        ? trayCost({ grams: pr.trayGrams, filamentUnitCost: parseMicro(gramCost), hours: pr.trayHours, hourly: hourlyCost(printer, params.energyKwhPrice).total, good })
+        : null;
+      return { ...pr, sku, name, filamentSku: f?.sku ?? null, printerName: printer?.name ?? null, gramCost, estimate: est,
+        gramsPerPiece: (Number(pr.trayGrams) / pr.unitsPerTray).toFixed(1), minutesPerPiece: Math.round((Number(pr.trayHours) * 60) / pr.unitsPerTray) };
+    });
+  });
+}
+
+// ---------------------------------------------------------------- apontamento de impressão
+
+const qtyStr = (label: string) => z.union([z.string(), z.number()]).transform((v) => String(v).trim().replace(",", "."))
+  .refine((v) => /^\d+(\.\d{1,3})?$/.test(v) && Number(v) > 0, `${label}: número positivo.`);
+const dateStr = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida.");
+
+export const printJobSchema = z.object({
+  purpose: z.enum(["producao", "teste"]).default("producao"),
+  printerId: z.uuid("Escolha a impressora."),
+  itemId: z.union([z.literal(""), z.uuid("Escolha o que foi impresso.")]).optional().transform((v) => v || null),
+  testLabel: z.string().trim().max(160).optional().transform((v) => v || null),
+  /** vários filamentos na mesma bandeja (AMS): cada um com as suas gramas. Sem a lista, usa filamentItemId + grams. */
+  filaments: z.array(z.object({ itemId: z.uuid("Escolha o filamento."), grams: qtyStr("Gramas") })).max(16).optional(),
+  filamentItemId: z.union([z.literal(""), z.uuid("Escolha o filamento.")]).optional().transform((v) => v || null),
+  unitId: z.uuid("Escolha a unidade."),
+  printedOn: dateStr,
+  hours: qtyStr("Horas"),
+  grams: z.union([z.string(), z.number()]).optional(),
+  planned: z.coerce.number().int("Peças inteiras.").min(1, "Peças na bandeja."),
+  good: z.coerce.number().int("Peças inteiras.").min(0, "Peças boas."),
+  notes: z.string().trim().max(300).optional().transform((v) => v || null),
+}).transform((d, c) => {
+  // normaliza para a lista de filamentos (somando linhas repetidas do mesmo filamento)
+  let list = d.filaments?.length ? d.filaments : d.filamentItemId ? [{ itemId: d.filamentItemId, grams: String(d.grams ?? "") }] : [];
+  const merged = new Map<string, bigint>();
+  for (const f of list) {
+    let g: bigint;
+    try { g = parseMilli(String(f.grams)); } catch { c.addIssue({ code: "custom", path: ["grams"], message: "Gramas inválidas." }); return z.NEVER; }
+    if (g <= 0n) { c.addIssue({ code: "custom", path: ["grams"], message: "Informe as gramas de cada filamento." }); return z.NEVER; }
+    merged.set(f.itemId, (merged.get(f.itemId) ?? 0n) + g);
+  }
+  list = [...merged].map(([itemId, g]) => ({ itemId, grams: milliToString(g) }));
+  if (!list.length) { c.addIssue({ code: "custom", path: ["filamentItemId"], message: "Escolha o filamento e as gramas." }); return z.NEVER; }
+  return { ...d, filaments: list };
+}).refine((d) => d.good <= d.planned, { path: ["good"], message: "Boas não pode passar das peças da bandeja." })
+  .refine((d) => d.purpose === "teste" || d.itemId, { path: ["itemId"], message: "Escolha a peça impressa." })
+  .refine((d) => d.purpose === "producao" || (d.testLabel && d.testLabel.length >= 2), { path: ["testLabel"], message: "Diga o que foi testado (ex.: Plaquinha Fundador v2)." });
+
+async function nextNumber(tx: Tx, orgId: string, key: string) {
+  const [r] = await tx.execute(sql`
+    insert into erp.org_counters (org_id, key, value) values (${orgId}, ${key}, 1)
+    on conflict (org_id, key) do update set value = erp.org_counters.value + 1
+    returning value::int as value`) as unknown as [{ value: number }];
+  return r.value;
+}
+
+/** Custo médio do item (ou o de referência); sem nenhum dos dois não dá para custear. */
+async function currentCost(tx: Tx, itemId: string): Promise<{ sku: string; unit: string; cost: string }> {
+  const [it] = await tx.select({ sku: items.sku, unit: items.unit, avg: items.avgCost, ref: items.costRef }).from(items).where(eq(items.id, itemId));
+  if (!it) throw new DomainError("not_found", "Item não encontrado.");
+  const c = it.avg ?? it.ref;
+  if (c === null) throw new DomainError("invalid_state", `${it.sku} ainda não tem custo: lance a compra (Compras) ou defina o custo de referência no catálogo.`);
+  return { sku: it.sku, unit: it.unit, cost: c };
+}
+
+async function moveOut(tx: Tx, ctx: TenantCtx, itemId: string, unitId: string, qty: string, unitLabel: string, reason: string, ref: string, refId: string, unitCost?: string) {
+  const bal = await applyBalance(tx, ctx.orgId, itemId, unitId, { onHand: `-${qty}` }, unitLabel);
+  await insertMovement(tx, ctx, { itemId, unitId, kind: "saida", qty: `-${qty}`, balanceAfter: bal.on_hand, reason, refType: ref, refId, unitCost: unitCost ?? null });
+}
+async function moveIn(tx: Tx, ctx: TenantCtx, itemId: string, unitId: string, qty: string, unitLabel: string, unitCost: string, reason: string, ref: string, refId: string) {
+  await costIn(tx, itemId, qty, unitCost);
+  const bal = await applyBalance(tx, ctx.orgId, itemId, unitId, { onHand: qty }, unitLabel);
+  await insertMovement(tx, ctx, { itemId, unitId, kind: "entrada", qty, balanceAfter: bal.on_hand, unitCost, reason, refType: ref, refId });
+}
+
+export async function recordPrint(actor: Actor, input: z.input<typeof printJobSchema>) {
+  const d = parseOrThrow(printJobSchema, input);
+  return runAs(actor, "production.execute", async (tx, ctx) => {
+    const [printer] = await tx.select().from(printers).where(eq(printers.id, d.printerId));
+    if (!printer || printer.archivedAt) throw new DomainError("validation", "Impressora não encontrada.", { printerId: "Escolha a impressora." });
+    const test = d.purpose === "teste";
+    const [it] = d.itemId ? await tx.select().from(items).where(eq(items.id, d.itemId)) : [];
+    if (!test && (!it || !it.stockTracked || it.archivedAt)) throw new DomainError("validation", "Escolha uma peça com estoque.", { itemId: "Item inválido." });
+    const params = await paramsTx(tx, ctx.orgId);
+    // cada filamento: trava, lê o médio antes de tirar (o médio não muda na saída) e custeia as suas gramas
+    const used = [];
+    for (const f of d.filaments) {
+      const fil = await assertFilament(tx, f.itemId);
+      await tx.execute(sql`select 1 from erp.items where id = ${fil.id} for update`);
+      const { cost } = await currentCost(tx, fil.id);
+      used.push({ fil, grams: f.grams, unitCost: cost, cost: valueOfMilli(f.grams, cost) });
+    }
+    used.sort((a, b) => Number(b.grams) - Number(a.grams));
+    const totalGrams = milliToString(used.reduce((a, u) => a + parseMilli(u.grams), 0n));
+    const filamentCost = used.reduce((a, u) => a + u.cost, 0n);
+    const fil = used[0].fil;
+    const gramCost = microToString(unitCostOf(filamentCost, parseMilli(totalGrams)));   // médio ponderado por grama
+    const hourly = hourlyCost(printer, params.energyKwhPrice).total;
+    const m = trayCost({ grams: "0", filamentUnitCost: 0n, hours: d.hours, hourly, good: d.good });
+    const total = filamentCost + m.machine;
+    const c = { filament: filamentCost, machine: m.machine, total, unit: d.good > 0 ? unitCostOf(total, BigInt(d.good) * 1000n) : null };
+    const number = await nextNumber(tx, ctx.orgId, "impressao");
+    const [job] = await tx.insert(printJobs).values({
+      orgId: ctx.orgId, number, purpose: d.purpose, testLabel: test ? d.testLabel : null, printerId: printer.id, itemId: it?.id ?? null,
+      filamentItemId: fil.id, unitId: d.unitId, printedOn: d.printedOn,
+      hours: d.hours, grams: totalGrams, planned: d.planned, good: d.good, hourlyCost: microToString(hourly), filamentUnitCost: gramCost,
+      filamentCost: toDecimalString(c.filament), machineCost: toDecimalString(c.machine), totalCost: toDecimalString(c.total),
+      unitCost: test || c.unit === null ? null : microToString(c.unit), notes: d.notes, createdBy: ctx.userId,
+    }).returning();
+    const label = test ? `Teste #${number} (${d.testLabel}: ${d.good} ok de ${d.planned})`.slice(0, 300)
+      : `Impressão #${number} (${it.sku}: ${d.good} boas de ${d.planned})`;
+    for (const u of used) {
+      await tx.insert(printJobFilaments).values({ orgId: ctx.orgId, jobId: job.id, filamentItemId: u.fil.id, grams: u.grams,
+        unitCost: u.unitCost, cost: toDecimalString(u.cost) });
+      await moveOut(tx, ctx, u.fil.id, d.unitId, u.grams, u.fil.unit, label, "impressao", job.id, u.unitCost);
+    }
+    if (!test && d.good > 0) await moveIn(tx, ctx, it.id, d.unitId, String(d.good), it.unit, microToString(c.unit!), label, "impressao", job.id);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_job.recorded", entityType: "print_job", entityId: job.id,
+      data: { number, purpose: d.purpose, item: it?.sku ?? d.testLabel, good: d.good, planned: d.planned, total: job.totalCost,
+        filaments: used.map((u) => ({ sku: u.fil.sku, grams: u.grams })) }, ip: actor.ip });
+    return job;
+  });
+}
+
+export async function cancelPrint(actor: Actor, id: string, reason: string) {
+  const r = parseOrThrow(z.string().trim().min(3, "Explique o motivo.").max(300), reason);
+  return runAs(actor, "production.plan", async (tx, ctx) => {
+    const [j] = await tx.select().from(printJobs).where(eq(printJobs.id, id)).for("update");
+    if (!j) throw new DomainError("not_found", "Apontamento não encontrado.");
+    if (j.status !== "lancado") throw new DomainError("invalid_state", "Apontamento já cancelado.");
+    const [it] = j.itemId ? await tx.select().from(items).where(eq(items.id, j.itemId)) : [];
+    const label = `Cancelamento da impressão #${j.number}: ${r}`.slice(0, 300);
+    if (j.purpose === "producao" && j.good > 0 && it) {
+      await costOut(tx, it.id, String(j.good), j.unitCost!);
+      try { await moveOut(tx, ctx, it.id, j.unitId, String(j.good), it.unit, label, "impressao", j.id, j.unitCost!); }
+      catch (e) { if (e instanceof DomainError) throw new DomainError("invalid_state", `Não dá para cancelar: as peças de ${it.sku} já foram usadas (${e.message})`); throw e; }
+    }
+    const parts = await tx.select().from(printJobFilaments).where(eq(printJobFilaments.jobId, j.id));
+    for (const p of parts.length ? parts : [{ filamentItemId: j.filamentItemId, grams: j.grams, unitCost: j.filamentUnitCost }]) {
+      const [f] = await tx.select().from(items).where(eq(items.id, p.filamentItemId));
+      await moveIn(tx, ctx, f.id, j.unitId, p.grams, f.unit, p.unitCost, label, "impressao", j.id);
+    }
+    const [saved] = await tx.update(printJobs).set({ status: "cancelado", canceledAt: new Date(), canceledBy: ctx.userId, cancelReason: r })
+      .where(eq(printJobs.id, j.id)).returning();
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_job.canceled", entityType: "print_job", entityId: j.id, data: { reason: r }, ip: actor.ip });
+    return saved;
+  });
+}
+
+// ---------------------------------------------------------------- apontamento de embalagem
+
+export const packJobSchema = z.object({
+  outputItemId: z.uuid("Escolha o que foi embalado."),
+  unitId: z.uuid("Escolha a unidade."),
+  packedOn: dateStr,
+  qty: z.coerce.number().int("Quantidade inteira.").min(1, "Quantos pacotes."),
+  minutes: z.union([z.string(), z.number()]).optional().transform((v) => (v === undefined || v === "" ? null : String(v).replace(",", ".")))
+    .refine((v) => v === null || (Number(v) >= 0 && Number(v) < 100000), "Minutos inválidos."),
+  picks: z.array(z.object({ itemId: z.uuid(), qty: z.coerce.number().int().min(0) })).default([]),
+  notes: z.string().trim().max(300).optional().transform((v) => v || null),
+});
+
+export async function recordPack(actor: Actor, input: z.input<typeof packJobSchema>) {
+  const d = parseOrThrow(packJobSchema, input);
+  const picks = d.picks.filter((p) => p.qty > 0);
+  const picked = picks.reduce((a, p) => a + p.qty, 0);
+  if (picks.length && picked !== d.qty) {
+    throw new DomainError("validation", `As figuras escolhidas somam ${picked}, mas foram ${d.qty} pacotes: cada pacote leva uma.`, { qty: "Confira as figuras." });
+  }
+  return runAs(actor, "production.execute", async (tx, ctx) => {
+    const [out] = await tx.select().from(items).where(eq(items.id, d.outputItemId));
+    if (!out || !out.stockTracked || out.archivedAt) throw new DomainError("validation", "Escolha o pacote (item com estoque).", { outputItemId: "Item inválido." });
+    const comps = await tx.select().from(itemComponents).where(eq(itemComponents.parentId, out.id));
+    if (!comps.length && !picks.length) throw new DomainError("invalid_state", `${out.sku} não tem composição: defina no catálogo o que vai dentro (ex.: sachê e ficha).`);
+    // consumo total por item (milésimos); figuras somam por cima da composição
+    const need = new Map<string, bigint>();
+    for (const c of comps) need.set(c.componentId, (need.get(c.componentId) ?? 0n) + parseMilli(c.qty) * BigInt(d.qty));
+    for (const p of picks) need.set(p.itemId, (need.get(p.itemId) ?? 0n) + BigInt(p.qty) * 1000n);
+    const ids = [...need.keys()].sort();
+    const params = await paramsTx(tx, ctx.orgId);
+    await tx.select({ id: items.id }).from(items).where(inArray(items.id, ids)).orderBy(asc(items.id)).for("update");
+    const lines: { itemId: string; sku: string; unit: string; qty: string; cost: string; total: Cents }[] = [];
+    for (const id of ids) {
+      const c = await currentCost(tx, id);
+      const milli = need.get(id)!;
+      lines.push({ itemId: id, sku: c.sku, unit: c.unit, qty: toScaledString(milli, 3), cost: c.cost, total: valueOf(milli, parseMicro(c.cost)) });
+    }
+    const materials = lines.reduce((a, l) => a + l.total, 0n);
+    const labor = d.minutes === null ? 0n : divRoundHalfEven(parseMilli(d.minutes) * parseMoney(params.laborHourCost), 60_000n);
+    const total = materials + labor;
+    const unit = unitCostOf(total, BigInt(d.qty) * 1000n);
+    const number = await nextNumber(tx, ctx.orgId, "embalagem");
+    const [job] = await tx.insert(packJobs).values({
+      orgId: ctx.orgId, number, outputItemId: out.id, unitId: d.unitId, packedOn: d.packedOn, qty: d.qty, minutes: d.minutes,
+      laborCost: toDecimalString(labor), materialsCost: toDecimalString(materials), totalCost: toDecimalString(total), unitCost: microToString(unit),
+      notes: d.notes, createdBy: ctx.userId,
+    }).returning();
+    await tx.insert(packJobInputs).values(lines.map((l) => ({ orgId: ctx.orgId, packJobId: job.id, itemId: l.itemId, qty: l.qty, unitCost: l.cost, total: toDecimalString(l.total) })));
+    const label = `Embalagem #${number} (${d.qty} ${out.sku})`;
+    for (const l of lines) {
+      try { await moveOut(tx, ctx, l.itemId, d.unitId, l.qty, l.unit, label, "embalagem", job.id, l.cost); }
+      catch (e) { if (e instanceof DomainError) throw new DomainError("invalid_state", `Falta ${l.sku} para embalar: ${e.message}`); throw e; }
+    }
+    await moveIn(tx, ctx, out.id, d.unitId, String(d.qty), out.unit, microToString(unit), label, "embalagem", job.id);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "pack_job.recorded", entityType: "pack_job", entityId: job.id,
+      data: { number, item: out.sku, qty: d.qty, total: job.totalCost }, ip: actor.ip });
+    return job;
+  });
+}
+
+export async function cancelPack(actor: Actor, id: string, reason: string) {
+  const r = parseOrThrow(z.string().trim().min(3, "Explique o motivo.").max(300), reason);
+  return runAs(actor, "production.plan", async (tx, ctx) => {
+    const [j] = await tx.select().from(packJobs).where(eq(packJobs.id, id)).for("update");
+    if (!j) throw new DomainError("not_found", "Apontamento não encontrado.");
+    if (j.status !== "lancado") throw new DomainError("invalid_state", "Apontamento já cancelado.");
+    const [out] = await tx.select().from(items).where(eq(items.id, j.outputItemId));
+    const label = `Cancelamento da embalagem #${j.number}: ${r}`.slice(0, 300);
+    await costOut(tx, out.id, String(j.qty), j.unitCost);
+    try { await moveOut(tx, ctx, out.id, j.unitId, String(j.qty), out.unit, label, "embalagem", j.id, j.unitCost); }
+    catch (e) { if (e instanceof DomainError) throw new DomainError("invalid_state", `Não dá para cancelar: os pacotes já foram usados (${e.message})`); throw e; }
+    const ins = await tx.select({ x: packJobInputs, unit: items.unit }).from(packJobInputs).innerJoin(items, eq(items.id, packJobInputs.itemId))
+      .where(eq(packJobInputs.packJobId, j.id)).orderBy(asc(packJobInputs.itemId));
+    for (const { x, unit } of ins) await moveIn(tx, ctx, x.itemId, j.unitId, x.qty, unit, x.unitCost, label, "embalagem", j.id);
+    const [saved] = await tx.update(packJobs).set({ status: "cancelado", canceledAt: new Date(), canceledBy: ctx.userId, cancelReason: r })
+      .where(eq(packJobs.id, j.id)).returning();
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "pack_job.canceled", entityType: "pack_job", entityId: j.id, data: { reason: r }, ip: actor.ip });
+    return saved;
+  });
+}
+
+// ---------------------------------------------------------------- consultas
+
+export async function productionOverview(actor: Actor) {
+  return runAs(actor, "production.read", async (tx, ctx) => {
+    const today = todayIn(ctx.timezone);
+    const monthStart = `${today.slice(0, 8)}01`;
+    const prints = await tx.select({ j: printJobs, sku: items.sku, name: items.name, printer: printers.name })
+      .from(printJobs).leftJoin(items, eq(items.id, printJobs.itemId)).innerJoin(printers, eq(printers.id, printJobs.printerId))
+      .orderBy(desc(printJobs.number)).limit(30);
+    const packs = await tx.select({ j: packJobs, sku: items.sku, name: items.name })
+      .from(packJobs).innerJoin(items, eq(items.id, packJobs.outputItemId)).orderBy(desc(packJobs.number)).limit(20);
+    const [m] = await tx.execute(sql`
+      select coalesce(sum(planned) filter (where status = 'lancado' and purpose = 'producao' and printed_on >= ${monthStart}::date), 0)::int as planned,
+             coalesce(sum(good) filter (where status = 'lancado' and purpose = 'producao' and printed_on >= ${monthStart}::date), 0)::int as good,
+             coalesce(sum(hours) filter (where status = 'lancado' and printed_on >= ${monthStart}::date), 0)::text as hours,
+             coalesce(sum(grams) filter (where status = 'lancado' and printed_on >= ${monthStart}::date), 0)::text as grams,
+             coalesce(sum(total_cost) filter (where status = 'lancado' and purpose = 'producao' and printed_on >= ${monthStart}::date), 0)::text as cost,
+             coalesce(sum(total_cost) filter (where status = 'lancado' and purpose = 'teste' and printed_on >= ${monthStart}::date), 0)::text as test_cost,
+             count(*) filter (where status = 'lancado' and purpose = 'teste' and printed_on >= ${monthStart}::date)::int as tests,
+             (select coalesce(sum(qty), 0)::int from erp.pack_jobs where status = 'lancado' and packed_on >= ${monthStart}::date) as packed
+      from erp.print_jobs`) as unknown as [{ planned: number; good: number; hours: string; grams: string; cost: string; test_cost: string; tests: number; packed: number }];
+    const ids = prints.map((p) => p.j.id);
+    const parts = ids.length ? await tx.select({ jobId: printJobFilaments.jobId, grams: printJobFilaments.grams, name: items.name })
+      .from(printJobFilaments).innerJoin(items, eq(items.id, printJobFilaments.filamentItemId)).where(inArray(printJobFilaments.jobId, ids)) : [];
+    const withFil = prints.map((p) => ({ ...p, filaments: parts.filter((x) => x.jobId === p.j.id) }));
+    return { today, monthStart, month: m, prints: withFil, packs };
+  });
+}
+
+/** Opções dos formulários: peças impressas (com ficha), filamentos, pacotes com composição e as figuras em estoque. */
+export async function productionFormOptions(actor: Actor) {
+  return runAs(actor, "production.read", async (tx) => {
+    const all = await tx.select({ id: items.id, sku: items.sku, name: items.name, unit: items.unit, kind: items.kind, avg: items.avgCost,
+      onHand: sql<string>`coalesce((select sum(b.on_hand) from erp.stock_balances b where b.item_id = items.id), 0)::text`,
+      comps: sql<number>`(select count(*)::int from erp.item_components c where c.parent_id = items.id)` })
+      .from(items).where(and(eq(items.stockTracked, true), isNull(items.archivedAt))).orderBy(asc(items.sku));
+    const profiles = await tx.select().from(printProfiles);
+    const prs = await tx.select({ id: printers.id, name: printers.name, unitId: printers.unitId }).from(printers).where(isNull(printers.archivedAt)).orderBy(asc(printers.name));
+    const us = await tx.select({ id: units.id, name: units.name }).from(units).where(and(isNull(units.archivedAt), sql`${units.kind} <> 'consignacao'`)).orderBy(asc(units.name));
+    return {
+      printable: all.filter((i) => i.kind === "produto" && i.comps === 0), filaments: all.filter((i) => i.unit === "g"),
+      packs: all.filter((i) => i.comps > 0), figures: all.filter((i) => i.kind === "produto" && i.comps === 0),
+      profiles, printers: prs, units: us,
+    };
+  });
+}
+
