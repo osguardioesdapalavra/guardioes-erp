@@ -1,7 +1,13 @@
+import { connection } from "next/server";
+import { GuardianArt } from "./guardian-art";
+import { pickGuardian } from "./guardians";
+
 const FLOW = ["Cliente", "Orçamento", "Pedido", "Pagamento", "Produção", "Impressão 3D", "Qualidade", "Estoque",
   "Faturamento", "Expedição", "Conciliação", "Pós-venda"];
 
-export default function AccessLayout({ children }: { children: React.ReactNode }) {
+export default async function AccessLayout({ children }: { children: React.ReactNode }) {
+  await connection();   // a cada acesso um Guardião diferente: não pode ficar congelado no build
+  const g = pickGuardian();
   return (
     <div className="auth">
       <aside className="auth-art">
@@ -10,6 +16,7 @@ export default function AccessLayout({ children }: { children: React.ReactNode }
           <img className="brand-mark" src="/icon-192.png" alt="" width={36} height={36} />
           <span><b>{process.env.APP_NAME ?? "ERP 3D Intelligence"}</b><small>Gestão para fábricas 3D</small></span>
         </div>
+        <GuardianArt key={g.file} g={g} />
         <div>
           <h1>Da <em>primeira mensagem</em> do cliente à <em>conciliação</em> do pagamento.</h1>
           <p>Vendas, produção, estoque e financeiro no mesmo lugar, com cada número rastreável até a origem.</p>

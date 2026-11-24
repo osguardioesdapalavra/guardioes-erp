@@ -23,7 +23,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   if (!can(t, "sales.read")) return <NoAccess />;
   const sp = await searchParams;
   const status = (ORDER_STATUSES as readonly string[]).includes(sp.status ?? "") ? sp.status as OrderStatus : undefined;
-  const kind = sp.tipo === "pre_venda" || sp.tipo === "pronta_entrega" ? sp.tipo : undefined;
+  const kind = sp.tipo === "pre_venda" || sp.tipo === "pronta_entrega" ? (sp.tipo as "pre_venda" | "pronta_entrega") : undefined;
   const lote = sp.lote === "sem" || /^[0-9a-f-]{36}$/.test(sp.lote ?? "") ? sp.lote : undefined;
   let de = DAY.test(sp.de ?? "") ? sp.de : undefined;
   let ate = DAY.test(sp.ate ?? "") ? sp.ate : undefined;
