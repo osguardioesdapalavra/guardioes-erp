@@ -44,3 +44,5 @@ next-env.d.ts
 test-results/
 playwright-report/
 mail-outbox.jsonl
+erp-fonte.txt
+LEIA-erp.md
