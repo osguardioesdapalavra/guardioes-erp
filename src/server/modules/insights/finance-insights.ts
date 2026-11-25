@@ -98,7 +98,8 @@ export async function financeInsights(actor: Actor, opts: { weeks?: number; mont
       select coalesce(sum(${VAL}) filter (where e.direction = 'receber'), 0)::text as inflow,
              coalesce(sum(${VAL}) filter (where e.direction = 'pagar'), 0)::text as outflow
         from erp.fin_entries e
-       where e.status = 'aberto' and e.transfer_id is null and e.due_on between ${today}::date and ${monthEnd(thisMonth)}::date`) as unknown as [{ inflow: string; outflow: string }];
+       where e.status = 'aberto' and e.transfer_id is null and e.due_on <= ${monthEnd(thisMonth)}::date`) as unknown as [{ inflow: string; outflow: string }];
+    // (inclui os atrasados: ainda vão entrar/sair, e o saldo previsto do fim do mês tem de bater com o caixa projetado)
     const monthly = Array.from({ length: months }, (_, i) => {
       const m = shiftMonth(mFirst, i);
       const r = realized.find((x) => x.m === m);

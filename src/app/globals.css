@@ -393,13 +393,13 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
   .table-wrap:has(.fin-table) { overflow: visible; }
 }
 
-/* ---------- gráficos do financeiro (entra = azul ↑, sai = laranja ↓; par validado para daltonismo) */
-:root { --fin-in: #2f6be8; --fin-in-soft: #dbe7fd; --fin-out: #d9630f; --fin-out-soft: #fbe4d3; }
-.chart.fin .line { stroke: var(--navy-2); stroke-width: 2.5; } .chart.fin .line.thin { stroke-width: 2; }
-.chart.fin .area { fill: var(--chart-soft); opacity: .6; }
-.chart.fin .dot { fill: var(--navy-2); } .chart.fin .dot.neg { fill: var(--danger); }
+/* ---------- gráficos do financeiro: mesmos tons do Painel (azul-marinho = entra ↑, lilás = sai ↓; par validado para daltonismo) */
+:root { --fin-in: #1b2d95; --fin-in-soft: #dfe5fb; --fin-out: #8b6fe0; --fin-out-soft: #ece6fb; --fin-bal: #4a5896; }
+.chart.fin .line { stroke: var(--fin-bal); stroke-width: 2.5; } .chart.fin .line.thin { stroke-width: 2; }
+.chart.fin .area { fill: var(--tile); opacity: .9; }
+.chart.fin .dot { fill: var(--fin-bal); } .chart.fin .dot.neg { fill: var(--danger); }
 .chart.fin .val.neg, .chart .tick.res.neg { fill: var(--danger); } .chart .tick.res { font-weight: 800; } .chart .tick.res.pos { fill: var(--text); }
-.chart .neg-zone { fill: var(--danger-bg); opacity: .7; }
+.chart .neg-zone { fill: var(--tile-danger); opacity: .6; }
 .chart .zero-line { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 4 4; } .chart .zero-line.soft { stroke: var(--text-2); stroke-dasharray: none; opacity: .6; }
 .chart .bar-in { fill: var(--fin-in); } .chart .bar-out { fill: var(--fin-out); }
 .chart .hatch-in { stroke: var(--fin-in); stroke-width: 2; } .chart .hatch-out { stroke: var(--fin-out); stroke-width: 2; }
@@ -408,15 +408,15 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .chart-legend i.in { border: 0; width: 12px; height: 12px; border-radius: 3px; background: var(--fin-in); }
 .chart-legend i.out { border: 0; width: 12px; height: 12px; border-radius: 3px; background: var(--fin-out); }
 .chart-legend i.pend { border: 0; width: 12px; height: 12px; border-radius: 3px; background: repeating-linear-gradient(45deg, var(--fin-in-soft) 0 3px, var(--fin-in) 3px 5px); }
-.chart-legend i.bal { border-top-color: var(--navy-2); }
+.chart-legend i.bal { border-top-color: var(--fin-bal); }
 .aging { display: grid; gap: 16px; }
 .aging-top { display: flex; justify-content: space-between; font-weight: 800; margin-bottom: 6px; }
 .aging-track { display: flex; gap: 2px; height: 18px; border-radius: 5px; overflow: hidden; min-width: 8px; }
 .aging .seg { display: inline-block; }
-.aging .seg.in.s0, .aging .seg.in.s1 { background: repeating-linear-gradient(45deg, var(--fin-in) 0 4px, #1a49a8 4px 7px); }
-.aging .seg.out.s0, .aging .seg.out.s1 { background: repeating-linear-gradient(45deg, var(--fin-out) 0 4px, #9c4508 4px 7px); }
-.aging .seg.in.s2 { background: var(--fin-in); } .aging .seg.in.s3 { background: #7fa5f0; } .aging .seg.in.s4 { background: var(--fin-in-soft); }
-.aging .seg.out.s2 { background: var(--fin-out); } .aging .seg.out.s3 { background: #ec9d63; } .aging .seg.out.s4 { background: var(--fin-out-soft); }
+.aging .seg.in.s0, .aging .seg.in.s1 { background: repeating-linear-gradient(45deg, var(--fin-in) 0 4px, #4a5bc4 4px 7px); }
+.aging .seg.out.s0, .aging .seg.out.s1 { background: repeating-linear-gradient(45deg, var(--fin-out) 0 4px, #6a4fc4 4px 7px); }
+.aging .seg.in.s2 { background: var(--fin-in); } .aging .seg.in.s3 { background: #7d8ad6; } .aging .seg.in.s4 { background: #c3cbf2; }
+.aging .seg.out.s2 { background: var(--fin-out); } .aging .seg.out.s3 { background: #b4a1ec; } .aging .seg.out.s4 { background: #ddd3f7; }
 .aging-legend { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--text-2); }
 .aging-legend li { display: flex; align-items: center; gap: 6px; } .aging-legend li.zero { opacity: .55; }
 .aging-legend i { width: 12px; height: 12px; border-radius: 3px; } .aging-legend b { color: var(--text); }

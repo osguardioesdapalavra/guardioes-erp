@@ -117,8 +117,8 @@ export function SplitBar({ parts }: { parts: { label: string; value: number; col
 }
 
 // ============================================================ financeiro
-// Entradas para cima (azul), saídas para baixo (laranja): a posição já diz o sentido e o par azul/laranja
-// passa no teste de daltonismo (verde × vermelho não passa). Valores em reais (número), não centavos.
+// Entradas para cima (azul-marinho), saídas para baixo (lilás): os mesmos tons do Painel (escolha do Daniel, 24/11).
+// A posição já diz o sentido e o par passa no teste de daltonismo. Valores em reais (número), não centavos.
 
 const brl0 = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 const brlK = (v: number) => {
