@@ -39,6 +39,9 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(acerto.locator(".alert.ok")).toContainText("20 vendido(s), R$ 598,00 a receber");
 
   await page.locator(".side").getByRole("link", { name: "Financeiro" }).click();
+  await expect(page.getByRole("heading", { name: "Caixa projetado" })).toBeVisible();
+  await expect(page.locator("svg.chart.fin").first()).toBeVisible();
+  await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Lançamentos" }).click();
   await page.getByLabel("Buscar").fill("Shalom");
   await page.getByRole("button", { name: "Filtrar" }).click();
   const row = page.getByRole("row", { name: /Livraria Shalom/ });

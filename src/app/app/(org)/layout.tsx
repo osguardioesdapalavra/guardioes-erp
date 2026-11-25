@@ -30,7 +30,7 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
           {can(t, "inventory.read") && <NavLink href="/app/estoque">Estoque</NavLink>}
           {can(t, "sales.read") && <NavLink href="/app/consignado">Consignado</NavLink>}
           {can(t, "purchasing.read") && <NavLink href="/app/compras">Compras</NavLink>}
-          {can(t, "finance.read") && <NavLink href="/app/financeiro">Financeiro</NavLink>}
+          {can(t, "finance.read") && <NavLink href="/app/financeiro/visao" match="/app/financeiro">Financeiro</NavLink>}
           {can(t, "catalog.read") && <NavLink href="/app/catalogo">Catálogo</NavLink>}
         </nav>
         <div className="nav nav-group hide-sm" aria-label="Próximos módulos">

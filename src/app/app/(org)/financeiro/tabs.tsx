@@ -1,0 +1,12 @@
+import Link from "next/link";
+
+/** Abas do financeiro: a visão (gráficos para decidir) e o dia a dia (lançamentos). */
+export function FinTabs({ on }: { on: "visao" | "lancamentos" | "contas" }) {
+  return (
+    <nav className="tabs" aria-label="Financeiro">
+      <Link href="/app/financeiro/visao" className={on === "visao" ? "on" : ""} aria-current={on === "visao" ? "page" : undefined}>Visão geral</Link>
+      <Link href="/app/financeiro" className={on === "lancamentos" ? "on" : ""} aria-current={on === "lancamentos" ? "page" : undefined}>Lançamentos</Link>
+      <Link href="/app/financeiro/contas" className={on === "contas" ? "on" : ""} aria-current={on === "contas" ? "page" : undefined}>Contas e extratos</Link>
+    </nav>
+  );
+}

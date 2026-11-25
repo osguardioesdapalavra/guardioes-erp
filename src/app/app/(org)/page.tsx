@@ -2,7 +2,8 @@ import Link from "next/link";
 import { financeOverview } from "@/server/modules/finance/finance";
 import { after } from "next/server";
 import { shouldAutoSync, syncFromSite } from "@/server/modules/sales/site-import";
-import { CurveChart, GoalBar, HBars, SplitBar, fmtNum } from "@/app/ui/charts";
+import { CashFlowChart, CurveChart, GoalBar, HBars, InOutChart, SplitBar, brl0, fmtNum } from "@/app/ui/charts";
+import { financeInsights } from "@/server/modules/insights/finance-insights";
 import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
@@ -29,10 +30,14 @@ export default async function Painel() {
     const actor = { userId: t.userId, orgId: t.orgId, ip: t.ip };
     after(async () => { try { if (await shouldAutoSync(actor)) await syncFromSite(actor); } catch { /* aparece na tela de pedidos */ } });
   }
-  const [d, ov, demand, fin] = await Promise.all([
+  const finOk = can(t, "finance.read");
+  const [d, ov, demand, fin, fi] = await Promise.all([
     loadDashboard(t), orgOverview(t), salesOk ? productionDemand(t) : Promise.resolve({ orders: 0, rows: [] }),
-    can(t, "finance.read") ? financeOverview(t).then((x) => x.totals) : Promise.resolve(null),
+    finOk ? financeOverview(t).then((x) => x.totals) : Promise.resolve(null),
+    finOk ? financeInsights(t, { weeks: 8, months: 4, historyDays: 30 }) : Promise.resolve(null),
   ]);
+  const rs = (c: bigint) => Number(c) / 100;
+  const MON = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const first = t.session.user.name.split(" ")[0];
   const s = d.sales, p = s?.lotPace ?? null;
   const todayMonth = new Date().toLocaleDateString("en-CA", { timeZone: t.timezone }).slice(0, 7);
@@ -57,6 +62,8 @@ export default async function Painel() {
     href: "/app/financeiro?st=vencidos&d=pagar", cta: "Ver" });
   if (d.stock?.low) alerts.push({ tone: "danger", title: `${d.stock.low} item(ns) abaixo do estoque mínimo`, text: "Repor antes que trave a produção ou a separação.",
     href: "/app/estoque?baixo=1", cta: "Ver" });
+  if (fi?.firstNegative) alerts.unshift({ tone: "danger", title: `Caixa fica negativo na semana de ${ddmm(fi.firstNegative.from)}`,
+    text: `Saldo previsto ${formatBRL(fi.firstNegative.balance)}. Antecipe recebimentos ou segure pagamentos.`, href: "/app/financeiro/visao", cta: "Ver" });
   if (d.purchases?.drafts) alerts.push({ tone: "warn", title: `${d.purchases.drafts} nota(s) de compra em rascunho`, text: "Ligar os itens e lançar para atualizar estoque e custo.",
     href: "/app/compras?status=rascunho", cta: "Lançar" });
 
@@ -136,6 +143,34 @@ export default async function Painel() {
                 <li key={i} className={a.tone}><div><b>{a.title}</b><small>{a.text}</small></div>
                   <Link className="btn btn-ghost btn-sm" href={a.href}>{a.cta}</Link></li>))}</ul>
             )}
+          </section>
+        </div>
+      )}
+
+      {fi && (
+        <div className="grid-curve" style={{ marginTop: 16 }}>
+          <section className="card">
+            <div className="card-head"><h2>Caixa das próximas 8 semanas</h2><Link className="muted small" href="/app/financeiro/visao">Ver financeiro</Link></div>
+            <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="bal" />Saldo previsto</span><span><i className="in" />Entra</span><span><i className="out" />Sai</span></div>
+            <div className="chart-scroll">
+              <CashFlowChart width={640} start={rs(fi.cashNow)} weeks={fi.cash.map((w) => ({ label: ddmm(w.from), range: `${ddmm(w.from)} a ${ddmm(w.to)}`, inflow: rs(w.inflow), outflow: rs(w.outflow), balance: rs(w.balance) }))} />
+            </div>
+            <div className="curve-sum">
+              <div className={`tile ${fi.cashNow < 0n ? "danger" : ""}`}><div className="label">Saldo hoje</div><div className="value sm">{formatBRL(fi.cashNow)}</div></div>
+              <div className={`tile ${fi.monthNow.result < 0n ? "danger" : "ok"}`}><div className="label">Resultado do mês</div><div className="value sm">{formatBRL(fi.monthNow.result)}</div>
+                <div className="hint">entrou − saiu</div></div>
+              <div className={`tile ${fi.lowest.balance < 0n ? "danger" : "warn"}`}><div className="label">Menor saldo previsto</div><div className="value sm">{formatBRL(fi.lowest.balance)}</div>
+                <div className="hint">semana de {ddmm(fi.lowest.from)}</div></div>
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-head"><h2>Entradas × saídas</h2><span className="muted small">últimos 4 meses</span></div>
+            <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="in" />Entrou</span><span><i className="out" />Saiu</span><span><i className="pend" />Previsto</span></div>
+            <div className="chart-scroll end"><InOutChart width={460} months={fi.monthly.map((m) => ({ label: `${MON[Number(m.m.slice(5, 7)) - 1]}/${m.m.slice(2, 4)}`, inflow: rs(m.inflow), outflow: rs(m.outflow),
+              pendingIn: m.pendingIn ? rs(m.pendingIn) : 0, pendingOut: m.pendingOut ? rs(m.pendingOut) : 0 }))} /></div>
+            <div className="eyebrow" style={{ margin: "12px 0 8px" }}>Maiores despesas do mês</div>
+            {fi.expenses.length === 0 ? <p className="muted small">Nenhuma despesa no mês.</p>
+              : <HBars format={(v) => brl0(v)} rows={fi.expenses.slice(0, 4).map((e) => ({ label: e.category, value: rs(e.value) }))} />}
           </section>
         </div>
       )}

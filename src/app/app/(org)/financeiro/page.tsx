@@ -6,6 +6,7 @@ import { accountBalances, listEntries, PAY_CATEGORIES, PAYMENT_FORMS, RECEIVE_CA
 import { requireTenant } from "@/server/web/session";
 import { EntriesTable } from "./entries-table";
 import { NewEntryDialog, TransferDialog } from "./entry-forms";
+import { FinTabs } from "./tabs";
 
 export const metadata = { title: "Financeiro" };
 
@@ -66,6 +67,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <TransferDialog accounts={accounts} today={today} />
         </div>}
       </div>
+
+      <FinTabs on="lancamentos" />
 
       <div className="acc-strip">
         <Link className="acc-card total" href="/app/financeiro/contas"><div className="k">Saldo nas contas</div><div className="v">{formatBRL(total)}</div></Link>

@@ -8,6 +8,7 @@ import { formatBRL } from "@/server/lib/money";
 import { ACCOUNT_KINDS, accountBalances } from "@/server/modules/finance/finance";
 import { requireTenant } from "@/server/web/session";
 import { TransferDialog } from "../entry-forms";
+import { FinTabs } from "../tabs";
 
 export const metadata = { title: "Contas" };
 
@@ -36,11 +37,11 @@ export default async function Page() {
   const total = balances.reduce((a, b) => a + b.balance, 0n);
   return (
     <>
-      <div className="crumbs"><Link href="/app/financeiro">Financeiro</Link></div>
       <div className="page-head">
         <div><h1>Contas</h1><p>Onde o dinheiro está. Clique numa conta para ver o extrato com o saldo dia a dia.</p></div>
         {manage && <TransferDialog accounts={balances.map((a) => ({ id: a.id, name: a.name }))} today={todayIn(t.timezone)} />}
       </div>
+      <FinTabs on="contas" />
       <section className="card">
         <div className="table-wrap"><table>
           <thead><tr><th>Conta</th><th>Tipo</th><th>Saldo inicial</th><th className="num">Saldo hoje</th><th className="num">A liberar</th><th></th></tr></thead>
