@@ -7,6 +7,8 @@ import {
   cancelPack, cancelPrint, createPrinter, hourlyCost, listPrinters, listProfiles, recordPack, recordPrint, saveParams, saveProfile, trayCost,
 } from "@/server/modules/production/production";
 import { parseMicro } from "@/server/lib/cost";
+import { productionPlan } from "@/server/modules/production/plan";
+import { createLot, createOrder } from "@/server/modules/sales/orders";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
 beforeEach(resetDb);
@@ -147,5 +149,28 @@ describe("produção · Ester (42 por bandeja, 49 h, 470 g, 38 boas)", () => {
     const sql = adminSql();
     const [r] = await sql`select count(*)::int as n from erp.print_jobs`;
     expect(r.n).toBe(0);
+  });
+});
+
+describe("o que produzir (plano)", () => {
+  it("pedido pago vira: imprimir o que falta (menor estoque primeiro), embalar e comprar", async () => {
+    const { actor, unit, id, pla, a1 } = await setup();
+    const noe = id("ORI-01-NOE"), ester = id("ORI-11-ESTER");
+    for (const f of [noe, ester]) await saveProfile(actor, { itemId: f, filamentItemId: pla, printerId: a1, unitsPerTray: 42, trayGrams: "470", trayHours: "49", usualGood: 38 });
+    await recordPrint(actor, { printerId: a1, itemId: ester, filamentItemId: pla, unitId: unit, printedOn: "2026-11-17", hours: "2", grams: "20", planned: 2, good: 2 });
+    expect((await productionPlan(actor)).orders).toBe(0);
+
+    const lot = await createLot(actor, { name: "Lote Fundador", capacity: 200 } as never);
+    await createOrder(actor, { customerName: "Ana", kind: "pre_venda", channel: "manual", unitId: unit, lines: [{ itemId: id("KIT-1"), qty: 5 }], lotId: lot.id,
+      payment: { paymentMethod: "pix", paidOn: "2026-11-20" } } as never);
+    const plan = await productionPlan(actor);
+    expect(plan.orders).toBe(1);
+    expect(plan.packs).toEqual([expect.objectContaining({ sku: "PACOTE-ORIGEM", needed: 5, free: 0, missing: 5 })]);
+    expect(plan.freeFigures).toBe(2);
+    expect(plan.print.map((p) => [p.sku, p.qty, p.trays, p.hours, p.grams])).toEqual([["ORI-01-NOE", 3, 1, 49, 470]]);
+    expect(plan.totals).toMatchObject({ packsToMake: 5, figuresToPrint: 3, trays: 1, hours: 49 });
+    expect(plan.materials.every((m) => m.missing === 0)).toBe(true);
+    expect(plan.filament[0]).toMatchObject({ grams: 470, missing: 0 });
+    expect(plan.days).toBe(5);   // 49 h ÷ (1 impressora × 12 h/dia)
   });
 });

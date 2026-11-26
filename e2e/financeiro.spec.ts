@@ -9,7 +9,8 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(page).toHaveURL(/\/app$/);
 
   await page.goto("/app/estoque");
-  const mov = page.locator("section", { has: page.getByRole("heading", { name: "Movimentar" }) });
+  await page.getByRole("button", { name: "Movimentar", exact: true }).click();
+  const mov = page.locator("dialog[open]");
   await mov.getByLabel("Item").selectOption({ label: "PACOTE-ORIGEM · Pacote surpresa · Coleção Origem (un)" });
   await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await mov.getByLabel("Tipo").selectOption("entrada");
@@ -18,6 +19,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await mov.getByRole("button", { name: "Registrar" }).click();
   await expect(mov.locator(".alert.ok")).toBeVisible();
 
+  await page.keyboard.press("Escape");
   await page.locator(".side").getByRole("link", { name: "Consignado" }).click();
   await page.getByRole("link", { name: "Novo ponto" }).click();
   await page.getByLabel("Nome do ponto").fill("Livraria Shalom");

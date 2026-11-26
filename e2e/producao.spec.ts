@@ -19,7 +19,8 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   for (const [label, qty, cost] of [["PLA-AZUL-1KG · PLA Azul 1 kg (g)", "1000", "0,11787"],
     ["SACHE-100X150 · Sachê 3 soldas 100 × 150 mm (un)", "10", "1,975028"], ["FICHA-PERSONAGEM · Ficha / panfleto do personagem (un)", "10", "1,38"]]) {
     await page.goto("/app/estoque");
-    const mov = page.locator("section", { has: page.getByRole("heading", { name: "Movimentar" }) });
+    await page.getByRole("button", { name: "Movimentar", exact: true }).click();
+    const mov = page.locator("dialog[open]");
     await mov.getByLabel("Item").selectOption({ label });
     await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
     await mov.getByLabel("Tipo").selectOption("entrada");
@@ -30,8 +31,9 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
     await expect(mov.locator(".alert.ok")).toBeVisible();
   }
 
+  await page.keyboard.press("Escape");   // fecha a janela de movimentar
   await page.locator(".side").getByRole("link", { name: "Produção" }).click();
-  await page.getByRole("link", { name: "Impressoras e fichas técnicas" }).first().click();
+  await page.getByRole("link", { name: "Impressoras e fichas" }).first().click();
   const params = page.locator("section", { has: page.getByRole("heading", { name: "Parâmetros da fábrica" }) });
   await params.getByLabel("Energia (R$ por kWh)").fill("0,34");
   await params.getByRole("button", { name: "Salvar" }).click();
@@ -59,7 +61,8 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
 
   // bandeja real: 38 boas de 42
   await page.goto("/app/producao");
-  const band = page.locator("section", { has: page.getByRole("heading", { name: "Apontar bandeja" }) });
+  await page.getByRole("button", { name: "Apontar bandeja" }).click();
+  const band = page.locator("dialog[open]");
   await band.getByLabel("Peça impressa").selectOption(pecaId);
   await band.getByLabel("Peças na bandeja").fill("42");
   await band.getByLabel("Saíram boas").fill("38");
@@ -68,14 +71,17 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await band.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await band.getByRole("button", { name: "Lançar bandeja" }).click();
   await expect(band.locator(".alert.ok")).toBeVisible();
+  await band.getByRole("button", { name: "Fechar" }).click();
 
   // embala 3 pacotes com 3 dessas peças
-  const emb = page.locator("section", { has: page.getByRole("heading", { name: "Embalar pacotes" }) });
+  await page.getByRole("button", { name: "Embalar pacotes" }).click();
+  const emb = page.locator("dialog[open]");
   await emb.getByLabel("Quantos pacotes").fill("3");
   await emb.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await emb.locator("input[name=pickQty]").first().fill("3");   // a única figura em estoque é a que acabou de sair
   await emb.getByRole("button", { name: "Lançar embalagem" }).click();
   await expect(emb.locator(".alert.ok")).toBeVisible();
+  await emb.getByRole("button", { name: "Fechar" }).click();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/13-producao.png`, fullPage: true });
 
   await page.locator(".side").getByRole("link", { name: "Painel" }).click();

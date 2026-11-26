@@ -233,14 +233,15 @@ export function BalanceChart({ points, width = 720 }: { points: { d: string; v: 
 }
 
 /** Entradas (↑) e saídas (↓) por mês, com o resultado escrito; o previsto que falta no mês atual vem tracejado. */
-export function InOutChart({ months, width = 720 }: {
+export function InOutChart({ months, width = 720, note = "↑ entrou · ↓ saiu · embaixo, o resultado" }: {
   months: { label: string; inflow: number; outflow: number; pendingIn?: number; pendingOut?: number }[];
-  width?: number;
+  width?: number; note?: string;
 }) {
   const W = width, H = 300, L = 70, R = 12, T = 30, B = 46;
-  const up = Math.max(1, ...months.map((m) => m.inflow + (m.pendingIn ?? 0)));
-  const dn = Math.max(1, ...months.map((m) => m.outflow + (m.pendingOut ?? 0)));
-  const hi = niceMax(up), lo = -niceMax(dn);
+  const up = Math.max(0, ...months.map((m) => m.inflow + (m.pendingIn ?? 0)));
+  const dn = Math.max(0, ...months.map((m) => m.outflow + (m.pendingOut ?? 0)));
+  // só desenha o lado que tem valor (sem eixo negativo vazio quando nada saiu, e vice-versa)
+  const hi = up > 0 || dn === 0 ? niceMax(Math.max(1, up)) : 0, lo = dn > 0 ? -niceMax(dn) : 0;
   const plotH = H - T - B;
   const y = (v: number) => T + plotH - ((v - lo) / (hi - lo)) * plotH;
   const n = months.length, slot = (W - L - R) / n, bw = Math.min(46, slot * 0.5);
@@ -250,7 +251,7 @@ export function InOutChart({ months, width = 720 }: {
       aria-label={months.map((m) => `${m.label}: entrou ${brl0(m.inflow)}, saiu ${brl0(m.outflow)}`).join("; ")}>
       <defs><pattern id="hatch-in" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" className="hatch-bg-in" /><line x1="0" y1="0" x2="0" y2="6" className="hatch-in" /></pattern>
         <pattern id="hatch-out" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(135)"><rect width="6" height="6" className="hatch-bg-out" /><line x1="0" y1="0" x2="0" y2="6" className="hatch-out" /></pattern></defs>
-      {[lo, lo / 2, 0, hi / 2, hi].map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className={t === 0 ? "zero-line soft" : "grid"} />
+      {[lo, lo / 2, 0, hi / 2, hi].filter((t, i, a) => a.indexOf(t) === i).map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className={t === 0 ? "zero-line soft" : "grid"} />
         <text x={L - 8} y={y(t) + 4} className="tick" textAnchor="end">{brlK(Math.abs(t))}</text></g>)}
       {months.map((m, i) => {
         const res = m.inflow - m.outflow;
@@ -267,7 +268,7 @@ export function InOutChart({ months, width = 720 }: {
           </g>
         );
       })}
-      <text x={L} y={14} className="tick">↑ entrou · ↓ saiu · embaixo, o resultado</text>
+      <text x={L} y={14} className="tick">{note}</text>
     </svg>
   );
 }

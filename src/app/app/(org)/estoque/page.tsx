@@ -4,12 +4,19 @@ import { unitCostLabel } from "@/server/lib/cost";
 import { countAction, moveAction, reservationAction, transferAction } from "@/app/actions/inventory";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
+import { Modal } from "@/app/ui/modal";
 import { listActiveReservations, listBalances, listMovements, stockItemOptions, unitOptions } from "@/server/modules/inventory/inventory";
 import { can } from "@/server/modules/access/context";
 import { formatQty } from "@/server/lib/qty";
 import { requireTenant } from "@/server/web/session";
 
 export const metadata = { title: "Estoque" };
+
+/** Movimento com origem conhecida vira link (no lugar do código longo da origem). */
+const refLink = (type: string | null, id: string | null) => {
+  if (!type || !id || !/^[0-9a-f-]{36}$/.test(id)) return null;
+  return ({ pedido: `/app/pedidos/${id}`, compra: `/app/compras/${id}`, consignado: `/app/consignado/${id}` } as Record<string, string>)[type] ?? null;
+};
 
 const MOV: Record<string, string> = {
   entrada: "Entrada", saida: "Saída", ajuste: "Ajuste", transferencia: "Transferência", inventario: "Inventário", consumo_reserva: "Baixa de reserva",
@@ -40,20 +47,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ u
           <h1>Estoque</h1>
           <p>Saldo por unidade. Todo número aqui vem de um movimento registrado; correção é sempre um novo movimento.</p>
         </div>
-        <Link className="btn btn-accent" href="/app/estoque/contagem">Contagem / inventário</Link>
-      </div>
-
-      {unitsList.length === 0 ? (
-        <div className="empty"><h3>Nenhuma unidade cadastrada</h3><p>Cadastre um ateliê ou depósito em Empresas e unidades.</p></div>
-      ) : itemsList.length === 0 ? (
-        <div className="empty"><h3>Nenhum item com estoque</h3><p>Cadastre filamentos, embalagens e produtos no Catálogo.</p>
-          <Link className="btn btn-accent" href="/app/catalogo">Ir para o Catálogo</Link></div>
-      ) : null}
-
-      {(canMove || canAdjust) && itemsList.length > 0 && unitsList.length > 0 && (
-        <div className="grid grid-3" style={{ marginBottom: 16 }}>
-          <section className="card">
-            <div className="card-head"><h2>Movimentar</h2></div>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {(canMove || canAdjust) && itemsList.length > 0 && unitsList.length > 0 && (
+            <Modal trigger="Movimentar" triggerClass="btn btn-primary" title="Movimentar estoque">
             <ActionForm action={moveAction} resetOnOk>
               <SelectField name="itemId" label="Item" options={itemOpts} defaultValue={sp.item ?? ""} />
               <div className="grid grid-2">
@@ -73,11 +69,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ u
               </div>
               <div><Submit>Registrar</Submit></div>
             </ActionForm>
-          </section>
-
-          {canMove && unitsList.length > 1 && (
-            <section className="card">
-              <div className="card-head"><h2>Transferir</h2></div>
+            </Modal>
+          )}
+          {canMove && unitsList.length > 1 && itemsList.length > 0 && (
+            <Modal trigger="Transferir" triggerClass="btn btn-ghost" title="Transferir entre unidades">
               <ActionForm action={transferAction} resetOnOk>
                 <SelectField name="itemId" label="Item" options={itemOpts} defaultValue={sp.item ?? ""} />
                 <div className="grid grid-2">
@@ -88,12 +83,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ u
                 <Field name="reason" label="Motivo" required />
                 <div><Submit>Transferir</Submit></div>
               </ActionForm>
-            </section>
+            </Modal>
           )}
-
-          {canAdjust && (
-            <section className="card">
-              <div className="card-head"><h2>Inventário</h2></div>
+          {canAdjust && itemsList.length > 0 && (
+            <Modal trigger="Contar um item" triggerClass="btn btn-ghost" title="Inventário de um item">
               <ActionForm action={countAction} resetOnOk>
                 <SelectField name="itemId" label="Item" options={itemOpts} defaultValue={sp.item ?? ""} />
                 <SelectField name="unitId" label="Unidade" options={unitOpts} />
@@ -101,10 +94,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ u
                 <Field name="reason" label="Observação" required placeholder="Ex.: contagem de fim de mês" />
                 <div><Submit>Registrar contagem</Submit></div>
               </ActionForm>
-            </section>
+            </Modal>
           )}
+          <Link className="btn btn-accent" href="/app/estoque/contagem">Contagem em lote</Link>
         </div>
-      )}
+      </div>
+
+      {unitsList.length === 0 ? (
+        <div className="empty"><h3>Nenhuma unidade cadastrada</h3><p>Cadastre um ateliê ou depósito em Empresas e unidades.</p></div>
+      ) : itemsList.length === 0 ? (
+        <div className="empty"><h3>Nenhum item com estoque</h3><p>Cadastre filamentos, embalagens e produtos no Catálogo.</p>
+          <Link className="btn btn-accent" href="/app/catalogo">Ir para o Catálogo</Link></div>
+      ) : null}
 
       <section className="card">
         <div className="card-head">
@@ -158,7 +159,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ u
             <tbody>{movs.rows.map(({ m, sku, unit, unitName }) => (
               <tr key={m.id}><td className="small">{fmt.format(m.at)}</td><td className="mono">{sku}</td><td>{MOV[m.kind]}</td><td>{unitName}</td>
                 <td className="mono">{Number(m.qty) > 0 ? "+" : ""}{formatQty(m.qty, unit)}</td><td className="mono">{formatQty(m.balanceAfter, unit)}</td>
-                <td className="small">{m.reason}{m.refType && <span className="sub">{m.refType} {m.refId}</span>}</td></tr>))}</tbody>
+                <td className="small">{refLink(m.refType, m.refId) ? <Link href={refLink(m.refType, m.refId)!}>{m.reason}</Link> : m.reason}</td></tr>))}</tbody>
           </table></div>
         )}
         <div className="row" style={{ marginTop: 10 }}>

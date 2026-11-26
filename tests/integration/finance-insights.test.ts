@@ -42,3 +42,34 @@ describe("gráficos do financeiro", () => {
     expect(f.history).toHaveLength(30);
   });
 });
+
+describe("resultado do mês", () => {
+  it("vendas − tarifas − custo do vendido − variáveis − fixas; compra de material fica fora; ponto de equilíbrio", async () => {
+    const { seedColecaoOrigem } = await import("@/server/modules/catalog/seed-origem");
+    const { listItems } = await import("@/server/modules/catalog/catalog");
+    const { moveStock } = await import("@/server/modules/inventory/inventory");
+    const { getCompany, listCompanies } = await import("@/server/modules/organizations/organizations");
+    const { createOrder } = await import("@/server/modules/sales/orders");
+    const { monthResult } = await import("@/server/modules/insights/finance-insights");
+    const { actor } = await makeOrg("Guardiões");
+    await seedColecaoOrigem(actor);
+    const [company] = await listCompanies(actor);
+    const unit = (await getCompany(actor, company.id)).units[0].id;
+    const all = await listItems(actor);
+    const id = (sku: string) => all.find((r) => r.item.sku === sku)!.item.id;
+    await moveStock(actor, { itemId: id("PACOTE-ORIGEM"), unitId: unit, kind: "entrada", qty: "10", unitCost: "7.29", reason: "abertura" });
+    await moveStock(actor, { itemId: id("ENVELOPE-ENVIO"), unitId: unit, kind: "entrada", qty: "10", unitCost: "0.5", reason: "abertura" });
+    await createOrder(actor, { customerName: "Ana", kind: "pronta_entrega", channel: "manual", unitId: unit, lines: [{ itemId: id("KIT-1"), qty: 2 }],
+      soldOn: today, payment: { paymentMethod: "pix", paidOn: today } } as never);
+    await createEntry(actor, { direction: "pagar", description: "Contador", category: "Contador", amount: "50", dueOn: today });
+    await createEntry(actor, { direction: "pagar", description: "Envelopes", category: "Embalagem", amount: "5", dueOn: today });
+    await createEntry(actor, { direction: "pagar", description: "Filamento", category: "Compras de material", amount: "300", dueOn: today });
+    const { cur } = await monthResult(actor);
+    expect(cur).toMatchObject({ orders: 1, packs: 2, gross: 9980n, fees: 0n, net: 9980n, cogs: 1458n, variable: 500n,
+      contribution: 8022n, fixed: 5000n, result: 3022n });
+    expect(cur.below.stockPurchases).toBe(30000n);
+    expect(cur.mcPct).toBeCloseTo(80.38, 1);
+    expect(Number(cur.breakEven)).toBeGreaterThan(6200);   // 50,00 ÷ 80,38% ≈ 62,20
+    expect(Number(cur.breakEven)).toBeLessThan(6240);
+  });
+});

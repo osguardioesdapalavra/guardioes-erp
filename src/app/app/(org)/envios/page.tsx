@@ -29,7 +29,7 @@ export default async function Page() {
         <p>Fila única de todos os canais. Marque vários e avance de uma vez: separar → enviar → entregue.</p></div>
         <Link className="btn btn-ghost" href="/app/envios/separacao">Lista de separação ({q.picked.length})</Link></div>
 
-      <section className="tiles" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }} aria-label="Fila de envios">
+      <section className="tiles cols-4" aria-label="Fila de envios">
         <div className="tile warn"><div className="label">A separar</div><div className="value">{q.toPick.length}</div><div className="hint">{ready} com estoque</div></div>
         <div className="tile"><div className="label">Separados</div><div className="value">{q.picked.length}</div><div className="hint">aguardando postagem</div></div>
         <div className="tile ok"><div className="label">Enviados</div><div className="value">{q.shipped.length}</div><div className="hint">a caminho</div></div>

@@ -11,7 +11,7 @@ const noop = () => () => {};
  */
 export function Modal({ trigger, triggerClass = "btn btn-ghost btn-sm", title, size = "sm", children }: {
   trigger: React.ReactNode; triggerClass?: string; title: string; size?: "sm" | "md";
-  children: (close: () => void) => React.ReactNode;
+  children: React.ReactNode | ((close: () => void) => React.ReactNode);
 }) {
   const [el, setEl] = useState<HTMLDialogElement | null>(null);   // estado (não ref): a função de fechar pode ir para os filhos
   const mounted = useSyncExternalStore(noop, () => true, () => false);
@@ -23,7 +23,7 @@ export function Modal({ trigger, triggerClass = "btn btn-ghost btn-sm", title, s
         <dialog ref={setEl} className={`modal modal-${size}`} aria-label={title}>
           <div className="card-head"><h2>{title}</h2>
             <button type="button" className="btn btn-ghost btn-sm" onClick={close}>Fechar</button></div>
-          {children(close)}
+          {typeof children === "function" ? children(close) : children}
         </dialog>,
         document.body,
       )}

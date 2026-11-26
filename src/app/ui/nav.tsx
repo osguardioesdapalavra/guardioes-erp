@@ -2,10 +2,48 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 
 export function NavLink({ href, children, exact = false, match }: { href: string; children: React.ReactNode; exact?: boolean; match?: string }) {
   const path = usePathname();
   const base = match ?? href;   // ex.: o link abre a visão geral, mas fica aceso em todo o financeiro
   const active = exact ? path === href : path === base || path.startsWith(`${base}/`);
   return <Link href={href} aria-current={active ? "page" : undefined}>{children}</Link>;
+}
+
+type NavItem = { href: string; label: string; exact?: boolean; match?: string; icon: string };
+
+const ICONS: Record<string, React.ReactNode> = {
+  painel: <path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" />,
+  pedidos: <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />,
+  producao: <path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z" />,
+  financeiro: <path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />,
+  mais: <path d="M3 12h18M3 6h18M3 18h18" />,
+};
+const Icon = ({ name }: { name: string }) => (
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICONS[name]}</svg>
+);
+
+/** Celular: barra fixa embaixo com as 4 telas do dia a dia; o resto fica em "Mais". */
+export function BottomNav({ main, more }: { main: NavItem[]; more: NavItem[] }) {
+  const path = usePathname();
+  const [open, setOpen] = useState(false);
+  const on = (i: NavItem) => (i.exact ? path === i.href : path === (i.match ?? i.href) || path.startsWith(`${i.match ?? i.href}/`));
+  const moreOn = more.some(on);
+  return (
+    <>
+      {open && <div className="sheet-backdrop" onClick={() => setOpen(false)} aria-hidden />}
+      {open && (
+        <nav className="sheet" aria-label="Mais telas">
+          {more.map((i) => <Link key={i.href} href={i.href} aria-current={on(i) ? "page" : undefined} onClick={() => setOpen(false)}>{i.label}</Link>)}
+        </nav>
+      )}
+      <nav className="bottom-nav" aria-label="Navegação rápida">
+        {main.map((i) => (
+          <Link key={i.href} href={i.href} aria-current={on(i) ? "page" : undefined} onClick={() => setOpen(false)}><Icon name={i.icon} /><span>{i.label}</span></Link>
+        ))}
+        {more.length > 0 && <button type="button" className={moreOn || open ? "on" : ""} aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="mais" /><span>Mais</span></button>}
+      </nav>
+    </>
+  );
 }

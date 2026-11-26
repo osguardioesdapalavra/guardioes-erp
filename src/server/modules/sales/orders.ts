@@ -588,7 +588,9 @@ export async function productionDemand(actor: Actor, opts: { lotId?: string } = 
     ]);
     const ids = needs.map((n) => n.itemId);
     const info = await tx.select({ id: items.id, sku: items.sku, name: items.name, unit: items.unit, kind: items.kind,
-      free: sql<string>`coalesce((select sum(b.on_hand - b.reserved) from erp.stock_balances b where b.item_id = items.id), 0)::text` })
+      // livre só nas unidades próprias (consignado não atende pedido)
+      free: sql<string>`coalesce((select sum(b.on_hand - b.reserved) from erp.stock_balances b join erp.units u on u.id = b.unit_id
+        where b.item_id = items.id and u.kind <> 'consignacao'), 0)::text` })
       .from(items).where(inArray(items.id, ids));
     const rows = needs.map((n) => {
       const it = info.find((i) => i.id === n.itemId)!;

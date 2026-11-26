@@ -71,10 +71,11 @@ export function SelectField({ name, label, options, defaultValue, help }: {
   name: string; label: string; options: { value: string; label: string }[]; defaultValue?: string; help?: string;
 }) {
   const errors = useContext(FieldErrors);
+  const id = `f-${name}-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;   // único: pode haver duas janelas com o mesmo campo
   return (
     <div className="field">
-      <label htmlFor={`f-${name}`}>{label}</label>
-      <select id={`f-${name}`} name={name} defaultValue={defaultValue}>
+      <label htmlFor={id}>{label}</label>
+      <select id={id} name={name} defaultValue={defaultValue}>
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
       {help && <span className="help">{help}</span>}

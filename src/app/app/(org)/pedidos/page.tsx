@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { NoAccess } from "@/app/ui/no-access";
+import { Modal } from "@/app/ui/modal";
 import { can } from "@/server/modules/access/context";
 import { formatBRL, parseMoney } from "@/server/lib/money";
-import { formatQty } from "@/server/lib/qty";
 import { listLots, listOrders, orderSummary, productionDemand } from "@/server/modules/sales/orders";
 import { formatOrderNumber, KIND_LABEL, ORDER_STATUSES, STATUS_LABEL, STATUS_TONE, type OrderStatus } from "@/server/modules/sales/format";
 import { getSiteSync } from "@/server/modules/sales/site-import";
@@ -58,9 +58,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <h1>Pedidos</h1>
           <p>Pré-venda vira demanda de produção; pronta entrega reserva estoque na hora. Tudo com histórico.</p>
         </div>
-        <div className="row">
-          <Link className="btn btn-ghost" href="/app/pedidos/lotes">Lotes de pré-venda</Link>
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {manage && <Link className="btn btn-accent" href="/app/pedidos/novo">Novo pedido</Link>}
+          <Modal trigger="Importar vendas" triggerClass="btn btn-ghost" title="Importar vendas" size="md">
+            <div className="import-box">
+              <SiteSync s={site} manage={manage} tz={t.timezone} />
+              {manage && <MlImport action={importMlAction} mapAction={mapSkuAction}
+                items={sellable.filter((r) => r.item.sellable).map((r) => ({ id: r.item.id, sku: r.item.sku, name: r.item.name }))}
+                mapped={skus.filter((m) => m.m.channel === "mercado_livre").map((m) => ({ sku: m.m.externalSku, item: m.sku }))} />}
+            </div>
+          </Modal>
+          <Link className="btn btn-ghost" href="/app/pedidos/lotes">Lotes</Link>
         </div>
       </div>
 
@@ -71,38 +79,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         <div className="stat"><div className="label">Enviados / entregues</div><div className="value">{count("enviado") + count("entregue")}</div></div>
       </div>
 
-      <SiteSync s={site} manage={manage} tz={t.timezone} />
-      {manage && <MlImport action={importMlAction} mapAction={mapSkuAction}
-        items={sellable.filter((r) => r.item.sellable).map((r) => ({ id: r.item.id, sku: r.item.sku, name: r.item.name }))}
-        mapped={skus.filter((m) => m.m.channel === "mercado_livre").map((m) => ({ sku: m.m.externalSku, item: m.sku }))} />}
-
-      {lots.length > 0 && (
-        <section className="card" style={{ marginBottom: 16 }}>
-          <div className="card-head"><h2>Lotes</h2><Link className="btn btn-ghost btn-sm" href="/app/pedidos/lotes">Gerenciar</Link></div>
-          <div className="row" style={{ flexWrap: "wrap", gap: 16 }}>
-            {lots.map((l) => (
-              <div key={l.id} style={{ minWidth: 220 }}>
-                <b>{l.name}</b> {l.closedAt && <span className="badge">Encerrado</span>}
-                <div className="muted small">{l.paid} de {l.capacity} pedidos pagos · {l.open} aguardando pagamento</div>
-                <progress value={l.paid} max={l.capacity} style={{ width: "100%" }} aria-label={`Ocupação do ${l.name}`} />
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {demand.rows.length > 0 && (
-        <section className="card" style={{ marginBottom: 16 }}>
-          <div className="card-head"><h2>Demanda de produção (pré-venda)</h2><span className="muted small">{demand.orders} pedido(s) pagos ainda não separados</span></div>
-          <div className="table-wrap"><table>
-            <thead><tr><th>Item</th><th>Precisa</th><th>Livre em estoque</th><th>Falta produzir / comprar</th></tr></thead>
-            <tbody>{demand.rows.map((r) => (
-              <tr key={r.id}><td><span className="mono">{r.sku}</span> · {r.name}</td><td>{formatQty(r.needed, r.unit)}</td>
-                <td>{formatQty(r.free, r.unit)}</td><td>{Number(r.missing) > 0 ? <b>{formatQty(r.missing, r.unit)}</b> : <span className="badge ok">Coberto</span>}</td></tr>
-            ))}</tbody>
-          </table></div>
-          <p className="muted small" style={{ marginTop: 8 }}>Pacotes prontos entram no estoque pela tela Estoque (entrada de PACOTE-ORIGEM depois de embalar).</p>
-        </section>
+      {(lots.some((l) => !l.closedAt) || demand.rows.some((r) => Number(r.missing) > 0)) && (
+        <div className="strip" style={{ marginBottom: 16 }}>
+          {lots.filter((l) => !l.closedAt).map((l) => (
+            <Link key={l.id} href="/app/pedidos/lotes" className="strip-item">
+              <b>{l.name}</b><span>{l.paid} de {l.capacity} pagos{l.open ? ` · ${l.open} aguardando` : ""}</span>
+              <progress value={l.paid} max={l.capacity} aria-label={`Ocupação do ${l.name}`} />
+            </Link>
+          ))}
+          {demand.rows.some((r) => Number(r.missing) > 0) && (
+            <Link href="/app/producao" className="strip-item warn">
+              <b>Falta produzir</b><span>{demand.orders} pedido(s) pago(s) esperando · ver o plano na Produção</span>
+            </Link>
+          )}
+        </div>
       )}
 
       <section className="card">

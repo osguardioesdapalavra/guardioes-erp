@@ -12,7 +12,11 @@
  * Transferências entre contas ficam fora de tudo, menos do saldo. Valor que conta:
  * a receber = bruto − tarifa; a pagar = valor + juros.
  */
-import { sql } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
+import type { Tx } from "@/server/db/client";
+import { items } from "@/server/db/schema";
+import { parseMicro } from "@/server/lib/cost";
+import { expandToStock } from "@/server/modules/sales/orders";
 import { addDays, daysBetween, todayIn } from "@/server/lib/dates";
 import { parseMoney, type Cents } from "@/server/lib/money";
 import { runAs, type Actor } from "@/server/modules/access/context";
@@ -163,5 +167,93 @@ export async function financeInsights(actor: Actor, opts: { weeks?: number; mont
       channels, aging: { receber: agingOf("receber"), pagar: agingOf("pagar") },
       monthNow: { inflow: cur.inflow, outflow: cur.outflow, result: cur.result, pendingIn: cur.pendingIn ?? 0n, pendingOut: cur.pendingOut ?? 0n },
     };
+  });
+}
+
+// ============================================================ resultado do mês (DRE gerencial)
+
+/** Para onde cada categoria de "a pagar" vai no resultado. "Compras de material" e lançamentos de compra viram estoque (entram no custo do vendido). */
+export const RESULT_GROUP: Record<string, "deducao" | "variavel" | "fixa" | "investimento" | "retirada" | "estoque"> = {
+  "Tarifas de venda": "deducao", "Impostos": "deducao",
+  "Embalagem": "variavel", "Frete e envio": "variavel",
+  "Equipamentos": "investimento", "Retirada do sócio": "retirada",
+  "Compras de material": "estoque",
+};
+const groupOf = (cat: string) => RESULT_GROUP[cat] ?? "fixa";
+
+async function monthResultTx(tx: Tx, tz: string, month: string) {
+  const start = monthStart(month), end = monthEnd(month);
+  const inMonth = sql`(o.paid_at at time zone ${tz})::date between ${start}::date and ${end}::date`;
+  const [s] = await tx.execute(sql`
+    select count(*)::int as n, coalesce(sum(o.total), 0)::text as gross,
+           coalesce((select sum(e.fee) from erp.fin_entries e where e.order_id = any(array_agg(o.id)) and e.status <> 'cancelado'), 0)::text as fees
+      from erp.orders o where o.paid_at is not null and o.status <> 'cancelado' and ${inMonth}`) as unknown as [{ n: number; gross: string; fees: string }];
+  // custo do que foi vendido: itens dos pedidos abertos até o estoque × custo médio atual
+  const lines = await tx.execute(sql`
+    select oi.item_id as "itemId", sum(oi.qty)::int as qty from erp.order_items oi join erp.orders o on o.id = oi.order_id
+     where o.paid_at is not null and o.status <> 'cancelado' and ${inMonth} group by 1`) as unknown as { itemId: string; qty: number }[];
+  let cogs = 0n;
+  let packs = 0;
+  if (lines.length) {
+    const need = await expandToStock(tx, lines);
+    const costs = await tx.select({ id: items.id, avg: items.avgCost, comps: sql<number>`(select count(*)::int from erp.item_components c where c.parent_id = items.id)` })
+      .from(items).where(inArray(items.id, need.map((n) => n.itemId)));
+    for (const n of need) {
+      const c = costs.find((x) => x.id === n.itemId);
+      if (c?.comps) packs += Number(n.qty);
+      cogs += (parseMicro(c?.avg ?? "0") * BigInt(Math.round(Number(n.qty) * 1000))) / 1_000_000_0n;   // micro × milli → centavos
+    }
+  }
+  const cats = await tx.execute(sql`
+    select e.direction::text as direction, e.category, coalesce(sum(case when e.direction = 'receber' then e.amount - e.fee else e.amount + e.fee end), 0)::text as v
+      from erp.fin_entries e
+     where e.status <> 'cancelado' and e.transfer_id is null and e.order_id is null and e.purchase_id is null
+       and e.due_on between ${start}::date and ${end}::date
+     group by 1, 2`) as unknown as { direction: "receber" | "pagar"; category: string; v: string }[];
+  const [{ tests }] = await tx.execute(sql`
+    select coalesce(sum(total_cost), 0)::text as tests from erp.print_jobs
+     where status = 'lancado' and purpose = 'teste' and printed_on between ${start}::date and ${end}::date`) as unknown as [{ tests: string }];
+  const pay = cats.filter((c) => c.direction === "pagar").map((c) => ({ category: c.category, v: parseMoney(c.v), group: groupOf(c.category) }));
+  const rec = cats.filter((c) => c.direction === "receber");
+  const sum = (g: string) => pay.filter((p) => p.group === g).reduce((a, p) => a + p.v, 0n);
+  const byCat = (g: string) => pay.filter((p) => p.group === g && p.v > 0n).sort((a, b) => (b.v > a.v ? 1 : -1)).map((p) => ({ category: p.category, v: p.v }));
+  const gross = parseMoney(s.gross), fees = parseMoney(s.fees);
+  const otherIncome = rec.filter((r) => r.category !== "Aporte do sócio").reduce((a, r) => a + parseMoney(r.v), 0n);
+  const contributions = rec.filter((r) => r.category === "Aporte do sócio").reduce((a, r) => a + parseMoney(r.v), 0n);
+  const testCost = parseMoney(tests);
+  const deductions = fees + sum("deducao");
+  const net = gross + otherIncome - deductions;
+  const variable = sum("variavel");
+  const contribution = net - cogs - variable;
+  const fixed = sum("fixa") + testCost;
+  const result = contribution - fixed;
+  const revenue = gross + otherIncome;
+  const mcPct = revenue > 0n ? Number(contribution * 10000n / revenue) / 100 : null;
+  const breakEven = mcPct && mcPct > 0 ? (fixed * 10000n) / BigInt(Math.round(mcPct * 100)) : null;   // receita que cobre as fixas
+  return {
+    month, orders: s.n, packs, gross, otherIncome, fees, deductionsOther: byCat("deducao"), deductions, net, cogs,
+    variable, variableCats: byCat("variavel"), contribution, mcPct, fixed, fixedCats: [...byCat("fixa"), ...(testCost > 0n ? [{ category: "Testes e protótipos (filamento e máquina)", v: testCost }] : [])],
+    result, breakEven, avgTicket: s.n ? gross / BigInt(s.n) : 0n,
+    below: { investments: sum("investimento"), investmentCats: byCat("investimento"), withdrawals: sum("retirada"), contributions, stockPurchases: sum("estoque") },
+  };
+}
+
+export type MonthResult = Awaited<ReturnType<typeof monthResultTx>>;
+
+/** Resultado do mês e do mês anterior, mais a tendência dos últimos meses (para o gráfico). */
+export async function monthResult(actor: Actor, monthIn?: string, trend = 6) {
+  return runAs(actor, "finance.read", async (tx, ctx) => {
+    await syncFromOperations(tx, ctx);
+    const today = todayIn(ctx.timezone);
+    const month = monthIn && /^\d{4}-\d{2}$/.test(monthIn) ? monthIn : today.slice(0, 7);
+    const cur = await monthResultTx(tx, ctx.timezone, month);
+    const prev = await monthResultTx(tx, ctx.timezone, shiftMonth(month, -1));
+    const series = [];
+    for (let i = trend - 1; i >= 0; i--) {
+      const m = shiftMonth(month, -i);
+      const r = i === 0 ? cur : i === 1 ? prev : await monthResultTx(tx, ctx.timezone, m);
+      series.push({ m, revenue: r.gross + r.otherIncome, result: r.result, contribution: r.contribution });
+    }
+    return { today, month, cur, prev, series };
   });
 }

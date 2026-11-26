@@ -8,8 +8,9 @@ test("importar a planilha do Mercado Livre", async ({ page }) => {
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(page).toHaveURL(/\/app$/);
   await page.locator(".side").getByRole("link", { name: "Pedidos" }).click();
-  const ml = page.locator("section", { has: page.getByRole("heading", { name: "Vendas do Mercado Livre" }) });
+  const ml = page.locator("dialog[open] section", { has: page.getByRole("heading", { name: "Vendas do Mercado Livre" }) });
   const send = async () => {
+    if (!(await page.locator("dialog[open]").count())) await page.getByRole("button", { name: "Importar vendas" }).click();
     await ml.getByLabel("Planilha de vendas do Mercado Livre").setInputFiles("tests/fixtures/ml/vendas-ml.xlsx");
     await ml.getByRole("button", { name: "Importar planilha" }).click();
   };

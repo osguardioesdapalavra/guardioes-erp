@@ -186,7 +186,8 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
 
   // entrada, saída acima do saldo (recusada sem perder o formulário) e saída válida
   await page.getByRole("link", { name: "Movimentar" }).click();
-  const mov = page.locator("section", { has: page.getByRole("heading", { name: "Movimentar" }) });
+  await page.getByRole("button", { name: "Movimentar", exact: true }).click();
+  const mov = page.locator("dialog[open]");
   await mov.getByLabel("Item").selectOption({ label: "PLA-AZUL-1KG · PLA Azul 1 kg (g)" });
   await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await mov.getByLabel("Tipo").selectOption("entrada");
@@ -228,7 +229,7 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
 
   // lote com capacidade 2
   await page.getByRole("link", { name: "Pedidos", exact: true }).click();
-  await page.getByRole("link", { name: "Lotes de pré-venda" }).click();
+  await page.getByRole("link", { name: "Lotes", exact: true }).click();
   const novo = page.locator("section", { has: page.getByRole("heading", { name: "Novo lote" }) });
   await novo.getByLabel("Nome").fill("Lote Fundador");
   await novo.getByLabel("Capacidade (pedidos pagos)").fill("2");
@@ -258,9 +259,12 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
 
   // demanda de produção aparece na lista
   await page.goto("/app/pedidos");
-  const dem = page.locator("section", { has: page.getByRole("heading", { name: /Demanda de produção/ }) });
-  await expect(dem.getByRole("row", { name: /PACOTE-ORIGEM/ })).toContainText("3 un");
-  await expect(page.getByText("1 de 2 pedidos pagos")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Falta produzir/ })).toBeVisible();
+  await expect(page.getByText("1 de 2 pagos")).toBeVisible();
+  await page.getByRole("link", { name: /Falta produzir/ }).click();
+  const plano = page.locator("section", { has: page.getByRole("heading", { name: "O que produzir" }) });
+  await expect(plano.getByRole("row", { name: /PACOTE-ORIGEM/ })).toContainText("3");
+  await page.goto("/app/pedidos");
 
   // separar sem pacotes falha com mensagem clara; entrada de pacotes e caixa; separa; envia
   await page.getByRole("link", { name: "P00001" }).click();
@@ -269,7 +273,8 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
   await expect(sep.locator(".alert.error")).toContainText("ENVELOPE-ENVIO (precisa 1 un, livre 0 un); PACOTE-ORIGEM (precisa 3 un, livre 0 un)");
   for (const [label, qty] of [["PACOTE-ORIGEM · Pacote surpresa · Coleção Origem (un)", "5"], ["ENVELOPE-ENVIO · Envelope de envio (un)", "2"]]) {
     await page.goto("/app/estoque");
-    const mov = page.locator("section", { has: page.getByRole("heading", { name: "Movimentar" }) });
+    await page.getByRole("button", { name: "Movimentar", exact: true }).click();
+    const mov = page.locator("dialog[open]");
     await mov.getByLabel("Item").selectOption({ label });
     await mov.getByLabel("Tipo").selectOption("entrada");
     await mov.getByLabel("Quantidade").fill(qty);
