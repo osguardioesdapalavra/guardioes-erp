@@ -489,3 +489,28 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .tiles.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); } .tiles.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .tiles.cols-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .tiles.cols-4, .tiles.cols-6 { grid-template-columns: 1fr 1fr; } }
+.colors { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 0 0 14px; }
+.colors legend { font-weight: 800; padding: 0 6px; }
+.color-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) 110px auto; gap: 6px 8px; align-items: center; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px dashed var(--line); }
+.color-row .alt { font-size: 14px; color: var(--text-2); }
+.color-row .wide { grid-column: 3 / 5; }
+.color-row .slot { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--navy-2); color: #fff; font-weight: 900; font-size: 13px; }
+@media (max-width: 700px) { .color-row { grid-template-columns: 28px minmax(0, 1fr) 90px; } .color-row > button, .color-row > span:empty { display: none; }
+  .color-row .alt, .color-row .wide { grid-column: 2 / 4; } }
+
+/* ---------- ordem de produção */
+.ams td.num, .ams th.num { text-align: right; }
+.slot-big { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--navy-2); color: #fff; font-weight: 900; font-size: 17px; }
+.op-notes { margin-top: 14px; background: var(--tile-warn); border-radius: 12px; padding: 10px 14px; }
+.op-notes p { margin: 4px 0 0; }
+.print-only { display: none !important; }
+.op-sign { margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; font-size: 14px; }
+@media print {
+  .print-only { display: grid !important; }
+  .page-head .row, .tabs { display: none !important; }
+  .op-sheet { box-shadow: none; border: 1px solid #999; }
+  .slot-big { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+.struck { text-decoration: line-through; color: var(--text-2); }
+.use-alt { color: #9a6200 !important; font-weight: 800; }
+.op-chip { display: inline-block; margin: 0 6px 4px 0; padding: 4px 10px; border-radius: 99px; background: var(--tile-warn); font-weight: 800; font-size: 12.5px; text-decoration: none; color: var(--navy); }

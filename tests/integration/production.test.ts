@@ -8,6 +8,7 @@ import {
 } from "@/server/modules/production/production";
 import { parseMicro } from "@/server/lib/cost";
 import { productionPlan } from "@/server/modules/production/plan";
+import { createProductionOrder, getProductionOrder, listProductionOrders, setProductionOrderStatus } from "@/server/modules/production/op";
 import { createLot, createOrder } from "@/server/modules/sales/orders";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
@@ -172,5 +173,79 @@ describe("o que produzir (plano)", () => {
     expect(plan.materials.every((m) => m.missing === 0)).toBe(true);
     expect(plan.filament[0]).toMatchObject({ grams: 470, missing: 0 });
     expect(plan.days).toBe(5);   // 49 h ÷ (1 impressora × 12 h/dia)
+  });
+});
+
+describe("ficha multicor, opção B e ordem de produção", () => {
+  async function pedro() {
+    const o = await setup();
+    const mk = async (sku: string, name: string, qty: string) => {
+      const it = (await createItem(o.actor, { sku, name, kind: "materia_prima", unit: "g" }))!.id;
+      if (qty !== "0") await moveStock(o.actor, { itemId: it, unitId: o.unit, kind: "entrada", qty, unitCost: "0.1", reason: "Compra" });
+      return it;
+    };
+    const azul = await mk("PLA-AZUL", "PLA+ Matte Azul", "1000");
+    const skin = await mk("PLA-SKIN", "PLA Skin 162", "0");          // principal sem estoque
+    const osso = await mk("PLA-OSSO", "PLA 3N3 Osso", "1000");         // opção B do Skin
+    const item = o.id("ORI-01-NOE");
+    await saveProfile(o.actor, { itemId: item, printerId: o.a1, unitsPerTray: 22, trayHours: "20", usualGood: 19, filaments: [
+      { itemId: o.pla, grams: "150", color: "Marrom · cabelo" }, { itemId: azul, grams: "55", color: "Azul · roupa" },
+      { itemId: skin, grams: "49", color: "Pele", altItemId: osso }, { itemId: o.pla, grams: "10" }] });
+    return { ...o, azul, skin, osso, item };
+  }
+
+  it("salva todas as cores na ordem, soma repetidas, principal = a mais pesada, e guarda a opção B", async () => {
+    const { actor, pla, skin, osso } = await pedro();
+    const [p] = await listProfiles(actor);
+    expect(p.colors.map((c) => [c.filamentItemId, Number(c.grams), c.color, c.altFilamentItemId ?? null])).toEqual([
+      [pla, 160, "Marrom · cabelo", null], [expect.any(String), 55, "Azul · roupa", null], [skin, 49, "Pele", osso]]);
+    expect(p.colors[2].altName).toBe("PLA 3N3 Osso");
+    expect(Number(p.trayGrams)).toBe(264);
+    expect(p.filamentItemId).toBe(pla);
+  });
+
+  it("OP leva a ficha do momento, diz o que carregar e manda usar a B quando falta o principal", async () => {
+    const { actor, unit, a1, item, skin, osso, pla } = await pedro();
+    await expect(createProductionOrder(actor, { itemId: (await createItem(actor, { sku: "X-1", name: "Sem ficha", kind: "produto", unit: "un" }))!.id, trays: 1 }))
+      .rejects.toMatchObject({ code: "invalid_state" });
+    const op = await createProductionOrder(actor, { itemId: item, trays: 2, dueOn: "2026-12-10" });
+    expect(op).toMatchObject({ number: 1, trays: 2, qtyPlanned: 38, status: "aberta" });
+    const sheet = await getProductionOrder(actor, op.id);
+    expect(sheet.colors.map((c) => [c.slot, c.perTray, c.total, c.useAlt, c.missing])).toEqual([[1, 160, 320, false, 0], [2, 55, 110, false, 0], [3, 49, 98, true, 0]]);
+    expect(sheet.colors[2].alt?.name).toBe("PLA 3N3 Osso");
+    // ficha muda depois: a OP continua com o que foi emitido
+    await saveProfile(actor, { itemId: item, printerId: a1, unitsPerTray: 22, trayHours: "20", filaments: [{ itemId: pla, grams: "300" }] });
+    expect((await getProductionOrder(actor, op.id)).colors).toHaveLength(3);
+
+    // apontar bandeja com a OP: em produção; 2ª bandeja: concluída; cancelar uma: volta a em produção
+    const j1 = await recordPrint(actor, { printerId: a1, itemId: item, unitId: unit, printedOn: "2026-11-25", hours: "20", planned: 22, good: 19, productionOrderId: op.id,
+      filaments: [{ itemId: pla, grams: "160" }, { itemId: osso, grams: "49" }] });
+    expect((await listProductionOrders(actor, { open: true }))[0]).toMatchObject({ op: { status: "em_producao" }, done: { trays: 1, good: 19 } });
+    await recordPrint(actor, { printerId: a1, itemId: item, unitId: unit, printedOn: "2026-11-26", hours: "20", planned: 22, good: 20, productionOrderId: op.id,
+      filaments: [{ itemId: pla, grams: "160" }] });
+    expect((await listProductionOrders(actor, { open: true }))).toHaveLength(0);
+    await cancelPrint(actor, j1.id, "errado");
+    expect((await listProductionOrders(actor))[0].op.status).toBe("em_producao");
+    // OP de outro item não aceita a bandeja
+    await expect(recordPrint(actor, { printerId: a1, itemId: (await listItems(actor)).find((r) => r.item.sku === "ORI-11-ESTER")!.item.id, unitId: unit,
+      printedOn: "2026-11-26", hours: "1", planned: 1, good: 1, productionOrderId: op.id, filaments: [{ itemId: pla, grams: "1" }] })).rejects.toBeTruthy();
+    await setProductionOrderStatus(actor, op.id, "cancelada");
+    expect((await listProductionOrders(actor))[0].op.status).toBe("cancelada");
+    void skin;
+  });
+
+  it("plano desconta o que já está em OP aberta", async () => {
+    const { actor, unit, id, item } = await pedro();
+    const lot = await createLot(actor, { name: "Lote", capacity: 200 } as never);
+    await createOrder(actor, { customerName: "Ana", kind: "pre_venda", channel: "manual", unitId: unit, lines: [{ itemId: id("KIT-1"), qty: 5 }], lotId: lot.id,
+      payment: { paymentMethod: "pix", paidOn: "2026-11-20" } } as never);
+    const before = (await productionPlan(actor)).print.find((p) => p.id === item)!;
+    expect(before).toMatchObject({ qty: 5, covered: 0, toOp: 5, trays: 1 });
+    await createProductionOrder(actor, { itemId: item, trays: 1 });
+    const after = await productionPlan(actor);
+    expect(after.print.find((p) => p.id === item)).toMatchObject({ qty: 5, covered: 5, toOp: 0, trays: 0, opTrays: 1, allTrays: 1 });
+    expect(after.totals).toMatchObject({ newTrays: 0, trays: 1 });
+    // Skin sem estoque, coberto pela opção B: não vira compra
+    expect(after.filament.find((f) => f.name === "PLA Skin 162")).toMatchObject({ missing: 0, useAlt: "PLA 3N3 Osso" });
   });
 });

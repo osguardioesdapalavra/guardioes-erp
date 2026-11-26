@@ -1,6 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { createProductionOrder, setProductionOrderStatus } from "@/server/modules/production/op";
 import {
   cancelPack, cancelPrint, createPrinter, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
 } from "@/server/modules/production/production";
@@ -23,6 +25,7 @@ export async function recordPrintAction(_: FormState, f: FormData): Promise<Form
       printerId: str(f, "printerId"), itemId: str(f, "itemId"), unitId: str(f, "unitId"),
       filaments: f.getAll("filItem").map((itemId, i) => ({ itemId: String(itemId), grams: String(f.getAll("filGrams")[i] ?? "") })),
       printedOn: str(f, "printedOn"), hours: str(f, "hours"), planned: str(f, "planned"), good: str(f, "good"), notes: str(f, "notes"),
+      productionOrderId: str(f, "productionOrderId"),
     });
     return done(j.purpose === "teste" ? `Teste #${j.number} lançado: ${Number(j.grams).toLocaleString("pt-BR")} g de filamento como desenvolvimento.`
       : `Bandeja #${j.number} lançada: ${j.good} peça(s) boa(s) no estoque.`, "/app/estoque");
@@ -72,10 +75,30 @@ export async function updatePrinterAction(_: FormState, f: FormData): Promise<Fo
 
 export async function saveProfileAction(_: FormState, f: FormData): Promise<FormState> {
   try {
+    const ids = f.getAll("filItem").map(String), grams = f.getAll("filGrams").map(String), colors = f.getAll("filColor").map(String), alts = f.getAll("filAlt").map(String);
     await saveProfile(await actorOf(), {
       itemId: str(f, "itemId"), filamentItemId: str(f, "filamentItemId"), printerId: str(f, "printerId"), unitsPerTray: str(f, "unitsPerTray"),
       trayGrams: str(f, "trayGrams"), trayHours: str(f, "trayHours"), usualGood: str(f, "usualGood"), notes: str(f, "notes"),
+      filaments: ids.length ? ids.map((id, i) => ({ itemId: id, grams: grams[i] ?? "", color: colors[i] ?? "", altItemId: alts[i] ?? "" })) : undefined,
     });
     return done("Ficha técnica salva.", "/app/producao/fichas");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function createOpAction(_: FormState, f: FormData): Promise<FormState> {
+  let id: string;
+  try {
+    id = (await createProductionOrder(await actorOf(), { itemId: str(f, "itemId"), trays: str(f, "trays"), printerId: str(f, "printerId"),
+      dueOn: str(f, "dueOn"), notes: str(f, "notes") })).id;
+  } catch (e) { return toFormState(e); }
+  revalidatePath("/app/producao", "layout");
+  redirect(`/app/producao/op/${id}`);
+}
+
+export async function opStatusAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const st = str(f, "status") as "concluida" | "cancelada" | "aberta";
+    await setProductionOrderStatus(await actorOf(), str(f, "id"), st);
+    return done(st === "concluida" ? "OP concluída." : st === "cancelada" ? "OP cancelada." : "OP reaberta.", "/app/producao");
   } catch (e) { return toFormState(e); }
 }

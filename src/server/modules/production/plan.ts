@@ -11,7 +11,7 @@
  * Só leitura: nada aqui mexe em estoque.
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { itemComponents, items, presaleLots, printers, printProfiles } from "@/server/db/schema";
+import { itemComponents, items, presaleLots, printers, printJobs, printProfileFilaments, printProfiles, productionOrders } from "@/server/db/schema";
 import { daysBetween, todayIn } from "@/server/lib/dates";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import { productionDemand } from "@/server/modules/sales/orders";
@@ -33,6 +33,8 @@ export async function productionPlan(actor: Actor) {
     const byId = new Map(all.map((i) => [i.id, i]));
     const profiles = await tx.select().from(printProfiles);
     const prof = new Map(profiles.map((p) => [p.itemId, p]));
+    const colorRows = await tx.select().from(printProfileFilaments);
+    const colorsOf = (itemId: string) => colorRows.filter((c) => c.itemId === itemId).sort((a, b) => a.slot - b.slot);
     // figuras que vão no pacote: as da categoria "Miniatura" (se houver); brindes como a plaquinha ficam fora
     const products = all.filter((i) => i.kind === "produto" && i.comps === 0).sort((a, b) => a.sku.localeCompare(b.sku));
     const minis = products.filter((i) => i.category === "Miniatura");
@@ -74,24 +76,49 @@ export async function productionPlan(actor: Actor) {
     }
     for (const [id, q] of direct) assign.set(id, (assign.get(id) ?? 0) + q);
 
+    // o que já está em OP aberta (bandejas que faltam × peças boas por bandeja) não precisa de OP nova
+    const ops = await tx.select({ id: productionOrders.id, number: productionOrders.number, itemId: productionOrders.itemId, trays: productionOrders.trays,
+      perTray: productionOrders.unitsPerTray, good: sql<number>`coalesce((${productionOrders.snapshot}->>'usualGood')::int, ${productionOrders.unitsPerTray})`,
+      done: sql<number>`(select count(*)::int from erp.print_jobs j where j.production_order_id = ${productionOrders.id} and j.status = 'lancado')` })
+      .from(productionOrders).where(inArray(productionOrders.status, ["aberta", "em_producao"]));
+    const inOp = (itemId: string) => ops.filter((o) => o.itemId === itemId).reduce((a, o) => a + Math.max(0, o.trays - o.done) * o.good, 0);
+    const opsOf = (itemId: string) => ops.filter((o) => o.itemId === itemId).map((o) => ({ id: o.id, number: o.number, trays: o.trays, done: o.done }));
+    void printJobs;
+
     const print = [...assign].filter(([, q]) => q > 0).map(([id, qty]) => {
       const f = byId.get(id)!;
       const p = prof.get(id);
       const perTray = p ? Math.max(1, p.usualGood ?? p.unitsPerTray) : null;
-      const trays = perTray ? Math.ceil(qty / perTray) : null;
+      const covered = Math.min(qty, inOp(id));
+      const toOp = qty - covered;                              // o que ainda precisa de OP
+      const trays = perTray ? Math.ceil(toOp / perTray) : null;   // bandejas novas (sem OP ainda)
+      const opTrays = ops.filter((o) => o.itemId === id).reduce((a, o) => a + Math.max(0, o.trays - o.done), 0);
+      const allTrays = trays === null ? null : trays + opTrays;     // tempo e material: novas + as que faltam nas OPs
+      // o que carregar na AMS: cada cor da ficha × bandejas
+      const cs = colorsOf(id);
+      const colors = allTrays ? (cs.length ? cs : p?.filamentItemId ? [{ filamentItemId: p.filamentItemId, grams: p.trayGrams, slot: 1, color: null }] : [])
+        .map((c) => ({ slot: c.slot, filamentId: c.filamentItemId, name: byId.get(c.filamentItemId)?.name ?? "?", color: c.color,
+          perTray: Number(c.grams), grams: Number(c.grams) * allTrays })) : [];
       return {
-        id, sku: f.sku, name: f.name, qty, free: freeOf(id), trays, perTray,
-        hours: trays && p ? trays * Number(p.trayHours) : null, grams: trays && p ? trays * Number(p.trayGrams) : null,
+        id, sku: f.sku, name: f.name, qty, free: freeOf(id), trays, perTray, colors, covered, toOp, ops: opsOf(id),
+        opTrays, allTrays,
+        hours: allTrays !== null && p ? allTrays * Number(p.trayHours) : null, grams: allTrays !== null && p ? allTrays * Number(p.trayGrams) : null,
         filamentId: p?.filamentItemId ?? null, filament: p?.filamentItemId ? byId.get(p.filamentItemId)?.name ?? null : null,
       };
     }).sort((a, b) => b.qty - a.qty);
 
     // ------------- filamento e materiais
     const filNeed = new Map<string, number>();
-    for (const p of print) if (p.filamentId && p.grams) filNeed.set(p.filamentId, (filNeed.get(p.filamentId) ?? 0) + p.grams);
+    for (const p of print) for (const c of p.colors) filNeed.set(c.filamentId, (filNeed.get(c.filamentId) ?? 0) + c.grams);
+    // falta do principal coberta pela opção B da ficha não vira compra
+    const altOf = new Map(colorRows.filter((c) => c.altFilamentItemId).map((c) => [c.filamentItemId, c.altFilamentItemId!]));
     const filament = [...filNeed].map(([id, grams]) => {
       const it = byId.get(id)!;
-      return { id, sku: it.sku, name: it.name, grams, free: Number(it.free), missing: Math.max(0, grams - Number(it.free)) };
+      const missing = Math.max(0, grams - Number(it.free));
+      const alt = altOf.get(id);
+      const altItem = alt ? byId.get(alt) : undefined;
+      const coveredByAlt = missing > 0 && !!altItem && Number(altItem.free) - (filNeed.get(alt!) ?? 0) >= missing;
+      return { id, sku: it.sku, name: it.name, grams, free: Number(it.free), missing: coveredByAlt ? 0 : missing, useAlt: coveredByAlt ? altItem!.name : null };
     });
     const materials = [...compNeed].map(([id, qty]) => {
       const it = byId.get(id);
@@ -101,7 +128,8 @@ export async function productionPlan(actor: Actor) {
     const totals = {
       packsToMake: packs.reduce((a, p) => a + p.missing, 0),
       figuresToPrint: print.reduce((a, p) => a + p.qty, 0),
-      trays: print.reduce((a, p) => a + (p.trays ?? 0), 0),
+      trays: print.reduce((a, p) => a + (p.allTrays ?? 0), 0),
+      newTrays: print.reduce((a, p) => a + (p.trays ?? 0), 0),
       hours: print.reduce((a, p) => a + (p.hours ?? 0), 0),
       grams: print.reduce((a, p) => a + (p.grams ?? 0), 0),
       noProfile: print.filter((p) => p.trays === null).map((p) => p.sku),

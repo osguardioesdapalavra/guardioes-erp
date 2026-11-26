@@ -33,7 +33,7 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
 
   await page.keyboard.press("Escape");   // fecha a janela de movimentar
   await page.locator(".side").getByRole("link", { name: "Produção" }).click();
-  await page.getByRole("link", { name: "Impressoras e fichas" }).first().click();
+  await page.getByRole("navigation", { name: "Produção" }).getByRole("link", { name: "Cadastros" }).click();
   const params = page.locator("section", { has: page.getByRole("heading", { name: "Parâmetros da fábrica" }) });
   await params.getByLabel("Energia (R$ por kWh)").fill("0,34");
   await params.getByRole("button", { name: "Salvar" }).click();
@@ -47,31 +47,51 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await nova.getByRole("button", { name: "Cadastrar impressora" }).click();
   await expect(page.getByRole("cell", { name: /R\$ 1,6037/ })).toBeVisible();
 
-  const ficha = page.locator("section", { has: page.getByRole("heading", { name: "Fichas técnicas" }) });
+  // ficha técnica numa janela: cada cor da AMS é uma linha (aqui, uma cor só) com opção B
+  const fichas = page.locator("section", { has: page.getByRole("heading", { name: "Fichas técnicas" }) });
+  await fichas.getByRole("button", { name: "+ Nova ficha" }).click();
+  const ficha = page.locator("dialog[open]");
   const pecaId = await ficha.getByLabel("Peça", { exact: true }).inputValue();
-  await ficha.getByLabel("Filamento padrão").selectOption({ label: "PLA-AZUL-1KG" });
   await ficha.getByLabel("Impressora padrão").selectOption({ label: "A1 #1" });
+  await ficha.getByLabel("Filamento da cor 1").selectOption({ label: "PLA Azul 1 kg" });
+  await ficha.getByLabel("Gramas da cor 1").fill("470");
+  await ficha.getByLabel("Cor ou parte 1").fill("azul · corpo");
   await ficha.getByLabel("Peças na bandeja").fill("42");
   await ficha.getByLabel("Horas da bandeja").fill("49");
-  await ficha.getByLabel("Gramas da bandeja").fill("470");
   await ficha.getByLabel("Costumam sair boas").fill("38");
   await ficha.getByRole("button", { name: "Salvar ficha" }).click();
-  await expect(ficha.getByText(/^1 de \d+ peças com ficha/)).toBeVisible();
-  await expect(ficha.getByRole("cell", { name: /R\$ 3,5/ }).first()).toBeVisible();   // estimativa por peça boa
+  await expect(fichas.getByText(/^1 de \d+ peças com ficha/)).toBeVisible();
+  await expect(fichas.getByRole("cell", { name: /R\$ 3,5/ }).first()).toBeVisible();   // estimativa por peça boa
+  await expect(fichas.getByText(/azul · corpo/)).toBeVisible();
 
-  // bandeja real: 38 boas de 42
-  await page.goto("/app/producao");
-  await page.getByRole("button", { name: "Apontar bandeja" }).click();
+  // PCP emite a OP; a folha diz o que carregar na máquina
+  await page.getByRole("navigation", { name: "Produção" }).getByRole("link", { name: "PCP" }).click();
+  await page.getByRole("button", { name: "Nova OP" }).click();
+  const opd = page.locator("dialog[open]");
+  await opd.getByLabel("Peça").selectOption(pecaId);
+  await opd.getByLabel("Bandejas").fill("1");
+  await opd.getByRole("button", { name: "Emitir OP" }).click();
+  await expect(page.locator("h1")).toContainText("OP-0001");
+  const load = page.locator("section", { has: page.getByRole("heading", { name: /Carregar na máquina/ }) });
+  await expect(load.getByRole("row", { name: /PLA Azul 1 kg/ })).toContainText("470");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/12-op.png`, fullPage: true });
+
+  // o operador aponta a bandeja da OP (vem preenchida pela ficha): 38 boas de 42
+  await page.getByRole("button", { name: "Apontar bandeja desta OP" }).click();
   const band = page.locator("dialog[open]");
-  await band.getByLabel("Peça impressa").selectOption(pecaId);
+  await expect(band.getByLabel("Gramas do filamento 1")).toHaveValue("470");
   await band.getByLabel("Peças na bandeja").fill("42");
   await band.getByLabel("Saíram boas").fill("38");
-  await band.getByLabel("Gramas do filamento 1").fill("470");
   await band.getByLabel("Horas").fill("49");
   await band.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await band.getByRole("button", { name: "Lançar bandeja" }).click();
-  await expect(band.locator(".alert.ok")).toBeVisible();
-  await band.getByRole("button", { name: "Fechar" }).click();
+  // última bandeja da OP: ela conclui sozinha e a folha mostra a bandeja lançada
+  await expect(page.locator("h1")).toContainText("Concluída");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("row", { name: /38 de 42/ })).toBeVisible();
+
+  await page.goto("/app/producao/apontamentos");
+  await expect(page.getByRole("link", { name: "OP-0001" }).first()).toBeVisible();
 
   // embala 3 pacotes com 3 dessas peças
   await page.getByRole("button", { name: "Embalar pacotes" }).click();

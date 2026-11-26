@@ -1,5 +1,5 @@
-import Link from "next/link";
-import { createPrinterAction, saveParamsAction, saveProfileAction, updatePrinterAction } from "@/app/actions/production";
+import { ProdTabs } from "../tabs";
+import { createPrinterAction, saveParamsAction, updatePrinterAction } from "@/app/actions/production";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
@@ -7,8 +7,9 @@ import { formatCost, unitCostLabel } from "@/server/lib/cost";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { listPrinters, listProfiles, productionFormOptions } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
+import { ProfileDialog } from "./profile-form";
 
-export const metadata = { title: "Impressoras e fichas técnicas" };
+export const metadata = { title: "Produção · Cadastros" };
 const num = (v: string | number, d = 3) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: d });
 
 function PrinterFields({ p, units }: { p?: { name: string; model: string | null; unitId: string; purchasePrice: string; lifeHours: number; powerWatts: number; maintenancePerHour: string; notes: string | null }; units: { id: string; name: string }[] }) {
@@ -36,12 +37,16 @@ export default async function Page() {
   if (!can(t, "production.read")) return <NoAccess />;
   const [{ params, printers }, profiles, opt] = await Promise.all([listPrinters(t), listProfiles(t), productionFormOptions(t)]);
   const plan = can(t, "production.plan");
-  const withProfile = new Set(profiles.map((p) => p.itemId));
+  const formProps = {
+    printable: opt.printable.map((i) => ({ id: i.id, sku: i.sku, name: i.name })), filaments: opt.filaments.map((i) => ({ id: i.id, sku: i.sku, name: i.name })),
+    printers: opt.printers, profiles: opt.profiles.map((p) => ({ itemId: p.itemId, printerId: p.printerId, unitsPerTray: p.unitsPerTray, trayHours: p.trayHours,
+      usualGood: p.usualGood, notes: p.notes, colors: p.colors })),
+  };
   return (
     <>
-      <div className="crumbs"><Link href="/app/producao">Produção 3D</Link> / Impressoras e fichas técnicas</div>
-      <div className="page-head"><div><h1>Impressoras e fichas técnicas</h1>
-        <p>O custo de cada Guardião nasce aqui: gramas × custo do filamento + horas × custo da impressora, dividido pelas peças boas.</p></div></div>
+      <div className="page-head"><div><h1>Produção 3D</h1>
+        <p>Cadastros: fichas técnicas (cores, filamento e opção B de cada peça), impressoras e custos. O custo de cada Guardião nasce aqui.</p></div></div>
+      <ProdTabs on="cadastros" />
 
       <div className="grid grid-2">
         <section className="card" style={{ marginTop: 0 }}>
@@ -80,41 +85,30 @@ export default async function Page() {
       </div>
 
       <section className="card" style={{ marginTop: 16 }}>
-        <div className="card-head"><h2>Fichas técnicas</h2><span className="muted small">{profiles.length} de {opt.printable.length} peças com ficha</span></div>
+        <div className="card-head"><h2>Fichas técnicas</h2>
+          <div className="row" style={{ gap: 10 }}><span className="muted small">{profiles.length} de {opt.printable.length} peças com ficha</span>
+            {plan && <ProfileDialog {...formProps} label="+ Nova ficha" title="Nova ficha técnica" />}</div></div>
         {profiles.length === 0 ? <p className="muted">Nenhuma ficha ainda. Comece pela bandeja de um Guardião.</p> : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Peça</th><th>Bandeja</th><th>Por peça</th><th>Costumam sair boas</th><th>Filamento</th><th>Máquina</th><th>Custo por peça boa</th></tr></thead>
+            <thead><tr><th>Peça</th><th>Bandeja</th><th>Por peça</th><th>Costumam sair boas</th><th>Filamentos (por bandeja)</th><th>Máquina</th><th>Custo por peça boa</th>{plan && <th />}</tr></thead>
             <tbody>{profiles.map((p) => (
               <tr key={p.itemId}>
                 <td><b>{p.sku}</b><span className="sub">{p.name}</span></td>
                 <td>{p.unitsPerTray} peças · {num(p.trayHours, 1)} h · {num(p.trayGrams, 0)} g</td>
                 <td>{num(p.gramsPerPiece, 1)} g · {p.minutesPerPiece} min</td>
                 <td>{p.usualGood ?? p.unitsPerTray}{p.usualGood && p.usualGood < p.unitsPerTray && <span className="sub">{p.unitsPerTray - p.usualGood} costumam falhar</span>}</td>
-                <td className="money">{p.estimate ? formatBRL(p.estimate.filament) : "—"}<span className="sub">{p.filamentSku ?? "sem filamento"}{p.gramCost ? ` · ${unitCostLabel(p.gramCost, "g")}` : ""}</span></td>
+                <td className="money">{p.estimate ? formatBRL(p.estimate.filament) : "—"}
+                  {p.colors.length === 0 ? <span className="sub">sem filamento</span> : p.colors.map((c) => (
+                    <span key={c.filamentItemId} className="sub">{c.slot}. {c.name}{c.color ? ` (${c.color})` : ""}: {num(c.grams, 1)} g{!c.gramCost ? " · sem custo" : ""}
+                      {c.altName && <> · B: {c.altName}</>}</span>))}</td>
                 <td className="money">{p.estimate ? formatBRL(p.estimate.machine) : "—"}<span className="sub">{p.printerName ?? "sem impressora"}</span></td>
                 <td className="money"><b>{p.estimate?.unit ? unitCostLabel((Number(p.estimate.unit) / 1e6).toFixed(6), "un") : "—"}</b>
                   {!p.estimate && <span className="sub">falta custo do filamento ou impressora</span>}</td>
+                {plan && <td><ProfileDialog {...formProps} initialItemId={p.itemId} label="Editar" triggerClass="btn btn-ghost btn-sm" title={`Ficha técnica · ${p.name}`} /></td>}
               </tr>))}</tbody>
           </table></div>
         )}
-        {plan && <details style={{ marginTop: 12 }} open={profiles.length === 0}><summary className="btn btn-ghost btn-sm">+ Ficha técnica (ou atualizar uma)</summary>
-          <ActionForm action={saveProfileAction} resetOnOk>
-            <div className="grid grid-3">
-              <div className="field"><label htmlFor="fp-item">Peça</label>
-                <select id="fp-item" name="itemId">{opt.printable.map((i) => <option key={i.id} value={i.id}>{i.sku}{withProfile.has(i.id) ? " (atualizar)" : ""}</option>)}</select></div>
-              <div className="field"><label htmlFor="fp-fil">Filamento padrão</label>
-                <select id="fp-fil" name="filamentItemId"><option value="">—</option>{opt.filaments.map((i) => <option key={i.id} value={i.id}>{i.sku}</option>)}</select></div>
-              <div className="field"><label htmlFor="fp-pr">Impressora padrão</label>
-                <select id="fp-pr" name="printerId"><option value="">—</option>{opt.printers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></div>
-            </div>
-            <div className="grid grid-4">
-              <Field name="unitsPerTray" label="Peças na bandeja" inputMode="numeric" required placeholder="42" />
-              <Field name="trayHours" label="Horas da bandeja" inputMode="decimal" required placeholder="49" />
-              <Field name="trayGrams" label="Gramas da bandeja" inputMode="decimal" required placeholder="470" />
-              <Field name="usualGood" label="Costumam sair boas" inputMode="numeric" placeholder="38" help="Só para a estimativa." />
-            </div>
-            <div><Submit>Salvar ficha</Submit></div>
-          </ActionForm></details>}
+
       </section>
     </>
   );

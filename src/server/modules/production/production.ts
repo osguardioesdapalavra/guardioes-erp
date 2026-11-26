@@ -12,7 +12,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
 import {
-  itemComponents, items, packJobInputs, packJobs, printJobFilaments, printJobs, printProfiles, printers, productionParams, units,
+  itemComponents, items, packJobInputs, packJobs, printJobFilaments, printJobs, printProfiles, printProfileFilaments, printers, productionOrders, productionParams, units,
 } from "@/server/db/schema";
 import { microToString, parseMicro, parseMilli, parseScaled, toScaledString, unitCostOf, valueOf, type Micro } from "@/server/lib/cost";
 
@@ -25,6 +25,7 @@ import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { applyBalance, costIn, costOut, insertMovement } from "@/server/modules/inventory/inventory";
+import { syncOpStatusTx } from "@/server/modules/production/op";
 
 // ---------------------------------------------------------------- contas (puras, testadas à parte)
 
@@ -130,30 +131,64 @@ export async function updatePrinter(actor: Actor, id: string, input: z.input<typ
 
 // ---------------------------------------------------------------- ficha técnica
 
+const gramsStr = z.union([z.string(), z.number()]).transform((v) => String(v).trim().replace(",", "."))
+  .refine((v) => /^\d+(\.\d{1,3})?$/.test(v) && Number(v) > 0, "Gramas: número positivo.");
+
 export const profileSchema = z.object({
   itemId: z.uuid("Escolha o item."),
   filamentItemId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),
+  /** todas as cores da bandeja (AMS): filamento + gramas da bandeja inteira + cor/parte opcional. Com a lista, gramas e filamento principal saem dela. */
+  filaments: z.array(z.object({
+    itemId: z.uuid("Escolha o filamento."), grams: gramsStr,
+    color: z.string().trim().max(60).optional().transform((v) => v || null),
+    altItemId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),   // opção B
+  })).max(16).optional(),
   printerId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),
   unitsPerTray: z.coerce.number().int().min(1, "Peças por bandeja."),
-  trayGrams: z.union([z.string(), z.number()]).transform((v) => String(v).replace(",", ".")).refine((v) => Number(v) > 0, "Gramas da bandeja."),
+  trayGrams: z.union([z.string(), z.number()]).optional().transform((v) => (v === undefined ? "" : String(v).replace(",", "."))),
   trayHours: z.union([z.string(), z.number()]).transform((v) => String(v).replace(",", ".")).refine((v) => Number(v) > 0, "Horas da bandeja."),
   usualGood: z.union([z.string(), z.number()]).optional().transform((v) => (v === undefined || v === "" ? null : Number(v)))
     .refine((v) => v === null || (Number.isInteger(v) && v > 0), "Peças boas: número inteiro."),
   notes: z.string().trim().max(300).optional().transform((v) => v || null),
-}).refine((d) => d.usualGood === null || d.usualGood <= d.unitsPerTray, { path: ["usualGood"], message: "Não pode passar das peças da bandeja." });
+}).refine((d) => d.usualGood === null || d.usualGood <= d.unitsPerTray, { path: ["usualGood"], message: "Não pode passar das peças da bandeja." })
+  .refine((d) => (d.filaments?.length ?? 0) > 0 || Number(d.trayGrams) > 0, { path: ["trayGrams"], message: "Gramas da bandeja." });
 
 export async function saveProfile(actor: Actor, input: z.input<typeof profileSchema>) {
   const d = parseOrThrow(profileSchema, input);
   return runAs(actor, "production.plan", async (tx, ctx) => {
     const [it] = await tx.select().from(items).where(eq(items.id, d.itemId));
     if (!it || !it.stockTracked) throw new DomainError("validation", "Escolha um item com estoque (a peça impressa).", { itemId: "Item inválido." });
-    if (d.filamentItemId) await assertFilament(tx, d.filamentItemId);
-    const v = { ...d, trayGrams: d.trayGrams, trayHours: d.trayHours };
+    // cores da bandeja: o mesmo filamento em duas linhas soma; a ordem é a do fatiador (cor 1, 2…)
+    const merged: { itemId: string; grams: number; color: string | null; alt: string | null }[] = [];
+    for (const f of d.filaments ?? []) {
+      const alt = f.altItemId && f.altItemId !== f.itemId ? f.altItemId : null;
+      const m = merged.find((x) => x.itemId === f.itemId);
+      if (m) { m.grams += Number(f.grams); m.color = m.color ?? f.color; m.alt = m.alt ?? alt; } else merged.push({ itemId: f.itemId, grams: Number(f.grams), color: f.color, alt });
+    }
+    for (const f of merged) { await assertFilament(tx, f.itemId); if (f.alt) await assertFilament(tx, f.alt); }
+    if (!merged.length && d.filamentItemId) await assertFilament(tx, d.filamentItemId);
+    const total = merged.length ? merged.reduce((a, f) => a + f.grams, 0) : Number(d.trayGrams);
+    const principal = merged.length ? merged.reduce((a, f) => (f.grams > a.grams ? f : a)).itemId : d.filamentItemId;
+    const v = { itemId: d.itemId, filamentItemId: principal, printerId: d.printerId, unitsPerTray: d.unitsPerTray,
+      trayGrams: total.toFixed(3), trayHours: d.trayHours, usualGood: d.usualGood, notes: d.notes };
     const [p] = await tx.insert(printProfiles).values({ orgId: ctx.orgId, ...v })
       .onConflictDoUpdate({ target: [printProfiles.orgId, printProfiles.itemId], set: { ...v, updatedAt: new Date() } }).returning();
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_profile.saved", entityType: "item", entityId: d.itemId, data: v, ip: actor.ip });
+    await tx.delete(printProfileFilaments).where(eq(printProfileFilaments.itemId, d.itemId));
+    const lines = merged.length ? merged : principal ? [{ itemId: principal, grams: total, color: null, alt: null }] : [];
+    if (lines.length) await tx.insert(printProfileFilaments).values(lines.map((f, i) => ({
+      orgId: ctx.orgId, itemId: d.itemId, filamentItemId: f.itemId, slot: i + 1, grams: f.grams.toFixed(3), color: f.color, altFilamentItemId: f.alt })));
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_profile.saved", entityType: "item", entityId: d.itemId,
+      data: { ...v, filaments: lines.map((f) => ({ itemId: f.itemId, grams: f.grams.toFixed(3), color: f.color, alt: f.alt })) }, ip: actor.ip });
     return p;
   });
+}
+
+/** Cores de cada ficha, na ordem do fatiador. */
+async function profileFilamentsTx(tx: Tx) {
+  return tx.select({ itemId: printProfileFilaments.itemId, filamentItemId: printProfileFilaments.filamentItemId, slot: printProfileFilaments.slot,
+    grams: printProfileFilaments.grams, color: printProfileFilaments.color, altFilamentItemId: printProfileFilaments.altFilamentItemId,
+    sku: items.sku, name: items.name, avg: items.avgCost, ref: items.costRef })
+    .from(printProfileFilaments).innerJoin(items, eq(items.id, printProfileFilaments.filamentItemId)).orderBy(asc(printProfileFilaments.slot));
 }
 
 async function assertFilament(tx: Tx, id: string) {
@@ -162,24 +197,32 @@ async function assertFilament(tx: Tx, id: string) {
   return f;
 }
 
-/** Fichas técnicas com o custo estimado por peça boa (filamento pelo médio de hoje, impressora padrão). */
+/** Fichas técnicas com o custo estimado por peça boa (cada cor pelo seu custo médio de hoje, impressora padrão). */
 export async function listProfiles(actor: Actor) {
   return runAs(actor, "production.read", async (tx, ctx) => {
     const params = await paramsTx(tx, ctx.orgId);
     const rows = await tx.select({ pr: printProfiles, sku: items.sku, name: items.name }).from(printProfiles)
       .innerJoin(items, eq(items.id, printProfiles.itemId)).orderBy(asc(items.sku));
-    const fil = await tx.select({ id: items.id, sku: items.sku, avg: items.avgCost, ref: items.costRef }).from(items)
-      .where(inArray(items.id, [...new Set(rows.map((r) => r.pr.filamentItemId).filter((x): x is string => !!x)), "00000000-0000-0000-0000-000000000000"]));
+    const fils = await profileFilamentsTx(tx);
+    const altIds = [...new Set(fils.map((f) => f.altFilamentItemId).filter((x): x is string => !!x))];
+    const names = new Map((altIds.length ? await tx.select({ id: items.id, name: items.name }).from(items).where(inArray(items.id, altIds)) : []).map((x) => [x.id, x.name]));
     const prs = await tx.select().from(printers).where(isNull(printers.archivedAt));
     return rows.map(({ pr, sku, name }) => {
-      const f = fil.find((x) => x.id === pr.filamentItemId);
+      const colors = fils.filter((f) => f.itemId === pr.itemId).map((f) => ({ ...f, gramCost: f.avg ?? f.ref ?? null,
+        altName: f.altFilamentItemId ? names.get(f.altFilamentItemId) ?? null : null }));
       const printer = prs.find((x) => x.id === pr.printerId) ?? (prs.length === 1 ? prs[0] : undefined);
-      const gramCost = f?.avg ?? f?.ref ?? null;
       const good = pr.usualGood ?? pr.unitsPerTray;
-      const est = gramCost && printer
-        ? trayCost({ grams: pr.trayGrams, filamentUnitCost: parseMicro(gramCost), hours: pr.trayHours, hourly: hourlyCost(printer, params.energyKwhPrice).total, good })
+      // custo por grama ponderado pelas cores (cada uma no seu preço)
+      const priced = colors.length > 0 && colors.every((c) => c.gramCost);
+      const totalG = colors.reduce((a, c) => a + Number(c.grams), 0);
+      const weighted = priced && totalG > 0
+        ? colors.reduce((a, c) => a + parseMicro(c.gramCost!) * BigInt(Math.round(Number(c.grams) * 1000)), 0n) / BigInt(Math.round(totalG * 1000))
         : null;
-      return { ...pr, sku, name, filamentSku: f?.sku ?? null, printerName: printer?.name ?? null, gramCost, estimate: est,
+      const est = weighted !== null && printer
+        ? trayCost({ grams: pr.trayGrams, filamentUnitCost: weighted, hours: pr.trayHours, hourly: hourlyCost(printer, params.energyKwhPrice).total, good })
+        : null;
+      return { ...pr, sku, name, colors, filamentSku: colors[0]?.sku ?? null, printerName: printer?.name ?? null,
+        gramCost: weighted !== null ? microToString(weighted) : null, estimate: est,
         gramsPerPiece: (Number(pr.trayGrams) / pr.unitsPerTray).toFixed(1), minutesPerPiece: Math.round((Number(pr.trayHours) * 60) / pr.unitsPerTray) };
     });
   });
@@ -206,6 +249,7 @@ export const printJobSchema = z.object({
   planned: z.coerce.number().int("Peças inteiras.").min(1, "Peças na bandeja."),
   good: z.coerce.number().int("Peças inteiras.").min(0, "Peças boas."),
   notes: z.string().trim().max(300).optional().transform((v) => v || null),
+  productionOrderId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),   // OP de onde veio a bandeja
 }).transform((d, c) => {
   // normaliza para a lista de filamentos (somando linhas repetidas do mesmo filamento)
   let list = d.filaments?.length ? d.filaments : d.filamentItemId ? [{ itemId: d.filamentItemId, grams: String(d.grams ?? "") }] : [];
@@ -283,7 +327,13 @@ export async function recordPrint(actor: Actor, input: z.input<typeof printJobSc
       hours: d.hours, grams: totalGrams, planned: d.planned, good: d.good, hourlyCost: microToString(hourly), filamentUnitCost: gramCost,
       filamentCost: toDecimalString(c.filament), machineCost: toDecimalString(c.machine), totalCost: toDecimalString(c.total),
       unitCost: test || c.unit === null ? null : microToString(c.unit), notes: d.notes, createdBy: ctx.userId,
+      productionOrderId: test ? null : d.productionOrderId,
     }).returning();
+    if (!test && d.productionOrderId) {
+      const [op] = await tx.select().from(productionOrders).where(eq(productionOrders.id, d.productionOrderId));
+      if (!op || op.status === "cancelada" || op.itemId !== it.id) throw new DomainError("validation", "Esta bandeja não é da peça da OP (ou a OP foi cancelada).", { itemId: "Peça diferente da OP." });
+      await syncOpStatusTx(tx, op.id);
+    }
     const label = test ? `Teste #${number} (${d.testLabel}: ${d.good} ok de ${d.planned})`.slice(0, 300)
       : `Impressão #${number} (${it.sku}: ${d.good} boas de ${d.planned})`;
     for (const u of used) {
@@ -319,6 +369,7 @@ export async function cancelPrint(actor: Actor, id: string, reason: string) {
     }
     const [saved] = await tx.update(printJobs).set({ status: "cancelado", canceledAt: new Date(), canceledBy: ctx.userId, cancelReason: r })
       .where(eq(printJobs.id, j.id)).returning();
+    if (j.productionOrderId) await syncOpStatusTx(tx, j.productionOrderId);   // a OP volta a "em produção" se faltar bandeja
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_job.canceled", entityType: "print_job", entityId: j.id, data: { reason: r }, ip: actor.ip });
     return saved;
   });
@@ -412,8 +463,9 @@ export async function productionOverview(actor: Actor) {
   return runAs(actor, "production.read", async (tx, ctx) => {
     const today = todayIn(ctx.timezone);
     const monthStart = `${today.slice(0, 8)}01`;
-    const prints = await tx.select({ j: printJobs, sku: items.sku, name: items.name, printer: printers.name })
+    const prints = await tx.select({ j: printJobs, sku: items.sku, name: items.name, printer: printers.name, opNumber: productionOrders.number })
       .from(printJobs).leftJoin(items, eq(items.id, printJobs.itemId)).innerJoin(printers, eq(printers.id, printJobs.printerId))
+      .leftJoin(productionOrders, eq(productionOrders.id, printJobs.productionOrderId))
       .orderBy(desc(printJobs.number)).limit(30);
     const packs = await tx.select({ j: packJobs, sku: items.sku, name: items.name })
       .from(packJobs).innerJoin(items, eq(items.id, packJobs.outputItemId)).orderBy(desc(packJobs.number)).limit(20);
@@ -442,7 +494,9 @@ export async function productionFormOptions(actor: Actor) {
       onHand: sql<string>`coalesce((select sum(b.on_hand) from erp.stock_balances b where b.item_id = items.id), 0)::text`,
       comps: sql<number>`(select count(*)::int from erp.item_components c where c.parent_id = items.id)` })
       .from(items).where(and(eq(items.stockTracked, true), isNull(items.archivedAt))).orderBy(asc(items.sku));
-    const profiles = await tx.select().from(printProfiles);
+    const base = await tx.select().from(printProfiles);
+    const fils = await profileFilamentsTx(tx);
+    const profiles = base.map((p) => ({ ...p, colors: fils.filter((f) => f.itemId === p.itemId).map((f) => ({ filamentItemId: f.filamentItemId, grams: f.grams, color: f.color, altFilamentItemId: f.altFilamentItemId })) }));
     const prs = await tx.select({ id: printers.id, name: printers.name, unitId: printers.unitId }).from(printers).where(isNull(printers.archivedAt)).orderBy(asc(printers.name));
     const us = await tx.select({ id: units.id, name: units.name }).from(units).where(and(isNull(units.archivedAt), sql`${units.kind} <> 'consignacao'`)).orderBy(asc(units.name));
     return {

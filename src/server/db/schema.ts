@@ -4,7 +4,7 @@
  */
 import { sql } from "drizzle-orm";
 import {
-  bigint, boolean, char, customType, date, inet, integer, jsonb, numeric, pgSchema, primaryKey, text, timestamp, uuid,
+  bigint, boolean, char, customType, date, inet, integer, jsonb, numeric, pgSchema, primaryKey, smallint, text, timestamp, uuid,
 } from "drizzle-orm/pg-core";
 
 export const erp = pgSchema("erp");
@@ -484,6 +484,41 @@ export const printProfiles = erp.table("print_profiles", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.orgId, t.itemId] })]);
 
+export const productionOrders = erp.table("production_orders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  number: integer("number").notNull(),
+  itemId: uuid("item_id").notNull(),
+  printerId: uuid("printer_id"),
+  trays: integer("trays").notNull(),
+  unitsPerTray: integer("units_per_tray").notNull(),
+  qtyPlanned: integer("qty_planned").notNull(),
+  dueOn: date("due_on"),
+  status: text("status").notNull().default("aberta"),
+  snapshot: jsonb("snapshot").$type<OpSnapshot>().notNull().default({} as OpSnapshot),
+  notes: text("notes"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  closedAt: ts("closed_at"),
+});
+
+/** A ficha como estava quando a OP foi emitida. */
+export type OpSnapshot = {
+  itemSku: string; itemName: string; printerName: string | null; trayHours: string; trayGrams: string; usualGood: number | null; notes: string | null;
+  colors: { slot: number; filamentItemId: string; sku: string; name: string; color: string | null; grams: string;
+    alt?: { filamentItemId: string; sku: string; name: string } | null }[];
+};
+
+export const printProfileFilaments = erp.table("print_profile_filaments", {
+  orgId: uuid("org_id").notNull(),
+  itemId: uuid("item_id").notNull(),
+  filamentItemId: uuid("filament_item_id").notNull(),
+  slot: smallint("slot").notNull(),
+  grams: numeric("grams", { precision: 14, scale: 3 }).notNull(),
+  color: text("color"),
+  altFilamentItemId: uuid("alt_filament_item_id"),
+}, (t) => [primaryKey({ columns: [t.orgId, t.itemId, t.filamentItemId] })]);
+
 export const printJobs = erp.table("print_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id").notNull(),
@@ -512,6 +547,7 @@ export const printJobs = erp.table("print_jobs", {
   canceledAt: ts("canceled_at"),
   canceledBy: uuid("canceled_by"),
   cancelReason: text("cancel_reason"),
+  productionOrderId: uuid("production_order_id"),
 });
 
 export const packJobs = erp.table("pack_jobs", {
@@ -546,7 +582,7 @@ export const packJobInputs = erp.table("pack_job_inputs", {
 }, (t) => [primaryKey({ columns: [t.orgId, t.packJobId, t.itemId] })]);
 
 Object.assign(tables, {
-  production_params: productionParams, printers, print_profiles: printProfiles, print_jobs: printJobs,
+  production_params: productionParams, printers, print_profiles: printProfiles, print_jobs: printJobs, print_profile_filaments: printProfileFilaments, production_orders: productionOrders,
   pack_jobs: packJobs, pack_job_inputs: packJobInputs,
 });
 
