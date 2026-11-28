@@ -7,7 +7,7 @@ import { formatCost, unitCostLabel } from "@/server/lib/cost";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { listPrinters, listProfiles, productionFormOptions } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
-import { ProfileDialog } from "./profile-form";
+import { DeleteProfileButton, ProfileDialog } from "./profile-form";
 
 export const metadata = { title: "Produção · Cadastros" };
 const num = (v: string | number, d = 3) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: d });
@@ -39,7 +39,7 @@ export default async function Page() {
   const plan = can(t, "production.plan");
   const formProps = {
     printable: opt.printable.map((i) => ({ id: i.id, sku: i.sku, name: i.name })), filaments: opt.filaments.map((i) => ({ id: i.id, sku: i.sku, name: i.name })),
-    printers: opt.printers, profiles: opt.profiles.map((p) => ({ itemId: p.itemId, printerId: p.printerId, unitsPerTray: p.unitsPerTray, trayHours: p.trayHours,
+    printers: opt.printers, profiles: opt.profiles.map((p) => ({ id: p.id, isDefault: p.isDefault, itemId: p.itemId, printerId: p.printerId, unitsPerTray: p.unitsPerTray, trayHours: p.trayHours,
       usualGood: p.usualGood, notes: p.notes, colors: p.colors })),
   };
   return (
@@ -86,14 +86,15 @@ export default async function Page() {
 
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>Fichas técnicas</h2>
-          <div className="row" style={{ gap: 10 }}><span className="muted small">{profiles.length} de {opt.printable.length} peças com ficha</span>
+          <div className="row" style={{ gap: 10 }}><span className="muted small">{new Set(profiles.map((p) => p.itemId)).size} de {opt.printable.length} peças com ficha · {profiles.length} ficha(s)</span>
             {plan && <ProfileDialog {...formProps} label="+ Nova ficha" title="Nova ficha técnica" />}</div></div>
         {profiles.length === 0 ? <p className="muted">Nenhuma ficha ainda. Comece pela bandeja de um Guardião.</p> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Peça</th><th>Bandeja</th><th>Por peça</th><th>Costumam sair boas</th><th>Filamentos (por bandeja)</th><th>Máquina</th><th>Custo por peça boa</th>{plan && <th />}</tr></thead>
             <tbody>{profiles.map((p) => (
-              <tr key={p.itemId}>
-                <td><b>{p.sku}</b><span className="sub">{p.name}</span></td>
+              <tr key={p.id}>
+                <td><b>{p.sku}</b><span className="sub">{p.name}</span>
+                  {profiles.filter((x) => x.itemId === p.itemId).length > 1 && (p.isDefault ? <span className="badge ok">padrão</span> : <span className="badge">alternativa</span>)}</td>
                 <td>{p.unitsPerTray} peças · {num(p.trayHours, 1)} h · {num(p.trayGrams, 0)} g</td>
                 <td>{num(p.gramsPerPiece, 1)} g · {p.minutesPerPiece} min</td>
                 <td>{p.usualGood ?? p.unitsPerTray}{p.usualGood && p.usualGood < p.unitsPerTray && <span className="sub">{p.unitsPerTray - p.usualGood} costumam falhar</span>}</td>
@@ -104,7 +105,9 @@ export default async function Page() {
                 <td className="money">{p.estimate ? formatBRL(p.estimate.machine) : "—"}<span className="sub">{p.printerName ?? "sem impressora"}</span></td>
                 <td className="money"><b>{p.estimate?.unit ? unitCostLabel((Number(p.estimate.unit) / 1e6).toFixed(6), "un") : "—"}</b>
                   {!p.estimate && <span className="sub">falta custo do filamento ou impressora</span>}</td>
-                {plan && <td><ProfileDialog {...formProps} initialItemId={p.itemId} label="Editar" triggerClass="btn btn-ghost btn-sm" title={`Ficha técnica · ${p.name}`} /></td>}
+                {plan && <td className="nowrap"><ProfileDialog {...formProps} initialItemId={p.itemId} initialProfileId={p.id} label="Editar" triggerClass="btn btn-ghost btn-sm"
+                  title={`Ficha técnica · ${p.name}${p.printerName ? ` · ${p.printerName}` : ""}`} />
+                  <DeleteProfileButton id={p.id} name={`${p.name}${p.printerName ? ` · ${p.printerName}` : ""}`} /></td>}
               </tr>))}</tbody>
           </table></div>
         )}

@@ -31,10 +31,11 @@ export async function productionPlan(actor: Actor) {
       comps: sql<number>`(select count(*)::int from erp.item_components c where c.parent_id = items.id)`,
     }).from(items).where(and(eq(items.stockTracked, true), isNull(items.archivedAt)));
     const byId = new Map(all.map((i) => [i.id, i]));
-    const profiles = await tx.select().from(printProfiles);
+    // o PCP planeja pela ficha padrão de cada peça (a peça pode ter ficha em mais de uma máquina)
+    const profiles = await tx.select().from(printProfiles).where(eq(printProfiles.isDefault, true));
     const prof = new Map(profiles.map((p) => [p.itemId, p]));
     const colorRows = await tx.select().from(printProfileFilaments);
-    const colorsOf = (itemId: string) => colorRows.filter((c) => c.itemId === itemId).sort((a, b) => a.slot - b.slot);
+    const colorsOf = (itemId: string) => colorRows.filter((c) => c.profileId === prof.get(itemId)?.id).sort((a, b) => a.slot - b.slot);
     // figuras que vão no pacote: as da categoria "Miniatura" (se houver); brindes como a plaquinha ficam fora
     const products = all.filter((i) => i.kind === "produto" && i.comps === 0).sort((a, b) => a.sku.localeCompare(b.sku));
     const minis = products.filter((i) => i.category === "Miniatura");
@@ -111,7 +112,8 @@ export async function productionPlan(actor: Actor) {
     const filNeed = new Map<string, number>();
     for (const p of print) for (const c of p.colors) filNeed.set(c.filamentId, (filNeed.get(c.filamentId) ?? 0) + c.grams);
     // falta do principal coberta pela opção B da ficha não vira compra
-    const altOf = new Map(colorRows.filter((c) => c.altFilamentItemId).map((c) => [c.filamentItemId, c.altFilamentItemId!]));
+    const defaultIds = new Set(profiles.map((p) => p.id));
+    const altOf = new Map(colorRows.filter((c) => c.altFilamentItemId && defaultIds.has(c.profileId)).map((c) => [c.filamentItemId, c.altFilamentItemId!]));
     const filament = [...filNeed].map(([id, grams]) => {
       const it = byId.get(id)!;
       const missing = Math.max(0, grams - Number(it.free));

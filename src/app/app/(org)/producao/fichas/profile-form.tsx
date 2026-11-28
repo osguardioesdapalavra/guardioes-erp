@@ -1,45 +1,60 @@
 "use client";
 
 import { useState } from "react";
-import { saveProfileAction } from "@/app/actions/production";
+import { deleteProfileAction, saveProfileAction } from "@/app/actions/production";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
 
 type Opt = { id: string; sku: string; name: string };
-type Prof = { itemId: string; printerId: string | null; unitsPerTray: number; trayHours: string; usualGood: number | null; notes: string | null;
+type Prof = { id: string; isDefault: boolean; itemId: string; printerId: string | null; unitsPerTray: number; trayHours: string; usualGood: number | null; notes: string | null;
   colors: { filamentItemId: string; grams: string; color: string | null; altFilamentItemId?: string | null }[] };
 const n = (v: string | number) => String(Number(v)).replace(".", ",");
 const blank = () => ({ itemId: "", grams: "", color: "", alt: "" });
 
 /**
  * Ficha técnica: a bandeja como sai do fatiador. Cada cor da AMS é uma linha (filamento + gramas da bandeja inteira).
- * Escolher uma peça que já tem ficha traz tudo para editar.
+ * Uma ficha por peça e máquina (a A1 com AMS e a U1 de 4 bicos gastam diferente). Escolher peça + máquina que já têm
+ * ficha traz tudo para editar; máquina nova parte dos números da outra ficha, para ajustar.
  */
-export function ProfileForm({ printable, filaments, printers, profiles, initialItemId, onSaved }: {
-  printable: Opt[]; filaments: Opt[]; printers: { id: string; name: string }[]; profiles: Prof[]; initialItemId?: string; onSaved?: () => void;
+export function ProfileForm({ printable, filaments, printers, profiles, initialItemId, initialProfileId, onSaved }: {
+  printable: Opt[]; filaments: Opt[]; printers: { id: string; name: string }[]; profiles: Prof[]; initialItemId?: string; initialProfileId?: string; onSaved?: () => void;
 }) {
-  const load = (itemId: string) => {
-    const p = profiles.find((x) => x.itemId === itemId);
+  const load = (itemId: string, printerId?: string, profileId?: string) => {
+    const mine = profiles.filter((x) => x.itemId === itemId);
+    const exact = profileId ? mine.find((x) => x.id === profileId) : printerId !== undefined ? mine.find((x) => (x.printerId ?? "") === printerId) : mine.find((x) => x.isDefault);
+    const p = exact ?? mine.find((x) => x.isDefault) ?? mine[0];
     return {
-      itemId, printerId: p?.printerId ?? printers[0]?.id ?? "", unitsPerTray: p ? String(p.unitsPerTray) : "", trayHours: p ? n(p.trayHours) : "",
+      id: exact?.id ?? "", isDefault: exact ? exact.isDefault : mine.length === 0,
+      itemId, printerId: exact ? exact.printerId ?? "" : printerId ?? p?.printerId ?? printers[0]?.id ?? "",
+      unitsPerTray: p ? String(p.unitsPerTray) : "", trayHours: p ? n(p.trayHours) : "",
       usualGood: p?.usualGood ? String(p.usualGood) : "", notes: p?.notes ?? "",
       colors: p?.colors.length ? p.colors.map((c) => ({ itemId: c.filamentItemId, grams: n(c.grams), color: c.color ?? "", alt: c.altFilamentItemId ?? "" })) : [blank()],
     };
   };
-  const [v, setV] = useState(() => load(initialItemId ?? printable.find((i) => !profiles.some((p) => p.itemId === i.id))?.id ?? printable[0]?.id ?? ""));
+  const [v, setV] = useState(() => load(initialItemId ?? printable.find((i) => !profiles.some((p) => p.itemId === i.id))?.id ?? printable[0]?.id ?? "",
+    undefined, initialProfileId));
+  const others = profiles.filter((x) => x.itemId === v.itemId && x.id !== v.id);
   const set = (p: Partial<typeof v>) => setV({ ...v, ...p });
   const setColor = (i: number, p: Partial<(typeof v.colors)[number]>) => set({ colors: v.colors.map((c, k) => (k === i ? { ...c, ...p } : c)) });
   const total = v.colors.reduce((a, c) => a + (Number(c.grams.replace(",", ".")) || 0), 0);
   return (
     <ActionForm action={saveProfileAction} onOk={onSaved}>
+      <input type="hidden" name="profileId" value={v.id} />
       <div className="grid grid-2">
         <div className="field"><label htmlFor="fp-item">Peça</label>
           <select id="fp-item" name="itemId" value={v.itemId} onChange={(e) => setV(load(e.target.value))}>
-            {printable.map((i) => <option key={i.id} value={i.id}>{i.name}{profiles.some((p) => p.itemId === i.id) ? " · tem ficha (editar)" : ""}</option>)}</select></div>
-        <div className="field"><label htmlFor="fp-pr">Impressora padrão</label>
-          <select id="fp-pr" name="printerId" value={v.printerId} onChange={(e) => set({ printerId: e.target.value })}>
-            <option value="">—</option>{printers.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></div>
+            {printable.map((i) => <option key={i.id} value={i.id}>{i.name}{profiles.some((p) => p.itemId === i.id) ? " · tem ficha" : ""}</option>)}</select></div>
+        <div className="field"><label htmlFor="fp-pr">Máquina</label>
+          <select id="fp-pr" name="printerId" value={v.printerId} onChange={(e) => setV(load(v.itemId, e.target.value))}>
+            <option value="">—</option>{printers.map((i) => <option key={i.id} value={i.id}>{i.name}
+              {profiles.some((p) => p.itemId === v.itemId && p.printerId === i.id) ? " · tem ficha" : ""}</option>)}</select>
+          <span className="help">{v.id ? "Editando a ficha desta máquina." : others.length ? "Ficha nova para esta máquina (partindo dos números da outra: ajuste pelo fatiador)." : "Primeira ficha desta peça."}</span></div>
       </div>
+      <label className="check" style={{ margin: "4px 0 10px" }}>
+        <input type="checkbox" name="isDefault" checked={v.isDefault || (!v.id && others.length === 0)} disabled={!v.id && others.length === 0}
+          onChange={(e) => set({ isDefault: e.target.checked })} />
+        Ficha padrão desta peça (o PCP usa esta para calcular bandejas e filamento){!v.id && others.length === 0 && <input type="hidden" name="isDefault" value="on" />}
+      </label>
 
       <fieldset className="colors">
         <legend>Filamentos da bandeja (uma linha por cor, na ordem do fatiador)</legend>
@@ -76,6 +91,15 @@ export function ProfileForm({ printable, filaments, printers, profiles, initialI
       <Field name="notes" label="Observações para o operador" value={v.notes} onChange={(e) => set({ notes: e.target.value })} maxLength={300}
         placeholder="ex.: placa texturizada, cola, orientação, arquivo pedro_v3.3mf" />
       <div><Submit>Salvar ficha</Submit></div>
+    </ActionForm>
+  );
+}
+
+export function DeleteProfileButton({ id, name }: { id: string; name: string }) {
+  return (
+    <ActionForm action={deleteProfileAction} confirm={`Excluir a ficha "${name}"? Bandejas e OPs já lançadas não mudam.`} className="inline">
+      <input type="hidden" name="id" value={id} />
+      <Submit className="btn btn-ghost btn-sm" pendingText="…">Excluir</Submit>
     </ActionForm>
   );
 }

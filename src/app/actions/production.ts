@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createProductionOrder, setProductionOrderStatus } from "@/server/modules/production/op";
 import {
+  deleteProfile,
   cancelPack, cancelPrint, createPrinter, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
 } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
@@ -77,11 +78,19 @@ export async function saveProfileAction(_: FormState, f: FormData): Promise<Form
   try {
     const ids = f.getAll("filItem").map(String), grams = f.getAll("filGrams").map(String), colors = f.getAll("filColor").map(String), alts = f.getAll("filAlt").map(String);
     await saveProfile(await actorOf(), {
+      id: str(f, "profileId"), isDefault: str(f, "isDefault") === "on",
       itemId: str(f, "itemId"), filamentItemId: str(f, "filamentItemId"), printerId: str(f, "printerId"), unitsPerTray: str(f, "unitsPerTray"),
       trayGrams: str(f, "trayGrams"), trayHours: str(f, "trayHours"), usualGood: str(f, "usualGood"), notes: str(f, "notes"),
       filaments: ids.length ? ids.map((id, i) => ({ itemId: id, grams: grams[i] ?? "", color: colors[i] ?? "", altItemId: alts[i] ?? "" })) : undefined,
     });
     return done("Ficha técnica salva.", "/app/producao/fichas");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function deleteProfileAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await deleteProfile(await actorOf(), str(f, "id"));
+    return done("Ficha excluída.", "/app/producao/fichas");
   } catch (e) { return toFormState(e); }
 }
 

@@ -476,6 +476,7 @@ export const printers = erp.table("printers", {
 });
 
 export const printProfiles = erp.table("print_profiles", {
+  id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id").notNull(),
   itemId: uuid("item_id").notNull(),
   filamentItemId: uuid("filament_item_id"),
@@ -486,7 +487,9 @@ export const printProfiles = erp.table("print_profiles", {
   usualGood: integer("usual_good"),
   notes: text("notes"),
   updatedAt: ts("updated_at").notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.orgId, t.itemId] })]);
+  /** a ficha que o PCP usa quando a peça tem fichas em mais de uma máquina */
+  isDefault: boolean("is_default").notNull().default(true),
+});
 
 export const productionOrders = erp.table("production_orders", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -515,13 +518,14 @@ export type OpSnapshot = {
 
 export const printProfileFilaments = erp.table("print_profile_filaments", {
   orgId: uuid("org_id").notNull(),
+  profileId: uuid("profile_id").notNull(),
   itemId: uuid("item_id").notNull(),
   filamentItemId: uuid("filament_item_id").notNull(),
   slot: smallint("slot").notNull(),
   grams: numeric("grams", { precision: 14, scale: 3 }).notNull(),
   color: text("color"),
   altFilamentItemId: uuid("alt_filament_item_id"),
-}, (t) => [primaryKey({ columns: [t.orgId, t.itemId, t.filamentItemId] })]);
+}, (t) => [primaryKey({ columns: [t.profileId, t.filamentItemId] })]);
 
 export const printJobs = erp.table("print_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),

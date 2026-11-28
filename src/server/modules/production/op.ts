@@ -39,10 +39,12 @@ export async function createProductionOrder(actor: Actor, input: z.input<typeof 
   return runAs(actor, "production.plan", async (tx, ctx) => {
     const [it] = await tx.select().from(items).where(eq(items.id, d.itemId));
     if (!it) throw new DomainError("not_found", "Peça não encontrada.");
-    const [p] = await tx.select().from(printProfiles).where(eq(printProfiles.itemId, d.itemId));
+    // a ficha da máquina escolhida; sem máquina (ou sem ficha nela), a ficha padrão da peça
+    const all = await tx.select().from(printProfiles).where(eq(printProfiles.itemId, d.itemId));
+    const p = (d.printerId ? all.find((x) => x.printerId === d.printerId) : undefined) ?? all.find((x) => x.isDefault) ?? all[0];
     if (!p) throw new DomainError("invalid_state", `${it.name} ainda não tem ficha técnica: cadastre em Produção › Cadastros.`, { itemId: "Sem ficha técnica." });
     const cs = await tx.select({ c: printProfileFilaments, sku: items.sku, name: items.name }).from(printProfileFilaments)
-      .innerJoin(items, eq(items.id, printProfileFilaments.filamentItemId)).where(eq(printProfileFilaments.itemId, d.itemId)).orderBy(asc(printProfileFilaments.slot));
+      .innerJoin(items, eq(items.id, printProfileFilaments.filamentItemId)).where(eq(printProfileFilaments.profileId, p.id)).orderBy(asc(printProfileFilaments.slot));
     const printerId = d.printerId ?? p.printerId;
     const [pr] = printerId ? await tx.select().from(printers).where(eq(printers.id, printerId)) : [];
     const altIds = cs.map(({ c }) => c.altFilamentItemId).filter((x): x is string => !!x);

@@ -7,7 +7,7 @@ import type { FormState } from "@/server/web/form";
 
 type Act = (s: FormState, f: FormData) => Promise<FormState>;
 type Item = { id: string; sku: string; name: string; unit: string; onHand: string };
-type Profile = { itemId: string; filamentItemId: string | null; printerId: string | null; unitsPerTray: number; trayGrams: string; trayHours: string; usualGood: number | null;
+type Profile = { id?: string; isDefault?: boolean; itemId: string; filamentItemId: string | null; printerId: string | null; unitsPerTray: number; trayGrams: string; trayHours: string; usualGood: number | null;
   colors?: { filamentItemId: string; grams: string; color: string | null }[] };
 /** As cores da ficha viram as linhas de filamento da bandeja (já com as gramas). */
 const colorsOf = (p: Profile) => (p.colors?.length ? p.colors.map((c) => ({ itemId: c.filamentItemId, grams: String(Number(c.grams)) }))
@@ -50,7 +50,7 @@ export function OpDialog({ action, items, printers, itemId, trays, dueOn, label 
           <div className="grid grid-2">
             <Field name="trays" label="Bandejas" inputMode="numeric" defaultValue={String(trays ?? 1)} required />
             <div className="field"><label htmlFor="op-pr">Impressora</label>
-              <select id="op-pr" name="printerId" defaultValue=""><option value="">a da ficha</option>{printers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
+              <select id="op-pr" name="printerId" defaultValue=""><option value="">a da ficha padrão</option>{printers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
           </div>
           <Field name="dueOn" label="Prazo (opcional)" type="date" defaultValue={dueOn ?? ""} />
           <Field name="notes" label="Observação para o operador (opcional)" maxLength={500} />
@@ -72,8 +72,13 @@ export function PackDialog(p: { action: Act; packs: Item[]; figures: Item[]; uni
 
 /** Apontar uma bandeja: escolher a peça já traz impressora, filamento, peças, gramas e horas da ficha técnica. */
 export function PrintForm({ action, printable, filaments, printers, units, profiles, today, initialItemId, initialPurpose, opId }: PrintProps & { initialItemId?: string; initialPurpose?: "producao" | "teste"; opId?: string }) {
+  // a ficha da máquina escolhida; se não houver, a padrão da peça (que também traz a máquina dela)
+  const profileFor = (itemId: string, printerId?: string) => {
+    const mine = profiles.filter((x) => x.itemId === itemId);
+    return (printerId ? mine.find((x) => x.printerId === printerId) : undefined) ?? mine.find((x) => x.isDefault) ?? mine[0];
+  };
   const fromProfile = (itemId: string, base: { printerId: string; unitId: string }) => {
-    const p = profiles.find((x) => x.itemId === itemId);
+    const p = profileFor(itemId, base.printerId);
     if (!p) return { itemId };
     const pr = printers.find((x) => x.id === p.printerId);
     return { itemId, printerId: p.printerId ?? base.printerId, planned: String(p.unitsPerTray), good: String(p.usualGood ?? p.unitsPerTray),
@@ -91,16 +96,23 @@ export function PrintForm({ action, printable, filaments, printers, units, profi
   // filamentos da bandeja (AMS): um por linha, com as gramas que o fatiador mostra para cada cor
   const [fils, setFils] = useState(() => {
     const last = readLast();
-    const prof = initialItemId ? profiles.find((x) => x.itemId === initialItemId) : undefined;
+    const prof = initialItemId ? profileFor(initialItemId, v.printerId) : undefined;
     if (prof) return colorsOf(prof);
     return [{ itemId: filaments.some((f) => f.id === last.filamentId) ? last.filamentId! : filaments[0]?.id ?? "", grams: "" }];
   });
   const setFil = (i: number, p: Partial<(typeof fils)[number]>) => setFils(fils.map((f, k) => (k === i ? { ...f, ...p } : f)));
   const totalGrams = fils.reduce((a, f) => a + (Number(f.grams.replace(",", ".")) || 0), 0);
   const pick = (itemId: string) => {
-    const p = profiles.find((x) => x.itemId === itemId);
+    const p = profileFor(itemId, v.printerId);
     set(fromProfile(itemId, v));
     if (p) setFils(colorsOf(p));
+  };
+  // trocar a máquina troca para a ficha dela, se a peça tiver
+  const pickPrinter = (printerId: string) => {
+    const p = v.itemId ? profiles.find((x) => x.itemId === v.itemId && x.printerId === printerId) : undefined;
+    const pr = printers.find((x) => x.id === printerId);
+    if (p) { set({ printerId, planned: String(p.unitsPerTray), good: String(p.usualGood ?? p.unitsPerTray), hours: String(Number(p.trayHours)), unitId: pr?.unitId ?? v.unitId }); setFils(colorsOf(p)); }
+    else set({ printerId });
   };
   const failed = Number(v.planned) - Number(v.good);
   const test = v.purpose === "teste";
@@ -130,7 +142,7 @@ export function PrintForm({ action, printable, filaments, printers, units, profi
           </select></div>
       )}
       <div className="field"><label htmlFor="pf-printer">Impressora</label>
-        <select id="pf-printer" name="printerId" value={v.printerId} onChange={(e) => set({ printerId: e.target.value })}>
+        <select id="pf-printer" name="printerId" value={v.printerId} onChange={(e) => pickPrinter(e.target.value)}>
           {printers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
       <fieldset className="field" style={{ border: 0, padding: 0, margin: "0 0 12px" }}>
         <legend style={{ fontWeight: 600, marginBottom: 6 }}>Filamentos usados</legend>

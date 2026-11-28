@@ -9,6 +9,7 @@ import {
 import { parseMicro } from "@/server/lib/cost";
 import { productionPlan } from "@/server/modules/production/plan";
 import { createProductionOrder, getProductionOrder, listProductionOrders, setProductionOrderStatus } from "@/server/modules/production/op";
+import { deleteProfile } from "@/server/modules/production/production";
 import { createLot, createOrder } from "@/server/modules/sales/orders";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
@@ -247,5 +248,40 @@ describe("ficha multicor, opção B e ordem de produção", () => {
     expect(after.totals).toMatchObject({ newTrays: 0, trays: 1 });
     // Skin sem estoque, coberto pela opção B: não vira compra
     expect(after.filament.find((f) => f.name === "PLA Skin 162")).toMatchObject({ missing: 0, useAlt: "PLA 3N3 Osso" });
+  });
+});
+
+describe("ficha técnica por máquina (A1 com AMS e U1 de 4 bicos)", () => {
+  it("cada máquina tem a sua ficha; a padrão vai para o PCP; a OP usa a da máquina escolhida", async () => {
+    const o = await setup();
+    const u1 = (await createPrinter(o.actor, { name: "U1 #1", model: "Snapmaker U1", unitId: o.unit, purchasePrice: "11.146,40", lifeHours: 6000, powerWatts: 250 }))!.id;
+    const item = o.id("ORI-04-SANSAO");
+    await saveProfile(o.actor, { itemId: item, printerId: o.a1, unitsPerTray: 9, trayHours: "13.58", usualGood: 8, filaments: [{ itemId: o.pla, grams: "180.69" }] });
+    await saveProfile(o.actor, { itemId: item, printerId: u1, unitsPerTray: 9, trayHours: "12", usualGood: 8, filaments: [{ itemId: o.pla, grams: "127.51" }] });
+    let ps = (await listProfiles(o.actor)).filter((p) => p.itemId === item);
+    expect(ps.map((p) => [p.printerName, p.trayGrams, p.isDefault])).toEqual([["A1 #1", "180.690", true], ["U1 #1", "127.510", false]]);
+    // salvar de novo na mesma máquina edita, não duplica
+    await saveProfile(o.actor, { itemId: item, printerId: u1, unitsPerTray: 9, trayHours: "12", usualGood: 9, filaments: [{ itemId: o.pla, grams: "127.51" }] });
+    expect((await listProfiles(o.actor)).filter((p) => p.itemId === item)).toHaveLength(2);
+    // editar pelo id não pode cair numa máquina que já tem ficha
+    const u1p = ps.find((p) => p.printerName === "U1 #1")!;
+    await expect(saveProfile(o.actor, { id: u1p.id, itemId: item, printerId: o.a1, unitsPerTray: 9, trayHours: "12", filaments: [{ itemId: o.pla, grams: "1" }] }))
+      .rejects.toMatchObject({ code: "validation" });
+
+    // OP na U1 leva a ficha da U1; sem máquina, a padrão
+    const opU = await createProductionOrder(o.actor, { itemId: item, trays: 1, printerId: u1 });
+    expect(opU.snapshot).toMatchObject({ printerName: "U1 #1", trayGrams: "127.510", usualGood: 9 });
+    expect((await getProductionOrder(o.actor, opU.id)).colors[0].perTray).toBe(127.51);
+    const opD = await createProductionOrder(o.actor, { itemId: item, trays: 1 });
+    expect(opD.snapshot).toMatchObject({ printerName: "A1 #1", trayGrams: "180.690" });
+
+    // a U1 vira a padrão: só uma padrão por peça
+    await saveProfile(o.actor, { id: u1p.id, isDefault: true, itemId: item, printerId: u1, unitsPerTray: 9, trayHours: "12", usualGood: 9, filaments: [{ itemId: o.pla, grams: "127.51" }] });
+    ps = (await listProfiles(o.actor)).filter((p) => p.itemId === item);
+    expect(ps.filter((p) => p.isDefault).map((p) => p.printerName)).toEqual(["U1 #1"]);
+    // excluir a padrão promove a outra
+    await deleteProfile(o.actor, u1p.id);
+    ps = (await listProfiles(o.actor)).filter((p) => p.itemId === item);
+    expect(ps.map((p) => [p.printerName, p.isDefault])).toEqual([["A1 #1", true]]);
   });
 });
