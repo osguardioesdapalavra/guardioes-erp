@@ -28,7 +28,7 @@ export default async function Page() {
   const tot = plan.totals;
   const toBuy = [...plan.materials.filter((x) => x.missing > 0).map((x) => ({ name: x.name, txt: `${num(x.missing, 0)} ${x.unit}` })),
     ...plan.filament.filter((x) => x.missing > 0).map((x) => ({ name: x.name, txt: kg(x.missing) }))];
-  const queueHours = openOps.reduce((a, { op, done }) => a + Math.max(0, op.trays - done.trays) * Number(op.snapshot.trayHours), 0);
+  const queueHours = openOps.reduce((a, { op, done }) => a + Math.ceil(Math.max(0, op.qtyPlanned - done.good) / Math.max(1, op.snapshot.usualGood ?? op.unitsPerTray)) * Number(op.snapshot.trayHours), 0);
   return (
     <>
       <div className="page-head">
@@ -85,8 +85,8 @@ export default async function Page() {
                       <td>{p.hours !== null ? `${num(p.hours)} h · ${kg(p.grams ?? 0)}` : <span className="muted">sem ficha</span>}
                         {p.colors.map((c) => <span key={c.slot} className="sub">{c.slot}. {c.name}{c.color ? ` (${c.color})` : ""}: {kg(c.grams)}</span>)}</td>
                       <td className="nowrap">
-                        {p.ops.map((o) => <Link key={o.id} className="op-chip" href={`/app/producao/op/${o.id}`}>{formatOp(o.number)} · {o.done}/{o.trays}</Link>)}
-                        {planP && p.trays !== null && p.trays > 0 && <OpDialog action={createOpAction} items={opItems} printers={opt.printers} itemId={p.id} trays={p.trays}
+                        {p.ops.map((o) => <Link key={o.id} className="op-chip" href={`/app/producao/op/${o.id}`}>{formatOp(o.number)}</Link>)}
+                        {planP && p.trays !== null && p.trays > 0 && <OpDialog action={createOpAction} items={opItems} printers={opt.printers} itemId={p.id} pieces={p.toOp}
                           dueOn={plan.deadline?.on} label="Gerar OP" triggerClass="btn btn-primary btn-sm" />}
                       </td>
                     </tr>))}</tbody>

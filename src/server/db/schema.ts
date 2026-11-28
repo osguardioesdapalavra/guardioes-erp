@@ -450,7 +450,7 @@ Object.assign(tables, {
 });
 
 // ---------------------------------------------------------------- produção (0007)
-export const productionStatus = erp.enum("production_status", ["lancado", "cancelado"]);
+export const productionStatus = erp.enum("production_status", ["lancado", "cancelado", "imprimindo"]);
 
 export const productionParams = erp.table("production_params", {
   orgId: uuid("org_id").primaryKey(),
@@ -556,6 +556,13 @@ export const printJobs = erp.table("print_jobs", {
   canceledBy: uuid("canceled_by"),
   cancelReason: text("cancel_reason"),
   productionOrderId: uuid("production_order_id"),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+  plannedHours: numeric("planned_hours", { precision: 10, scale: 3 }),
+  plannedGrams: numeric("planned_grams", { precision: 14, scale: 3 }),
+  plan: jsonb("plan").$type<{ filaments: { itemId: string; grams: string }[] }>(),
+  outcome: text("outcome"),
+  failureReason: text("failure_reason"),
 });
 
 export const packJobs = erp.table("pack_jobs", {

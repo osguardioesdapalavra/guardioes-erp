@@ -516,3 +516,21 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .op-chip { display: inline-block; margin: 0 6px 4px 0; padding: 4px 10px; border-radius: 99px; background: var(--tile-warn); font-weight: 800; font-size: 12.5px; text-decoration: none; color: var(--navy); }
 form.inline { display: inline; }
 .amount-neg { color: var(--danger); }
+
+/* produção: máquinas e finalizar bandeja */
+.machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.machine { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--surface); }
+.machine.idle { flex-direction: row; justify-content: space-between; align-items: center; background: var(--surface-2); }
+.machine.busy { border-color: var(--navy); }
+.machine.late { border-color: var(--warn); }
+.machine progress { width: 100%; height: 8px; }
+.outcome { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.outcome-btn { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); padding: 10px 8px; font: inherit; font-weight: 800; cursor: pointer; color: var(--text); text-align: center; }
+.outcome-btn small { display: block; font-weight: 600; color: var(--text-2); font-size: 12px; }
+.outcome-btn.ok.on { border-color: var(--ok); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 25%, transparent); }
+.outcome-btn.parcial.on { border-color: var(--warn); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 25%, transparent); }
+.outcome-btn.falha.on { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 25%, transparent); }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); font-weight: 700; margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+@media (max-width: 560px) { .outcome { grid-template-columns: 1fr; } }
+.danger-text { color: var(--danger); }

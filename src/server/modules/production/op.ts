@@ -20,7 +20,9 @@ export const formatOp = (n: number) => `OP-${String(n).padStart(4, "0")}`;
 
 export const opSchema = z.object({
   itemId: z.uuid("Escolha a peça."),
-  trays: z.coerce.number().int("Bandejas inteiras.").min(1, "Pelo menos 1 bandeja.").max(500),
+  trays: z.coerce.number().int("Bandejas inteiras.").min(1, "Pelo menos 1 bandeja.").max(500).optional(),
+  /** quantas peças boas a OP quer (livre: a ficha diz 21 por bandeja, a OP pode pedir 10). Sem isso, bandejas × boas da ficha. */
+  pieces: z.union([z.literal(""), z.coerce.number().int("Peças inteiras.").min(1, "Pelo menos 1 peça.").max(10000)]).optional().transform((v) => (v === "" ? undefined : v)),
   printerId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),
   dueOn: z.string().optional().transform((v) => v || null).pipe(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida.").nullable()),
   notes: z.string().trim().max(500).optional().transform((v) => v || null),
@@ -36,6 +38,7 @@ async function nextOpNumber(tx: Tx, orgId: string) {
 
 export async function createProductionOrder(actor: Actor, input: z.input<typeof opSchema>) {
   const d = parseOrThrow(opSchema, input);
+  if (!d.trays && !d.pieces) throw new DomainError("validation", "Diga quantas peças (ou bandejas) produzir.", { pieces: "Quantas peças?" });
   return runAs(actor, "production.plan", async (tx, ctx) => {
     const [it] = await tx.select().from(items).where(eq(items.id, d.itemId));
     if (!it) throw new DomainError("not_found", "Peça não encontrada.");
@@ -56,13 +59,15 @@ export async function createProductionOrder(actor: Actor, input: z.input<typeof 
         return { slot: c.slot, filamentItemId: c.filamentItemId, sku, name, color: c.color, grams: c.grams, alt: a ? { filamentItemId: a.id, sku: a.sku, name: a.name } : null };
       }),
     };
+    // peças pedidas → bandejas estimadas pelas boas da ficha
+    const trays = d.trays ?? Math.max(1, Math.ceil(d.pieces! / Math.max(1, p.usualGood ?? p.unitsPerTray)));
     const number = await nextOpNumber(tx, ctx.orgId);
     const [op] = await tx.insert(productionOrders).values({
-      orgId: ctx.orgId, number, itemId: it.id, printerId: pr?.id ?? null, trays: d.trays, unitsPerTray: p.unitsPerTray,
-      qtyPlanned: d.trays * (p.usualGood ?? p.unitsPerTray), dueOn: d.dueOn, snapshot, notes: d.notes, createdBy: ctx.userId,
+      orgId: ctx.orgId, number, itemId: it.id, printerId: pr?.id ?? null, trays, unitsPerTray: p.unitsPerTray,
+      qtyPlanned: d.pieces ?? trays * (p.usualGood ?? p.unitsPerTray), dueOn: d.dueOn, snapshot, notes: d.notes, createdBy: ctx.userId,
     }).returning();
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "production_order.created", entityType: "production_order", entityId: op.id,
-      data: { number, item: it.sku, trays: d.trays }, ip: actor.ip });
+      data: { number, item: it.sku, trays, pieces: d.pieces ?? null }, ip: actor.ip });
     return op;
   });
 }
@@ -96,7 +101,9 @@ export async function getProductionOrder(actor: Actor, id: string) {
       select b.item_id as id, coalesce(sum(b.on_hand - b.reserved), 0)::text as free from erp.stock_balances b join erp.units u on u.id = b.unit_id
        where b.item_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) and u.kind <> 'consignacao' group by 1`) as unknown as { id: string; free: string }[] : [];
     const prog = (await progressTx(tx, [op.id])).get(op.id) ?? { trays: 0, good: 0, planned: 0, hours: 0 };
-    const remaining = Math.max(0, op.trays - prog.trays);
+    // bandejas que faltam: peças boas que faltam ÷ boas por bandeja da ficha
+    const perTray = Math.max(1, op.snapshot.usualGood ?? op.unitsPerTray);
+    const remaining = Math.ceil(Math.max(0, op.qtyPlanned - prog.good) / perTray);
     const freeOf = (id: string) => Number(stock.find((s) => s.id === id)?.free ?? 0);
     const colors = op.snapshot.colors.map((c) => {
       const free = freeOf(c.filamentItemId);
@@ -128,7 +135,9 @@ export async function setProductionOrderStatus(actor: Actor, id: string, status:
 export async function syncOpStatusTx(tx: Tx, opId: string) {
   const [op] = await tx.select().from(productionOrders).where(eq(productionOrders.id, opId)).for("update");
   if (!op || op.status === "cancelada") return;
-  const done = (await progressTx(tx, [opId])).get(opId)?.trays ?? 0;
-  const status = done >= op.trays ? "concluida" : done > 0 ? "em_producao" : "aberta";
+  // concluída quando as peças boas chegam ao pedido (bandeja que falhou não conta); em produção se já começou alguma
+  const prog = (await progressTx(tx, [opId])).get(opId);
+  const [{ running }] = await tx.execute(sql`select count(*)::int as running from erp.print_jobs where production_order_id = ${opId} and status = 'imprimindo'`) as unknown as [{ running: number }];
+  const status = (prog?.good ?? 0) >= op.qtyPlanned ? "concluida" : (prog?.trays ?? 0) > 0 || running > 0 ? "em_producao" : "aberta";
   if (status !== op.status) await tx.update(productionOrders).set({ status, closedAt: status === "concluida" ? new Date() : null }).where(eq(productionOrders.id, opId));
 }

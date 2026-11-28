@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { opStatusAction, recordPrintAction } from "@/app/actions/production";
+import { opStatusAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
 import { ActionForm, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
 import { PrintButton } from "@/app/ui/print-button";
@@ -41,15 +41,18 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <p>Emitida em {fmt.format(op.createdAt)}{op.dueOn && <> · prazo <b>{ddmm(op.dueOn)}</b></>}</p>
         </div>
         <div className="row no-print" style={{ gap: 8, flexWrap: "wrap" }}>
+          {opt && active && <PrintDialog action={startPrintAction} mode="start" printable={opt.printable} filaments={opt.filaments} printers={opt.printers} units={opt.units}
+            profiles={opt.profiles} today={todayIn(t.timezone)} itemId={op.itemId} opId={op.id} opLabel={formatOp(op.number)} label="Iniciar bandeja desta OP"
+            pieces={Math.max(1, Math.min(op.unitsPerTray, op.qtyPlanned - done.good))} />}
           {opt && active && <PrintDialog action={recordPrintAction} printable={opt.printable} filaments={opt.filaments} printers={opt.printers} units={opt.units}
-            profiles={opt.profiles} today={todayIn(t.timezone)} itemId={op.itemId} opId={op.id} opLabel={formatOp(op.number)} label="Apontar bandeja desta OP" />}
+            profiles={opt.profiles} today={todayIn(t.timezone)} itemId={op.itemId} opId={op.id} opLabel={formatOp(op.number)} label="Lançar já terminada" triggerClass="btn btn-ghost" />}
           <PrintButton label="Imprimir OP" />
         </div>
       </div>
 
       <section className="tiles cols-4" aria-label="Resumo da OP">
-        <div className="tile"><div className="label">Bandejas</div><div className="value">{done.trays} de {op.trays}</div><div className="hint">{remaining ? `faltam ${remaining}` : "todas lançadas"}</div></div>
-        <div className="tile"><div className="label">Peças previstas</div><div className="value">{op.qtyPlanned}</div><div className="hint">{op.unitsPerTray} por bandeja{s.usualGood && s.usualGood < op.unitsPerTray ? ` · ${s.usualGood} costumam sair boas` : ""}</div></div>
+        <div className="tile"><div className="label">Bandejas</div><div className="value">{done.trays}</div><div className="hint">{remaining ? `faltam ≈ ${remaining} (pelas boas que faltam)` : "peças completas"}</div></div>
+        <div className="tile"><div className="label">Peças pedidas</div><div className="value">{op.qtyPlanned}</div><div className="hint">{op.unitsPerTray} por bandeja{s.usualGood && s.usualGood < op.unitsPerTray ? ` · ${s.usualGood} costumam sair boas` : ""}</div></div>
         <div className={`tile ${done.good ? "ok" : ""}`}><div className="label">Peças boas</div><div className="value">{done.good}</div><div className="hint">{done.planned ? `de ${done.planned} impressas` : "nenhuma bandeja ainda"}</div></div>
         <div className="tile"><div className="label">Tempo de máquina</div><div className="value sm">{hm(Number(s.trayHours) * op.trays)}</div><div className="hint">{hm(Number(s.trayHours))} por bandeja · {s.printerName ?? "impressora da ficha"}</div></div>
       </section>

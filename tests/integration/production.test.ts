@@ -9,7 +9,10 @@ import {
 import { parseMicro } from "@/server/lib/cost";
 import { productionPlan } from "@/server/modules/production/plan";
 import { createProductionOrder, getProductionOrder, listProductionOrders, setProductionOrderStatus } from "@/server/modules/production/op";
-import { deleteProfile } from "@/server/modules/production/production";
+import { deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
+import { productionDashboard } from "@/server/modules/production/dashboard";
+import { monthResult } from "@/server/modules/insights/finance-insights";
+import { todayIn } from "@/server/lib/dates";
 import { createLot, createOrder } from "@/server/modules/sales/orders";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
@@ -283,5 +286,73 @@ describe("ficha técnica por máquina (A1 com AMS e U1 de 4 bicos)", () => {
     await deleteProfile(o.actor, u1p.id);
     ps = (await listProfiles(o.actor)).filter((p) => p.itemId === item);
     expect(ps.map((p) => [p.printerName, p.isDefault])).toEqual([["A1 #1", true]]);
+  });
+});
+
+describe("iniciar e finalizar bandeja, OP por peças, perdas e dashboard", () => {
+  it("falha no meio não vira estoque, entra como perda e a OP continua aberta até as peças boas", async () => {
+    const o = await setup();
+    const today = todayIn("America/Sao_Paulo");
+    const item = o.id("ORI-04-SANSAO");
+    await saveProfile(o.actor, { itemId: item, printerId: o.a1, unitsPerTray: 9, trayHours: "13.58", usualGood: 9, filaments: [{ itemId: o.pla, grams: "180.69" }] });
+    // OP manual: 10 peças → 2 bandejas
+    const op = await createProductionOrder(o.actor, { itemId: item, pieces: 10 });
+    expect(op).toMatchObject({ trays: 2, qtyPlanned: 10 });
+    const start = (planned: number, h: string, g: string) => startPrint(o.actor, { printerId: o.a1, itemId: item, unitId: o.unit, planned, plannedHours: h,
+      filaments: [{ itemId: o.pla, grams: g }], productionOrderId: op.id });
+
+    // 1ª bandeja: começa (nada sai do estoque) e falha com 3 h
+    const j1 = await start(9, "13.58", "180.69");
+    expect(j1.status).toBe("imprimindo");
+    expect(await onHand(o.actor, o.pla)).toBe(1000);
+    expect((await getProductionOrder(o.actor, op.id)).op.status).toBe("em_producao");
+    await expect(start(9, "13.58", "180.69")).rejects.toThrow(/já está imprimindo/);   // uma por máquina
+    expect(await runningPrints(o.actor)).toHaveLength(1);
+    await expect(finishPrint(o.actor, { id: j1.id, outcome: "falha", good: 0, hours: "3", filaments: [{ itemId: o.pla, grams: "40" }], finishedOn: today }))
+      .rejects.toMatchObject({ code: "validation" });   // motivo obrigatório
+    await finishPrint(o.actor, { id: j1.id, outcome: "falha", good: 5, hours: "3", filaments: [{ itemId: o.pla, grams: "40" }], failureReason: "Descolou da mesa", finishedOn: today });
+    expect(await onHand(o.actor, o.pla)).toBe(960);
+    expect(await onHand(o.actor, item)).toBe(0);
+    let g = await getProductionOrder(o.actor, op.id);
+    expect(g.op.status).toBe("em_producao");
+    expect(g.remaining).toBe(2);
+
+    // 2ª: ok, 14 h em vez de 13,58
+    const j2 = await start(9, "13.58", "180.69");
+    await expect(finishPrint(o.actor, { id: j2.id, outcome: "ok", good: 8, hours: "14", filaments: [{ itemId: o.pla, grams: "180.69" }], finishedOn: today }))
+      .rejects.toMatchObject({ code: "validation" });   // "ok" é tudo bom; 8 de 9 é parcial
+    await finishPrint(o.actor, { id: j2.id, outcome: "ok", good: 9, hours: "14", filaments: [{ itemId: o.pla, grams: "180.69" }], finishedOn: today });
+    expect(await onHand(o.actor, item)).toBe(9);
+    g = await getProductionOrder(o.actor, op.id);
+    expect(g.op.status).toBe("em_producao");
+    expect(g.remaining).toBe(1);
+
+    // 3ª: 2 peças, 1 sai com defeito → parcial; fecha a OP (10 boas)
+    const j3 = await start(2, "4", "40");
+    await expect(finishPrint(o.actor, { id: j3.id, outcome: "parcial", good: 1, hours: "4", filaments: [{ itemId: o.pla, grams: "40" }], finishedOn: today }))
+      .rejects.toMatchObject({ code: "validation" });
+    await finishPrint(o.actor, { id: j3.id, outcome: "parcial", good: 1, hours: "4", filaments: [{ itemId: o.pla, grams: "40" }], failureReason: "Defeito de acabamento", finishedOn: today });
+    expect((await getProductionOrder(o.actor, op.id)).op.status).toBe("concluida");
+
+    // bandeja iniciada por engano: cancelar não mexe no estoque
+    const j4 = await startPrint(o.actor, { purpose: "teste", testLabel: "Teste de cor", printerId: o.a1, unitId: o.unit, planned: 1, plannedHours: "1", filaments: [{ itemId: o.pla, grams: "10" }] });
+    const before = await onHand(o.actor, o.pla);
+    await cancelPrint(o.actor, j4.id, "lancei errado");
+    expect(await onHand(o.actor, o.pla)).toBe(before);
+    expect(await runningPrints(o.actor)).toHaveLength(0);
+
+    // dashboard
+    const d = await productionDashboard(o.actor, 30);
+    expect(d.kpi).toMatchObject({ trays: 3, planned: 20, good: 10, lost: 10, lostTrays: 1 });
+    expect(d.kpi.failPct).toBeCloseTo(0.5, 5);
+    expect(d.kpi.hoursDev).toBeCloseTo((14 / 13.58 - 1 + 0) / 2, 4);
+    expect(d.reasons.map((r) => [r.reason, r.pieces])).toEqual(expect.arrayContaining([["Descolou da mesa", 9], ["Defeito de acabamento", 1]]));
+    expect(d.reasons[0].reason).toBe("Descolou da mesa");   // custou mais
+    expect(d.printers.find((p) => p.id === o.a1)).toMatchObject({ trays: 3, good: 10 });
+
+    // a bandeja perdida inteira entra no resultado do mês como perda
+    const { cur } = await monthResult(o.actor);
+    const loss = cur.fixedCats.find((c) => c.category.startsWith("Perdas de produção"));
+    expect(loss && loss.v > 0n).toBe(true);
   });
 });

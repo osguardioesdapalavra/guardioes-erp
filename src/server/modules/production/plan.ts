@@ -80,9 +80,13 @@ export async function productionPlan(actor: Actor) {
     // o que já está em OP aberta (bandejas que faltam × peças boas por bandeja) não precisa de OP nova
     const ops = await tx.select({ id: productionOrders.id, number: productionOrders.number, itemId: productionOrders.itemId, trays: productionOrders.trays,
       perTray: productionOrders.unitsPerTray, good: sql<number>`coalesce((${productionOrders.snapshot}->>'usualGood')::int, ${productionOrders.unitsPerTray})`,
-      done: sql<number>`(select count(*)::int from erp.print_jobs j where j.production_order_id = ${productionOrders.id} and j.status = 'lancado')` })
+      done: sql<number>`(select count(*)::int from erp.print_jobs j where j.production_order_id = ${productionOrders.id} and j.status = 'lancado')`,
+      qty: productionOrders.qtyPlanned,
+      goodDone: sql<number>`(select coalesce(sum(j.good), 0)::int from erp.print_jobs j where j.production_order_id = ${productionOrders.id} and j.status = 'lancado')` })
       .from(productionOrders).where(inArray(productionOrders.status, ["aberta", "em_producao"]));
-    const inOp = (itemId: string) => ops.filter((o) => o.itemId === itemId).reduce((a, o) => a + Math.max(0, o.trays - o.done) * o.good, 0);
+    // o que a OP ainda vai entregar: peças pedidas − boas já feitas (falha não conta)
+    const left = (o: (typeof ops)[number]) => Math.max(0, o.qty - o.goodDone);
+    const inOp = (itemId: string) => ops.filter((o) => o.itemId === itemId).reduce((a, o) => a + left(o), 0);
     const opsOf = (itemId: string) => ops.filter((o) => o.itemId === itemId).map((o) => ({ id: o.id, number: o.number, trays: o.trays, done: o.done }));
     void printJobs;
 
@@ -93,7 +97,7 @@ export async function productionPlan(actor: Actor) {
       const covered = Math.min(qty, inOp(id));
       const toOp = qty - covered;                              // o que ainda precisa de OP
       const trays = perTray ? Math.ceil(toOp / perTray) : null;   // bandejas novas (sem OP ainda)
-      const opTrays = ops.filter((o) => o.itemId === id).reduce((a, o) => a + Math.max(0, o.trays - o.done), 0);
+      const opTrays = ops.filter((o) => o.itemId === id).reduce((a, o) => a + Math.ceil(left(o) / Math.max(1, o.good)), 0);
       const allTrays = trays === null ? null : trays + opTrays;     // tempo e material: novas + as que faltam nas OPs
       // o que carregar na AMS: cada cor da ficha × bandejas
       const cs = colorsOf(id);

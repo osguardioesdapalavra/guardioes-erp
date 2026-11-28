@@ -299,3 +299,44 @@ export function AgingBars({ rows }: {
     </div>
   );
 }
+
+/**
+ * Barras agrupadas por período (ex.: semanas), um eixo só, com legenda e dica ao passar o mouse (<title>).
+ * `series` traz a cor de cada grupo; `rows` os valores na mesma ordem.
+ */
+export function GroupedBars({ rows, series, format = fmtNum, width = 720, height = 220, label }: {
+  rows: { label: string; values: number[] }[]; series: { name: string; color: string }[]; format?: (n: number) => string;
+  width?: number; height?: number; label: string;
+}) {
+  const padL = 40, padB = 24, padT = 10, w = width - padL - 8, h = height - padB - padT;
+  const max = Math.max(1, ...rows.flatMap((r) => r.values));
+  const step = niceStep(max / 4), top = Math.ceil(max / step) * step;
+  const gw = w / Math.max(1, rows.length), bw = Math.max(3, Math.min(22, (gw - 8) / series.length - 2));
+  const y = (v: number) => padT + h - (v / top) * h;
+  return (
+    <figure className="chart" style={{ margin: 0 }}>
+      <svg viewBox={`0 0 ${width} ${height}`} width="100%" role="img" aria-label={label}>
+        {Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step).map((v) => (
+          <g key={v}><line x1={padL} x2={width - 8} y1={y(v)} y2={y(v)} stroke="var(--line)" strokeWidth={1} />
+            <text x={padL - 6} y={y(v) + 4} textAnchor="end" fontSize={11} fill="var(--text-2)">{format(v)}</text></g>))}
+        {rows.map((r, i) => {
+          const x0 = padL + i * gw + (gw - series.length * (bw + 2)) / 2;
+          return (
+            <g key={r.label}>
+              {r.values.map((v, k) => v > 0 && (
+                <rect key={k} x={x0 + k * (bw + 2)} y={y(v)} width={bw} height={Math.max(1, padT + h - y(v))} rx={Math.min(4, bw / 2)} fill={series[k].color}>
+                  <title>{`${r.label} · ${series[k].name}: ${format(v)}`}</title></rect>))}
+              <text x={padL + i * gw + gw / 2} y={height - 6} textAnchor="middle" fontSize={11} fill="var(--text-2)">{r.label}</text>
+            </g>);
+        })}
+      </svg>
+      <figcaption className="legend">{series.map((s) => <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>)}</figcaption>
+    </figure>
+  );
+}
+
+function niceStep(raw: number) {
+  const p = 10 ** Math.floor(Math.log10(Math.max(raw, 1e-9)));
+  const m = raw / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
+}

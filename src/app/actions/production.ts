@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createProductionOrder, setProductionOrderStatus } from "@/server/modules/production/op";
 import {
-  deleteProfile,
+  deleteProfile, finishPrint, startPrint,
   cancelPack, cancelPrint, createPrinter, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
 } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
@@ -30,6 +30,29 @@ export async function recordPrintAction(_: FormState, f: FormData): Promise<Form
     });
     return done(j.purpose === "teste" ? `Teste #${j.number} lançado: ${Number(j.grams).toLocaleString("pt-BR")} g de filamento como desenvolvimento.`
       : `Bandeja #${j.number} lançada: ${j.good} peça(s) boa(s) no estoque.`, "/app/estoque");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function startPrintAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const j = await startPrint(await actorOf(), {
+      purpose: (str(f, "purpose") || "producao") as "producao", testLabel: str(f, "testLabel"),
+      printerId: str(f, "printerId"), itemId: str(f, "itemId"), unitId: str(f, "unitId"), planned: str(f, "planned"), plannedHours: str(f, "plannedHours"),
+      filaments: f.getAll("filItem").map((itemId, i) => ({ itemId: String(itemId), grams: String(f.getAll("filGrams")[i] ?? "") })),
+      productionOrderId: str(f, "productionOrderId"), notes: str(f, "notes"),
+    });
+    return done(`Bandeja #${j.number} na máquina. Quando terminar, clique em Finalizar.`, "/app/producao/apontamentos");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function finishPrintAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const j = await finishPrint(await actorOf(), {
+      id: str(f, "id"), outcome: str(f, "outcome") as "ok", good: str(f, "good") || "0", hours: str(f, "hours"), failureReason: str(f, "failureReason"),
+      finishedOn: str(f, "finishedOn"), notes: str(f, "notes"),
+      filaments: f.getAll("filItem").map((itemId, i) => ({ itemId: String(itemId), grams: String(f.getAll("filGrams")[i] ?? "") })),
+    });
+    return done(j.good === 0 ? `Bandeja #${j.number} registrada como perda.` : `Bandeja #${j.number} finalizada: ${j.good} peça(s) boa(s) no estoque.`, "/app/estoque");
   } catch (e) { return toFormState(e); }
 }
 
@@ -97,7 +120,7 @@ export async function deleteProfileAction(_: FormState, f: FormData): Promise<Fo
 export async function createOpAction(_: FormState, f: FormData): Promise<FormState> {
   let id: string;
   try {
-    id = (await createProductionOrder(await actorOf(), { itemId: str(f, "itemId"), trays: str(f, "trays"), printerId: str(f, "printerId"),
+    id = (await createProductionOrder(await actorOf(), { itemId: str(f, "itemId"), pieces: str(f, "pieces"), printerId: str(f, "printerId"),
       dueOn: str(f, "dueOn"), notes: str(f, "notes") })).id;
   } catch (e) { return toFormState(e); }
   revalidatePath("/app/producao", "layout");

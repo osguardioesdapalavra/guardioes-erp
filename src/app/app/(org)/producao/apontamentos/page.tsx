@@ -1,14 +1,14 @@
 import Link from "next/link";
-import { cancelPackAction, cancelPrintAction, recordPackAction, recordPrintAction } from "@/app/actions/production";
+import { cancelPackAction, cancelPrintAction, finishPrintAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { unitCostLabel } from "@/server/lib/cost";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { formatOp, listProductionOrders } from "@/server/modules/production/op";
-import { getParams, productionFormOptions, productionOverview } from "@/server/modules/production/production";
+import { FAILURE_REASONS, getParams, productionFormOptions, productionOverview, runningPrints } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
-import { CancelJobDialog, PackDialog, PrintDialog } from "../forms";
+import { CancelJobDialog, FinishDialog, PackDialog, PrintDialog } from "../forms";
 import { ProdTabs } from "../tabs";
 
 export const metadata = { title: "Produção · Apontamentos" };
@@ -18,7 +18,7 @@ const num = (v: string | number, d = 1) => Number(v).toLocaleString("pt-BR", { m
 export default async function Page() {
   const t = await requireTenant();
   if (!can(t, "production.read")) return <NoAccess />;
-  const [ov, opt, params, openOps] = await Promise.all([productionOverview(t), productionFormOptions(t), getParams(t), listProductionOrders(t, { open: true })]);
+  const [ov, opt, params, openOps, running] = await Promise.all([productionOverview(t), productionFormOptions(t), getParams(t), listProductionOrders(t, { open: true }), runningPrints(t)]);
   const m = ov.month;
   const failPct = m.planned ? Math.round(((m.planned - m.good) / m.planned) * 1000) / 10 : null;
   const exec = can(t, "production.execute"), planP = can(t, "production.plan");
@@ -28,9 +28,10 @@ export default async function Page() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Produção 3D</h1><p>Chão de fábrica: aponte cada bandeja que sai da impressora e cada lote de pacotes embalados.</p></div>
+        <div><h1>Produção 3D</h1><p>Chão de fábrica: inicie a bandeja quando colocar na máquina e finalize quando sair, dizendo o que aconteceu.</p></div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {ready && <PrintDialog {...printProps} label="Apontar bandeja avulsa" triggerClass="btn btn-ghost" />}
+          {ready && <PrintDialog {...printProps} action={startPrintAction} mode="start" label="Iniciar impressão" triggerClass="btn btn-primary" />}
+          {ready && <PrintDialog {...printProps} label="Lançar bandeja já terminada" triggerClass="btn btn-ghost" />}
           {exec && opt.packs.length > 0 && <PackDialog {...packProps} />}
           {ready && <PrintDialog {...printProps} purpose="teste" label="Teste / protótipo" triggerClass="btn btn-ghost" />}
         </div>
@@ -39,13 +40,43 @@ export default async function Page() {
       {exec && opt.printers.length === 0 && (
         <div className="alert warn" style={{ marginBottom: 16 }}>Cadastre a impressora em <Link href="/app/producao/fichas">Cadastros</Link> para apontar bandejas.</div>
       )}
+      <section className="card" style={{ marginBottom: 16 }} aria-label="Na máquina agora">
+        <div className="card-head"><h2>Na máquina agora</h2><span className="muted small">{running.length ? `${running.length} bandeja(s) imprimindo` : "nenhuma bandeja imprimindo"}</span></div>
+        <div className="machines">
+          {opt.printers.map((pr) => {
+            const r = running.find((x) => x.j.printerId === pr.id);
+            if (!r) return (
+              <div key={pr.id} className="machine idle"><b>{pr.name}</b><span className="muted small">livre</span></div>);
+            const start = r.j.startedAt ? new Date(r.j.startedAt) : null;
+            const { pct, late } = r;
+            const fmt = new Intl.DateTimeFormat("pt-BR", { timeZone: t.timezone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+            const title = r.j.purpose === "teste" ? `Teste · ${r.j.testLabel}` : (r.name ?? "Peça").replace(/^Guardião \d+ · /, "");
+            return (
+              <div key={pr.id} className={`machine busy ${late ? "late" : ""}`}>
+                <div className="row" style={{ justifyContent: "space-between", gap: 8 }}><b>{pr.name}</b><span className="badge info">#{r.j.number}{r.opNumber ? ` · ${formatOp(r.opNumber)}` : ""}</span></div>
+                <div><b>{title}</b> · {r.j.planned} peça(s)</div>
+                <progress value={pct} max={100} aria-label={`Andamento previsto ${Math.round(pct)}%`} />
+                <div className="small muted">{start ? `começou ${fmt.format(start)}` : ""}{r.endsAt ? ` · ${late ? "previsto para" : "termina"} ${fmt.format(r.endsAt)}` : ""}</div>
+                {exec && <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                  <FinishDialog action={finishPrintAction} reasons={FAILURE_REASONS} today={ov.today} filaments={opt.filaments}
+                    job={{ id: r.j.id, number: r.j.number, title, planned: r.j.planned, plannedHours: String(Number(r.j.plannedHours ?? r.j.hours)),
+                      elapsedH: r.elapsedH, plan: r.j.plan?.filaments ?? [{ itemId: r.j.filamentItemId, grams: r.j.grams }] }} />
+                  {planP && <details className="row-menu"><summary aria-label={`Mais ações: bandeja ${r.j.number}`}>⋯</summary>
+                    <div className="menu-pop"><CancelJobDialog action={cancelPrintAction} id={r.j.id} what={`bandeja #${r.j.number}`}
+                      warn="Use se a bandeja nem chegou a imprimir (lançada por engano). Se imprimiu e deu errado, use Finalizar → Falhou tudo." /></div></details>}
+                </div>}
+              </div>);
+          })}
+        </div>
+      </section>
+
       {openOps.length > 0 && (
         <div className="strip" style={{ marginBottom: 16 }}>
           {openOps.map(({ op, done }) => (
             <Link key={op.id} href={`/app/producao/op/${op.id}`} className="strip-item">
               <b>{formatOp(op.number)} · {op.snapshot.itemName.replace(/^Guardião \d+ · /, "")}</b>
-              <span>{done.trays} de {op.trays} bandeja(s) · apontar pela OP</span>
-              <progress value={done.trays} max={op.trays} aria-label={`Andamento da ${formatOp(op.number)}`} />
+              <span>{done.good} de {op.qtyPlanned} peça(s) boa(s) · iniciar pela OP</span>
+              <progress value={done.good} max={op.qtyPlanned} aria-label={`Andamento da ${formatOp(op.number)}`} />
             </Link>
           ))}
         </div>

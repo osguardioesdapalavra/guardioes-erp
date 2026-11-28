@@ -210,9 +210,11 @@ async function monthResultTx(tx: Tx, tz: string, month: string) {
      where e.status <> 'cancelado' and e.transfer_id is null and e.order_id is null and e.purchase_id is null
        and e.due_on between ${start}::date and ${end}::date
      group by 1, 2`) as unknown as { direction: "receber" | "pagar"; category: string; v: string }[];
-  const [{ tests }] = await tx.execute(sql`
-    select coalesce(sum(total_cost), 0)::text as tests from erp.print_jobs
-     where status = 'lancado' and purpose = 'teste' and printed_on between ${start}::date and ${end}::date`) as unknown as [{ tests: string }];
+  const [{ tests, losses }] = await tx.execute(sql`
+    select coalesce(sum(total_cost) filter (where purpose = 'teste'), 0)::text as tests,
+           coalesce(sum(total_cost) filter (where purpose = 'producao' and good = 0), 0)::text as losses
+      from erp.print_jobs
+     where status = 'lancado' and printed_on between ${start}::date and ${end}::date`) as unknown as [{ tests: string; losses: string }];
   const pay = cats.filter((c) => c.direction === "pagar").map((c) => ({ category: c.category, v: parseMoney(c.v), group: groupOf(c.category) }));
   const rec = cats.filter((c) => c.direction === "receber");
   const sum = (g: string) => pay.filter((p) => p.group === g).reduce((a, p) => a + p.v, 0n);
@@ -221,18 +223,21 @@ async function monthResultTx(tx: Tx, tz: string, month: string) {
   const otherIncome = rec.filter((r) => r.category !== "Aporte do sócio").reduce((a, r) => a + parseMoney(r.v), 0n);
   const contributions = rec.filter((r) => r.category === "Aporte do sócio").reduce((a, r) => a + parseMoney(r.v), 0n);
   const testCost = parseMoney(tests);
+  // bandeja de produção que falhou inteira não vira estoque: o filamento e a máquina perdidos entram aqui
+  const lossCost = parseMoney(losses);
   const deductions = fees + sum("deducao");
   const net = gross + otherIncome - deductions;
   const variable = sum("variavel");
   const contribution = net - cogs - variable;
-  const fixed = sum("fixa") + testCost;
+  const fixed = sum("fixa") + testCost + lossCost;
   const result = contribution - fixed;
   const revenue = gross + otherIncome;
   const mcPct = revenue > 0n ? Number(contribution * 10000n / revenue) / 100 : null;
   const breakEven = mcPct && mcPct > 0 ? (fixed * 10000n) / BigInt(Math.round(mcPct * 100)) : null;   // receita que cobre as fixas
   return {
     month, orders: s.n, packs, gross, otherIncome, fees, deductionsOther: byCat("deducao"), deductions, net, cogs,
-    variable, variableCats: byCat("variavel"), contribution, mcPct, fixed, fixedCats: [...byCat("fixa"), ...(testCost > 0n ? [{ category: "Testes e protótipos (filamento e máquina)", v: testCost }] : [])],
+    variable, variableCats: byCat("variavel"), contribution, mcPct, fixed, fixedCats: [...byCat("fixa"), ...(testCost > 0n ? [{ category: "Testes e protótipos (filamento e máquina)", v: testCost }] : []),
+      ...(lossCost > 0n ? [{ category: "Perdas de produção (bandejas que falharam)", v: lossCost }] : [])],
     result, breakEven, avgTicket: s.n ? gross / BigInt(s.n) : 0n,
     below: { investments: sum("investimento"), investmentCats: byCat("investimento"), withdrawals: sum("retirada"), contributions, stockPurchases: sum("estoque") },
   };

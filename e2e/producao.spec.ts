@@ -68,26 +68,38 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await page.getByRole("navigation", { name: "Produção" }).getByRole("link", { name: "PCP" }).click();
   await page.getByRole("button", { name: "Nova OP" }).click();
   const opd = page.locator("dialog[open]");
-  await opd.getByLabel("Peça").selectOption(pecaId);
-  await opd.getByLabel("Bandejas").fill("1");
+  await opd.getByLabel("Peça", { exact: true }).selectOption(pecaId);
+  await opd.getByLabel("Peças boas a produzir").fill("38");
   await opd.getByRole("button", { name: "Emitir OP" }).click();
   await expect(page.locator("h1")).toContainText("OP-0001");
   const load = page.locator("section", { has: page.getByRole("heading", { name: /Carregar na máquina/ }) });
   await expect(load.getByRole("row", { name: /PLA Azul 1 kg/ })).toContainText("470");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/12-op.png`, fullPage: true });
 
-  // o operador aponta a bandeja da OP (vem preenchida pela ficha): 38 boas de 42
-  await page.getByRole("button", { name: "Apontar bandeja desta OP" }).click();
+  // o operador inicia a bandeja da OP (vem preenchida pela ficha) e finaliza: 38 boas de 42
+  await page.getByRole("button", { name: "Iniciar bandeja desta OP" }).click();
   const band = page.locator("dialog[open]");
+  await band.getByLabel("Peças nesta bandeja").fill("42");
   await expect(band.getByLabel("Gramas do filamento 1")).toHaveValue("470");
-  await band.getByLabel("Peças na bandeja").fill("42");
-  await band.getByLabel("Saíram boas").fill("38");
-  await band.getByLabel("Horas").fill("49");
+  await expect(band.getByLabel("Tempo previsto (horas)")).toHaveValue("49");
   await band.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
-  await band.getByRole("button", { name: "Lançar bandeja" }).click();
-  // última bandeja da OP: ela conclui sozinha e a folha mostra a bandeja lançada
+  await band.getByRole("button", { name: "Iniciar impressão" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.goto("/app/producao/apontamentos");
+  const maq = page.getByRole("region", { name: "Na máquina agora" });
+  await expect(maq).toContainText("A1 #1");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/12b-na-maquina.png`, fullPage: true });
+  await maq.getByRole("button", { name: "Finalizar" }).click();
+  const fin = page.locator("dialog[open]");
+  await fin.getByRole("radio", { name: /Parte falhou/ }).click();
+  await fin.getByLabel("Peças boas").fill("38");
+  await fin.getByLabel("Motivo").selectOption("Defeito de acabamento");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/12c-finalizar.png` });
+  await fin.getByRole("button", { name: "Finalizar bandeja" }).click();
+  await expect(maq).toContainText("livre");
+  // a OP chegou nas 38 boas: concluída
+  await page.getByRole("link", { name: "OP-0001" }).first().click();
   await expect(page.locator("h1")).toContainText("Concluída");
-  await page.keyboard.press("Escape");
   await expect(page.getByRole("row", { name: /38 de 42/ })).toBeVisible();
 
   await page.goto("/app/producao/apontamentos");
@@ -103,6 +115,12 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await expect(emb.locator(".alert.ok")).toBeVisible();
   await emb.getByRole("button", { name: "Fechar" }).click();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/13-producao.png`, fullPage: true });
+
+  // dashboard da produção
+  await page.goto("/app/producao/painel");
+  await expect(page.getByRole("region", { name: "Resumo" }).locator(".tile").first()).toContainText("38");
+  await expect(page.getByText("Defeito de acabamento").first()).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/15-dashboard-producao.png`, fullPage: true });
 
   await page.locator(".side").getByRole("link", { name: "Painel" }).click();
   const prod = page.locator("section.card", { has: page.getByRole("heading", { name: "Produção", exact: true }) });

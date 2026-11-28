@@ -327,7 +327,15 @@ async function moveIn(tx: Tx, ctx: TenantCtx, itemId: string, unitId: string, qt
 
 export async function recordPrint(actor: Actor, input: z.input<typeof printJobSchema>) {
   const d = parseOrThrow(printJobSchema, input);
-  return runAs(actor, "production.execute", async (tx, ctx) => {
+  return runAs(actor, "production.execute", (tx, ctx) => postPrintTx(tx, ctx, actor, d));
+}
+
+type ParsedPrint = z.output<typeof printJobSchema>;
+type Finish = { job: typeof printJobs.$inferSelect; outcome: "ok" | "parcial" | "falha"; failureReason: string | null };
+
+/** Lança a bandeja (nova, ou a que estava "imprimindo"): baixa filamento, dá entrada nas boas com o custo real. */
+async function postPrintTx(tx: Tx, ctx: TenantCtx, actor: Actor, d: ParsedPrint, fin?: Finish) {
+  {
     const [printer] = await tx.select().from(printers).where(eq(printers.id, d.printerId));
     if (!printer || printer.archivedAt) throw new DomainError("validation", "Impressora não encontrada.", { printerId: "Escolha a impressora." });
     const test = d.purpose === "teste";
@@ -351,15 +359,19 @@ export async function recordPrint(actor: Actor, input: z.input<typeof printJobSc
     const m = trayCost({ grams: "0", filamentUnitCost: 0n, hours: d.hours, hourly, good: d.good });
     const total = filamentCost + m.machine;
     const c = { filament: filamentCost, machine: m.machine, total, unit: d.good > 0 ? unitCostOf(total, BigInt(d.good) * 1000n) : null };
-    const number = await nextNumber(tx, ctx.orgId, "impressao");
-    const [job] = await tx.insert(printJobs).values({
-      orgId: ctx.orgId, number, purpose: d.purpose, testLabel: test ? d.testLabel : null, printerId: printer.id, itemId: it?.id ?? null,
+    const outcome = fin?.outcome ?? (d.good === 0 ? "falha" : d.good < d.planned ? "parcial" : "ok");
+    const vals = {
+      purpose: d.purpose, testLabel: test ? d.testLabel : null, printerId: printer.id, itemId: it?.id ?? null,
       filamentItemId: fil.id, unitId: d.unitId, printedOn: d.printedOn,
       hours: d.hours, grams: totalGrams, planned: d.planned, good: d.good, hourlyCost: microToString(hourly), filamentUnitCost: gramCost,
       filamentCost: toDecimalString(c.filament), machineCost: toDecimalString(c.machine), totalCost: toDecimalString(c.total),
-      unitCost: test || c.unit === null ? null : microToString(c.unit), notes: d.notes, createdBy: ctx.userId,
-      productionOrderId: test ? null : d.productionOrderId,
-    }).returning();
+      unitCost: test || c.unit === null ? null : microToString(c.unit), notes: d.notes,
+      productionOrderId: test ? null : d.productionOrderId, outcome, failureReason: fin?.failureReason ?? null,
+    };
+    const number = fin ? fin.job.number : await nextNumber(tx, ctx.orgId, "impressao");
+    const [job] = fin
+      ? await tx.update(printJobs).set({ ...vals, status: "lancado", finishedAt: new Date() }).where(eq(printJobs.id, fin.job.id)).returning()
+      : await tx.insert(printJobs).values({ orgId: ctx.orgId, number, createdBy: ctx.userId, finishedAt: new Date(), ...vals }).returning();
     if (!test && d.productionOrderId) {
       const [op] = await tx.select().from(productionOrders).where(eq(productionOrders.id, d.productionOrderId));
       if (!op || op.status === "cancelada" || op.itemId !== it.id) throw new DomainError("validation", "Esta bandeja não é da peça da OP (ou a OP foi cancelada).", { itemId: "Peça diferente da OP." });
@@ -373,10 +385,111 @@ export async function recordPrint(actor: Actor, input: z.input<typeof printJobSc
       await moveOut(tx, ctx, u.fil.id, d.unitId, u.grams, u.fil.unit, label, "impressao", job.id, u.unitCost);
     }
     if (!test && d.good > 0) await moveIn(tx, ctx, it.id, d.unitId, String(d.good), it.unit, microToString(c.unit!), label, "impressao", job.id);
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_job.recorded", entityType: "print_job", entityId: job.id,
-      data: { number, purpose: d.purpose, item: it?.sku ?? d.testLabel, good: d.good, planned: d.planned, total: job.totalCost,
-        filaments: used.map((u) => ({ sku: u.fil.sku, grams: u.grams })) }, ip: actor.ip });
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: fin ? "print_job.finished" : "print_job.recorded", entityType: "print_job", entityId: job.id,
+      data: { number, purpose: d.purpose, item: it?.sku ?? d.testLabel, good: d.good, planned: d.planned, total: job.totalCost, outcome,
+        reason: fin?.failureReason ?? null, filaments: used.map((u) => ({ sku: u.fil.sku, grams: u.grams })) }, ip: actor.ip });
     return job;
+  }
+}
+
+// ---------------------------------------------------------------- bandeja em dois momentos: iniciar e finalizar
+
+export const FAILURE_REASONS = ["Descolou da mesa", "Bico entupiu", "Filamento acabou ou quebrou", "Deslocou camada", "Faltou energia",
+  "Erro da máquina", "Defeito de acabamento", "Outro"] as const;
+
+export const startSchema = z.object({
+  purpose: z.enum(["producao", "teste"]).default("producao"),
+  printerId: z.uuid("Escolha a impressora."),
+  itemId: z.union([z.literal(""), z.uuid()]).optional().transform((v) => v || null),
+  testLabel: z.string().trim().max(160).optional().transform((v) => v || null),
+  unitId: z.uuid("Escolha a unidade."),
+  planned: z.coerce.number().int("Peças inteiras.").min(1, "Quantas peças vão na bandeja?").max(500),
+  plannedHours: qtyStr("Tempo previsto"),
+  filaments: z.array(z.object({ itemId: z.uuid("Escolha o filamento."), grams: qtyStr("Gramas") })).min(1, "Informe o filamento previsto.").max(16),
+  productionOrderId: z.string().optional().transform((v) => v || null).pipe(z.uuid().nullable()),
+  notes: z.string().trim().max(300).optional().transform((v) => v || null),
+}).refine((d) => d.purpose === "teste" || d.itemId, { path: ["itemId"], message: "Escolha a peça." })
+  .refine((d) => d.purpose === "producao" || (d.testLabel && d.testLabel.length >= 2), { path: ["testLabel"], message: "Diga o que vai ser testado." });
+
+/** Coloca a bandeja na máquina: nada sai do estoque ainda; fica "imprimindo" até finalizar. Uma por impressora. */
+export async function startPrint(actor: Actor, input: z.input<typeof startSchema>) {
+  const d = parseOrThrow(startSchema, input);
+  return runAs(actor, "production.execute", async (tx, ctx) => {
+    const [printer] = await tx.select().from(printers).where(eq(printers.id, d.printerId)).for("update");
+    if (!printer || printer.archivedAt) throw new DomainError("validation", "Impressora não encontrada.", { printerId: "Escolha a impressora." });
+    const [busy] = await tx.select({ number: printJobs.number }).from(printJobs).where(and(eq(printJobs.printerId, printer.id), eq(printJobs.status, "imprimindo")));
+    if (busy) throw new DomainError("invalid_state", `${printer.name} já está imprimindo a bandeja #${busy.number}: finalize antes.`, { printerId: "Máquina ocupada." });
+    const test = d.purpose === "teste";
+    const [it] = d.itemId ? await tx.select().from(items).where(eq(items.id, d.itemId)) : [];
+    if (!test && (!it || !it.stockTracked || it.archivedAt)) throw new DomainError("validation", "Escolha uma peça com estoque.", { itemId: "Item inválido." });
+    for (const f of d.filaments) await assertFilament(tx, f.itemId);
+    if (!test && d.productionOrderId) {
+      const [op] = await tx.select().from(productionOrders).where(eq(productionOrders.id, d.productionOrderId));
+      if (!op || op.status === "cancelada" || op.status === "concluida" || op.itemId !== it.id)
+        throw new DomainError("validation", "Esta OP não está aberta para esta peça.", { itemId: "Peça diferente da OP." });
+    }
+    const grams = milliToString(d.filaments.reduce((a, f) => a + parseMilli(f.grams), 0n));
+    const number = await nextNumber(tx, ctx.orgId, "impressao");
+    const now = new Date();
+    const [job] = await tx.insert(printJobs).values({
+      orgId: ctx.orgId, number, status: "imprimindo", purpose: d.purpose, testLabel: test ? d.testLabel : null, printerId: printer.id,
+      itemId: it?.id ?? null, filamentItemId: d.filaments[0].itemId, unitId: d.unitId, printedOn: todayIn(ctx.timezone),
+      hours: d.plannedHours, grams, planned: d.planned, good: 0, hourlyCost: "0", filamentUnitCost: "0", filamentCost: "0", machineCost: "0", totalCost: "0",
+      notes: d.notes, createdBy: ctx.userId, productionOrderId: test ? null : d.productionOrderId,
+      startedAt: now, plannedHours: d.plannedHours, plannedGrams: grams, plan: { filaments: d.filaments },
+    }).returning();
+    if (!test && d.productionOrderId) await syncOpStatusTx(tx, d.productionOrderId);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_job.started", entityType: "print_job", entityId: job.id,
+      data: { number, printer: printer.name, item: it?.sku ?? d.testLabel, planned: d.planned, hours: d.plannedHours, grams }, ip: actor.ip });
+    return job;
+  });
+}
+
+export const finishSchema = z.object({
+  id: z.uuid(),
+  outcome: z.enum(["ok", "parcial", "falha"], "Diga como terminou."),
+  good: z.coerce.number().int("Peças inteiras.").min(0),
+  hours: qtyStr("Horas"),
+  filaments: z.array(z.object({ itemId: z.uuid("Escolha o filamento."), grams: qtyStr("Gramas") })).min(1, "Informe o filamento gasto.").max(16),
+  failureReason: z.string().trim().max(60).optional().transform((v) => v || null),
+  finishedOn: dateStr,
+  notes: z.string().trim().max(300).optional().transform((v) => v || null),
+});
+
+/** Tira a bandeja da máquina com o que aconteceu de verdade. */
+export async function finishPrint(actor: Actor, input: z.input<typeof finishSchema>) {
+  const f = parseOrThrow(finishSchema, input);
+  return runAs(actor, "production.execute", async (tx, ctx) => {
+    const [job] = await tx.select().from(printJobs).where(eq(printJobs.id, f.id)).for("update");
+    if (!job) throw new DomainError("not_found", "Bandeja não encontrada.");
+    if (job.status !== "imprimindo") throw new DomainError("invalid_state", "Esta bandeja já foi finalizada.");
+    const good = f.outcome === "falha" ? 0 : f.good;
+    if (f.outcome === "ok" && good !== job.planned) throw new DomainError("validation", `Deu certo = as ${job.planned} peças boas. Se alguma falhou, escolha "Parte falhou".`, { good: "Confira as boas." });
+    if (f.outcome === "parcial" && (good <= 0 || good >= job.planned)) throw new DomainError("validation", `Parte falhou: boas entre 1 e ${job.planned - 1}.`, { good: "Boas inválidas." });
+    if (f.outcome !== "ok" && !f.failureReason) throw new DomainError("validation", "Escolha o motivo da falha.", { failureReason: "Escolha o motivo." });
+    const d = parseOrThrow(printJobSchema, {
+      purpose: job.purpose as "producao", printerId: job.printerId, itemId: job.itemId ?? "", testLabel: job.testLabel ?? undefined, unitId: job.unitId,
+      printedOn: f.finishedOn, hours: f.hours, planned: job.planned, good, filaments: f.filaments,
+      notes: [job.notes, f.notes].filter(Boolean).join(" · ").slice(0, 300) || undefined, productionOrderId: job.productionOrderId ?? undefined,
+    });
+    return postPrintTx(tx, ctx, actor, d, { job, outcome: f.outcome, failureReason: f.outcome === "ok" ? null : f.failureReason });
+  });
+}
+
+/** Bandejas na máquina agora, com a previsão de término. */
+export async function runningPrints(actor: Actor) {
+  return runAs(actor, "production.read", async (tx) => {
+    const rows = await tx.select({ j: printJobs, sku: items.sku, name: items.name, printer: printers.name, opNumber: productionOrders.number })
+      .from(printJobs).leftJoin(items, eq(items.id, printJobs.itemId)).innerJoin(printers, eq(printers.id, printJobs.printerId))
+      .leftJoin(productionOrders, eq(productionOrders.id, printJobs.productionOrderId))
+      .where(eq(printJobs.status, "imprimindo")).orderBy(asc(printJobs.startedAt));
+    const now = Date.now();
+    return rows.map((r) => {
+      const total = Number(r.j.plannedHours ?? r.j.hours);
+      const elapsedH = r.j.startedAt ? Math.max(0, (now - r.j.startedAt.getTime()) / 3_600_000) : 0;
+      const endsAt = r.j.startedAt ? new Date(r.j.startedAt.getTime() + total * 3_600_000) : null;
+      return { ...r, endsAt, elapsedH, pct: total ? Math.min(100, (elapsedH / total) * 100) : 0, late: !!endsAt && endsAt.getTime() < now };
+    });
   });
 }
 
@@ -385,6 +498,12 @@ export async function cancelPrint(actor: Actor, id: string, reason: string) {
   return runAs(actor, "production.plan", async (tx, ctx) => {
     const [j] = await tx.select().from(printJobs).where(eq(printJobs.id, id)).for("update");
     if (!j) throw new DomainError("not_found", "Apontamento não encontrado.");
+    if (j.status === "imprimindo") {   // nem chegou a imprimir (ou foi lançada por engano): não mexe no estoque
+      const [saved] = await tx.update(printJobs).set({ status: "cancelado", canceledAt: new Date(), canceledBy: ctx.userId, cancelReason: r }).where(eq(printJobs.id, j.id)).returning();
+      if (j.productionOrderId) await syncOpStatusTx(tx, j.productionOrderId);
+      await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "print_job.canceled", entityType: "print_job", entityId: j.id, data: { reason: r, running: true }, ip: actor.ip });
+      return saved;
+    }
     if (j.status !== "lancado") throw new DomainError("invalid_state", "Apontamento já cancelado.");
     const [it] = j.itemId ? await tx.select().from(items).where(eq(items.id, j.itemId)) : [];
     const label = `Cancelamento da impressão #${j.number}: ${r}`.slice(0, 300);
@@ -497,7 +616,7 @@ export async function productionOverview(actor: Actor) {
     const prints = await tx.select({ j: printJobs, sku: items.sku, name: items.name, printer: printers.name, opNumber: productionOrders.number })
       .from(printJobs).leftJoin(items, eq(items.id, printJobs.itemId)).innerJoin(printers, eq(printers.id, printJobs.printerId))
       .leftJoin(productionOrders, eq(productionOrders.id, printJobs.productionOrderId))
-      .orderBy(desc(printJobs.number)).limit(30);
+      .where(sql`${printJobs.status} <> 'imprimindo'`).orderBy(desc(printJobs.number)).limit(30);
     const packs = await tx.select({ j: packJobs, sku: items.sku, name: items.name })
       .from(packJobs).innerJoin(items, eq(items.id, packJobs.outputItemId)).orderBy(desc(packJobs.number)).limit(20);
     const [m] = await tx.execute(sql`
