@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cancelPackAction, cancelPrintAction, finishPrintAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
+import { adjustPrintAction, cancelPackAction, cancelPrintAction, finishPrintAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { unitCostLabel } from "@/server/lib/cost";
@@ -8,7 +8,7 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { formatOp, listProductionOrders } from "@/server/modules/production/op";
 import { FAILURE_REASONS, getParams, productionFormOptions, productionOverview, runningPrints } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
-import { CancelJobDialog, FinishDialog, PackDialog, PrintDialog } from "../forms";
+import { AdjustDialog, CancelJobDialog, FinishDialog, PackDialog, PrintDialog } from "../forms";
 import { ProdTabs } from "../tabs";
 
 export const metadata = { title: "Produção · Apontamentos" };
@@ -113,7 +113,14 @@ export default async function Page() {
                 <td className="num money">{formatBRL(parseMoney(j.totalCost))}<span className="sub">filamento {formatBRL(parseMoney(j.filamentCost))} · máquina {formatBRL(parseMoney(j.machineCost))}</span></td>
                 <td className="num money">{j.purpose === "teste" ? <span className="sub">desenvolvimento</span> : j.unitCost ? unitCostLabel(j.unitCost, "un") : "—"}</td>
                 {planP && <td>{j.status === "lancado" && <details className="row-menu"><summary aria-label={`Mais ações: bandeja ${j.number}`}>⋯</summary>
-                  <div className="menu-pop"><CancelJobDialog action={cancelPrintAction} id={j.id} what="bandeja"
+                  <div className="menu-pop"><AdjustDialog action={adjustPrintAction} reasons={FAILURE_REASONS} today={ov.today}
+                    printers={opt.printers} units={opt.units} filaments={opt.filaments}
+                    job={{ id: j.id, number: j.number, title: j.purpose === "teste" ? `Teste · ${j.testLabel}` : (name ?? sku ?? "Peça").replace(/^Guardião \d+ · /, ""),
+                      purpose: j.purpose as "producao" | "teste", printerId: j.printerId, unitId: j.unitId, printedOn: j.printedOn, planned: j.planned, good: j.good, hours: j.hours,
+                      notes: j.notes, failureReason: j.failureReason,
+                      fils: filaments.length ? filaments.map((f) => ({ itemId: f.itemId, grams: f.grams })) : [{ itemId: j.filamentItemId, grams: j.grams }] }} />
+                    {can(t, "audit.read") && <Link className="btn btn-ghost btn-sm" href={`/app/auditoria?registro=${j.id}`}>Histórico</Link>}
+                    <CancelJobDialog action={cancelPrintAction} id={j.id} what="bandeja"
                     warn="Cancelar devolve o filamento ao estoque (e tira as peças, se era produção)." /></div></details>}</td>}
               </tr>))}</tbody>
           </table></div>

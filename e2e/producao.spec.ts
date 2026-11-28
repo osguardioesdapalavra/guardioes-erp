@@ -102,6 +102,22 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await expect(page.locator("h1")).toContainText("Concluída");
   await expect(page.getByRole("row", { name: /38 de 42/ })).toBeVisible();
 
+  // ajustar a bandeja sem cancelar: fica na auditoria com o antes → depois
+  await page.goto("/app/producao/apontamentos");
+  await page.locator("details.row-menu summary").first().click();
+  await page.getByRole("button", { name: "Ajustar" }).click();
+  const aj = page.locator("dialog[open]");
+  await aj.getByLabel("Horas").fill("50");
+  await aj.getByLabel("Motivo do ajuste").fill("a máquina marcou 50 h");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/12d-ajustar.png` });
+  await aj.getByRole("button", { name: "Salvar ajuste" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(page.getByText("50 h ·")).toBeVisible();
+  await page.goto("/app/auditoria?area=producao");
+  await expect(page.getByText("Ajustou bandeja").first()).toBeVisible();
+  await expect(page.getByText("a máquina marcou 50 h")).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/16-auditoria.png`, fullPage: true });
+
   await page.goto("/app/producao/apontamentos");
   await expect(page.getByRole("link", { name: "OP-0001" }).first()).toBeVisible();
 

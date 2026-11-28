@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ActionForm, Field, Submit } from "@/app/ui/forms";
+import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
 import type { FormState } from "@/server/web/form";
 
@@ -344,6 +344,73 @@ function FinishForm({ action, job, filaments, reasons, today, onDone }: {
       <p className="muted small">{outcome === "falha" ? "O filamento sai do estoque e o custo vai para Perdas de produção do mês. Nenhuma peça entra no estoque."
         : "O filamento sai do estoque e as peças boas entram com o custo real da bandeja."}</p>
       <div><Submit pendingText="Salvando…">Finalizar bandeja</Submit></div>
+    </ActionForm>
+  );
+}
+
+// ------------------------------------------------------------------ ajustar bandeja já lançada
+
+type AdjustJob = { id: string; number: number; title: string; purpose: "producao" | "teste"; printerId: string; unitId: string; printedOn: string;
+  planned: number; good: number; hours: string; notes: string | null; failureReason: string | null; fils: { itemId: string; grams: string }[] };
+
+export function AdjustDialog({ action, job, printers, units, filaments, reasons, today }: {
+  action: Act; job: AdjustJob; printers: { id: string; name: string }[]; units: { id: string; name: string }[];
+  filaments: { id: string; name: string }[]; reasons: readonly string[]; today: string;
+}) {
+  return (
+    <Modal trigger="Ajustar" triggerClass="btn btn-ghost btn-sm" title={`Ajustar bandeja #${job.number} · ${job.title}`} size="md">
+      {(close) => <AdjustForm action={action} job={job} printers={printers} units={units} filaments={filaments} reasons={reasons} today={today} onDone={close} />}
+    </Modal>
+  );
+}
+
+function AdjustForm({ action, job, printers, units, filaments, reasons, today, onDone }: Parameters<typeof AdjustDialog>[0] & { onDone: () => void }) {
+  const r2 = (x: string) => String(Math.round(Number(x) * 100) / 100).replace(".", ",");
+  const [planned, setPlanned] = useState(String(job.planned));
+  const [good, setGood] = useState(String(job.good));
+  const [fils, setFils] = useState(job.fils.map((f) => ({ itemId: f.itemId, grams: r2(f.grams) })));
+  const lost = (Number(planned) || 0) - (Number(good) || 0);
+  const total = fils.reduce((a, f) => a + (Number(f.grams.replace(",", ".")) || 0), 0);
+  return (
+    <ActionForm action={action} onOk={onDone}>
+      <input type="hidden" name="id" value={job.id} />
+      <p className="muted small" style={{ marginTop: 0 }}>Corrija o que foi lançado errado. O estoque e o custo são refeitos com os números novos (mesma bandeja #{job.number})
+        e a Auditoria guarda quem ajustou, quando, o motivo e o antes → depois.</p>
+      <div className="grid grid-3">
+        <SelectField name="printerId" label="Máquina" options={printers.map((p) => ({ value: p.id, label: p.name }))} defaultValue={job.printerId} />
+        <SelectField name="unitId" label="Unidade" options={units.map((u) => ({ value: u.id, label: u.name }))} defaultValue={job.unitId} />
+        <Field name="printedOn" label="Data" type="date" defaultValue={job.printedOn} max={today} required />
+      </div>
+      <div className="grid grid-3">
+        <Field name="planned" label="Peças na bandeja" inputMode="numeric" value={planned} onChange={(e) => setPlanned(e.target.value)} required />
+        <Field name="good" label={job.purpose === "teste" ? "Deram certo" : "Saíram boas"} inputMode="numeric" value={good} onChange={(e) => setGood(e.target.value)} required />
+        <Field name="hours" label="Horas" inputMode="decimal" defaultValue={r2(job.hours)} required />
+      </div>
+      {job.purpose === "producao" && lost > 0 && (
+        <div className="field"><label htmlFor={`afr-${job.id}`}>Motivo das peças perdidas</label>
+          <select id={`afr-${job.id}`} name="failureReason" required defaultValue={job.failureReason ?? ""}><option value="" disabled>Escolha…</option>
+            {reasons.map((r) => <option key={r} value={r}>{r}</option>)}</select></div>
+      )}
+      <fieldset className="field" style={{ border: 0, padding: 0, margin: "0 0 12px" }}>
+        <legend style={{ fontWeight: 600, marginBottom: 6 }}>Filamento gasto</legend>
+        {fils.map((f, i) => (
+          <div key={i} className="row" style={{ gap: 8, marginBottom: 6, flexWrap: "nowrap" }}>
+            <select name="filItem" value={f.itemId} aria-label={`Filamento ${i + 1}`} style={{ flex: 1, minWidth: 0 }}
+              onChange={(e) => setFils(fils.map((x, k) => (k === i ? { ...x, itemId: e.target.value } : x)))}>
+              {filaments.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+            <input name="filGrams" inputMode="decimal" value={f.grams} aria-label={`Gramas do filamento ${i + 1}`} style={{ width: 100 }} required
+              onChange={(e) => setFils(fils.map((x, k) => (k === i ? { ...x, grams: e.target.value } : x)))} />
+            {fils.length > 1 && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Tirar filamento ${i + 1}`}
+              onClick={() => setFils(fils.filter((_, k) => k !== i))}>×</button>}
+          </div>))}
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <span className="muted small">Total: {total.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} g</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFils([...fils, { itemId: filaments[0]?.id ?? "", grams: "" }])}>+ filamento</button>
+        </div>
+      </fieldset>
+      <Field name="notes" label="Observação da bandeja (opcional)" maxLength={300} defaultValue={job.notes ?? ""} />
+      <Field name="reason" label="Motivo do ajuste" maxLength={200} required placeholder="ex.: lancei as gramas da A1, era na U1" />
+      <div><Submit pendingText="Ajustando…">Salvar ajuste</Submit></div>
     </ActionForm>
   );
 }

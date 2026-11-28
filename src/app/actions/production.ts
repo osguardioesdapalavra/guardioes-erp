@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createProductionOrder, setProductionOrderStatus } from "@/server/modules/production/op";
 import {
-  deleteProfile, finishPrint, startPrint,
+  adjustPrint, deleteProfile, finishPrint, startPrint,
   cancelPack, cancelPrint, createPrinter, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
 } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
@@ -30,6 +30,18 @@ export async function recordPrintAction(_: FormState, f: FormData): Promise<Form
     });
     return done(j.purpose === "teste" ? `Teste #${j.number} lançado: ${Number(j.grams).toLocaleString("pt-BR")} g de filamento como desenvolvimento.`
       : `Bandeja #${j.number} lançada: ${j.good} peça(s) boa(s) no estoque.`, "/app/estoque");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function adjustPrintAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const j = await adjustPrint(await actorOf(), {
+      id: str(f, "id"), reason: str(f, "reason"), failureReason: str(f, "failureReason"),
+      printerId: str(f, "printerId"), unitId: str(f, "unitId"), printedOn: str(f, "printedOn"),
+      hours: str(f, "hours"), planned: str(f, "planned"), good: str(f, "good"), notes: str(f, "notes"),
+      filaments: f.getAll("filItem").map((itemId, i) => ({ itemId: String(itemId), grams: String(f.getAll("filGrams")[i] ?? "") })),
+    });
+    return done(`Bandeja #${j.number} ajustada. O antes e o depois ficaram na Auditoria.`, "/app/estoque");
   } catch (e) { return toFormState(e); }
 }
 

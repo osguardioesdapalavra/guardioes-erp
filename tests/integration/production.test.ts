@@ -9,7 +9,9 @@ import {
 import { parseMicro } from "@/server/lib/cost";
 import { productionPlan } from "@/server/modules/production/plan";
 import { createProductionOrder, getProductionOrder, listProductionOrders, setProductionOrderStatus } from "@/server/modules/production/op";
-import { deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
+import { adjustPrint, deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
+import { listAudit } from "@/server/modules/audit/audit";
+import { runAs } from "@/server/modules/access/context";
 import { productionDashboard } from "@/server/modules/production/dashboard";
 import { monthResult } from "@/server/modules/insights/finance-insights";
 import { todayIn } from "@/server/lib/dates";
@@ -354,5 +356,49 @@ describe("iniciar e finalizar bandeja, OP por peças, perdas e dashboard", () =>
     const { cur } = await monthResult(o.actor);
     const loss = cur.fixedCats.find((c) => c.category.startsWith("Perdas de produção"));
     expect(loss && loss.v > 0n).toBe(true);
+  });
+});
+
+describe("ajustar bandeja já lançada", () => {
+  it("refaz estoque e custo na mesma bandeja e grava o antes → depois na auditoria", async () => {
+    const o = await setup();
+    const today = todayIn("America/Sao_Paulo");
+    const item = o.id("ORI-04-SANSAO");
+    const u1 = await createPrinter(o.actor, { name: "Snapmaker U1", model: "U1", unitId: o.unit, purchasePrice: "11.146,40", lifeHours: 6000, powerWatts: 250 });
+    const bege = await createItem(o.actor, { sku: "PLA-BEGE", name: "PLA bege", kind: "materia_prima", unit: "g" });
+    await moveStock(o.actor, { itemId: bege!.id, unitId: o.unit, kind: "entrada", qty: "500", unitCost: "0.15", reason: "Compra" });
+    // lançou na U1 com os números da A1
+    const j = await recordPrint(o.actor, { printerId: u1!.id, itemId: item, unitId: o.unit, printedOn: today, hours: "13.58", planned: 9, good: 9,
+      filaments: [{ itemId: o.pla, grams: "181" }] });
+    expect(await onHand(o.actor, o.pla)).toBe(819);
+    await expect(adjustPrint(o.actor, { id: j.id, reason: "x", printerId: u1!.id, unitId: o.unit, printedOn: today, hours: "12", planned: 9, good: 9,
+      filaments: [{ itemId: o.pla, grams: "100" }] })).rejects.toMatchObject({ code: "validation" });   // motivo obrigatório
+    await expect(adjustPrint(o.actor, { id: j.id, reason: "teste", printerId: u1!.id, unitId: o.unit, printedOn: today, hours: "12", planned: 9, good: 8,
+      filaments: [{ itemId: o.pla, grams: "100" }] })).rejects.toMatchObject({ code: "validation" });   // perdeu peça: precisa do motivo
+    const adj = await adjustPrint(o.actor, { id: j.id, reason: "lancei as gramas da A1", printerId: u1!.id, unitId: o.unit, printedOn: today, hours: "12",
+      planned: 9, good: 8, failureReason: "Defeito de acabamento", filaments: [{ itemId: o.pla, grams: "100" }, { itemId: bege!.id, grams: "27.51" }] });
+    expect(adj).toMatchObject({ id: j.id, number: j.number, status: "lancado", good: 8, hours: "12.000", grams: "127.510", outcome: "parcial" });
+    expect(await onHand(o.actor, o.pla)).toBe(900);
+    expect(await onHand(o.actor, bege!.id)).toBeCloseTo(472.49, 2);
+    expect(await onHand(o.actor, item)).toBe(8);
+    expect(Number(adj.totalCost)).toBeLessThan(Number(j.totalCost));
+
+    const log = await runAs(o.actor, "audit.read", (tx) => listAudit(tx, { entityId: j.id, actorUserId: o.actor.userId }));
+    const a = log.rows.find((r) => r.action === "print_job.adjusted")!;
+    expect(a.data.motivo).toBe("lancei as gramas da A1");
+    const m = a.data.mudancas as Record<string, { antes: unknown; depois: unknown }>;
+    expect(m.boas).toEqual({ antes: 9, depois: 8 });
+    expect(m.horas).toEqual({ antes: 13.58, depois: 12 });
+    expect(m.filamento.depois).toEqual(["PLA bege: 27.51 g", "PLA preto: 100 g"]);
+    expect(m.maquina).toBeUndefined();   // não mudou
+    expect(log.rows.map((r) => r.action)).toEqual(["print_job.adjusted", "print_job.recorded"]);
+    const prod = await runAs(o.actor, "audit.read", (tx) => listAudit(tx, { entityTypes: ["print_job"], from: today, to: today }));
+    expect(prod.rows).toHaveLength(2);
+
+    // bandeja cancelada não se ajusta
+    await cancelPrint(o.actor, j.id, "teste de cancelamento");
+    expect(await onHand(o.actor, o.pla)).toBe(1000);
+    await expect(adjustPrint(o.actor, { id: j.id, reason: "depois", printerId: u1!.id, unitId: o.unit, printedOn: today, hours: "12", planned: 9, good: 9,
+      filaments: [{ itemId: o.pla, grams: "100" }] })).rejects.toMatchObject({ code: "invalid_state" });
   });
 });
