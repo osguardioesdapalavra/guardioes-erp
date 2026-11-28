@@ -514,3 +514,5 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .struck { text-decoration: line-through; color: var(--text-2); }
 .use-alt { color: #9a6200 !important; font-weight: 800; }
 .op-chip { display: inline-block; margin: 0 6px 4px 0; padding: 4px 10px; border-radius: 99px; background: var(--tile-warn); font-weight: 800; font-size: 12.5px; text-decoration: none; color: var(--navy); }
+form.inline { display: inline; }
+.amount-neg { color: var(--danger); }

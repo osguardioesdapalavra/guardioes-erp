@@ -9,6 +9,7 @@ import {
 
 export const erp = pgSchema("erp");
 const citext = customType<{ data: string }>({ dataType: () => "citext" });
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
 export const taxRegime = erp.enum("tax_regime",
@@ -323,6 +324,9 @@ export const orders = erp.table("orders", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
   priceDetail: jsonb("price_detail").$type<Record<string, unknown>>(),
   paymentDueOn: date("payment_due_on"),
+  couponCode: text("coupon_code"),
+  partnerId: uuid("partner_id"),
+  refundedAt: ts("refunded_at"),
 });
 
 export const orderItems = erp.table("order_items", {
@@ -656,6 +660,7 @@ export const finEntries = erp.table("fin_entries", {
   paymentMethod: text("payment_method"),
   paymentDetail: text("payment_detail"),
   transferId: uuid("transfer_id"),
+  partnerPayoutId: uuid("partner_payout_id"),
 });
 
 export const consignmentPoints = erp.table("consignment_points", {
@@ -720,3 +725,165 @@ export const printJobFilaments = erp.table("print_job_filaments", {
 }, (t) => [primaryKey({ columns: [t.orgId, t.jobId, t.filamentItemId] })]);
 
 Object.assign(tables, { print_job_filaments: printJobFilaments });
+
+// ------------------------------------------------------------------ influenciadores (0020)
+export const partners = erp.table("partners", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  externalId: text("external_id"),
+  name: text("name").notNull(),
+  instagram: text("instagram"),
+  whatsapp: text("whatsapp"),
+  email: citext("email"),
+  pixKey: text("pix_key"),
+  city: text("city"),
+  notes: text("notes"),
+  model: text("model").notNull().default("comissao"),
+  discountPct: numeric("discount_pct", { precision: 5, scale: 2 }).notNull().default("10"),
+  commissionPct: numeric("commission_pct", { precision: 5, scale: 2 }).notNull().default("10"),
+  couponCode: text("coupon_code"),
+  oldCoupons: text("old_coupons").array().notNull().default(sql`'{}'`),
+  active: boolean("active").notNull().default(true),
+  taxDoc: text("tax_doc"),
+  taxId: text("tax_id"),
+  legalName: text("legal_name"),
+  siteCreatedAt: ts("site_created_at"),
+  syncedAt: ts("synced_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const coupons = erp.table("coupons", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  code: text("code").notNull(),
+  kind: text("kind").notNull(),
+  value: numeric("value", { precision: 10, scale: 2 }).notNull().default("0"),
+  includesFreight: boolean("includes_freight").notNull().default(false),
+  kits: text("kits").array().notNull().default(sql`'{}'`),
+  combinable: boolean("combinable").notNull().default(true),
+  totalLimit: integer("total_limit"),
+  perCustomer: text("per_customer"),
+  startsAt: ts("starts_at"),
+  endsAt: ts("ends_at"),
+  minAmount: numeric("min_amount", { precision: 10, scale: 2 }),
+  maxDiscount: numeric("max_discount", { precision: 10, scale: 2 }),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+  partnerId: uuid("partner_id"),
+  syncedAt: ts("synced_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const partnerSettings = erp.table("partner_settings", {
+  orgId: uuid("org_id").primaryKey(),
+  minPayout: numeric("min_payout", { precision: 10, scale: 2 }).notNull().default("20"),
+  releaseDays: smallint("release_days").notNull().default(7),
+  payDay: smallint("pay_day").notNull().default(10),
+  rpaInssPct: numeric("rpa_inss_pct", { precision: 5, scale: 2 }).notNull().default("0"),
+  rpaIrrfPct: numeric("rpa_irrf_pct", { precision: 5, scale: 2 }).notNull().default("0"),
+  rpaIssPct: numeric("rpa_iss_pct", { precision: 5, scale: 2 }).notNull().default("0"),
+  roiDaysFeed: smallint("roi_days_feed").notNull().default(7),
+  roiDaysStories: smallint("roi_days_stories").notNull().default(2),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const partnerPayouts = erp.table("partner_payouts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  number: integer("number").notNull(),
+  partnerId: uuid("partner_id").notNull(),
+  refMonth: date("ref_month").notNull(),
+  dueOn: date("due_on").notNull(),
+  commissionAmount: numeric("commission_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  contentsAmount: numeric("contents_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  adjustmentsAmount: numeric("adjustments_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+  gross: numeric("gross", { precision: 12, scale: 2 }).notNull(),
+  inss: numeric("inss", { precision: 12, scale: 2 }).notNull().default("0"),
+  irrf: numeric("irrf", { precision: 12, scale: 2 }).notNull().default("0"),
+  iss: numeric("iss", { precision: 12, scale: 2 }).notNull().default("0"),
+  net: numeric("net", { precision: 12, scale: 2 }).notNull(),
+  taxDoc: text("tax_doc"),
+  docNumber: text("doc_number"),
+  status: text("status").notNull().default("aberto"),
+  paidOn: date("paid_on"),
+  notes: text("notes"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const partnerCommissions = erp.table("partner_commissions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  partnerId: uuid("partner_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  couponCode: text("coupon_code"),
+  base: numeric("base", { precision: 12, scale: 2 }).notNull(),
+  pct: numeric("pct", { precision: 5, scale: 2 }).notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  paidAt: ts("paid_at").notNull(),
+  releasesOn: date("releases_on").notNull(),
+  status: text("status").notNull().default("ativa"),
+  canceledAt: ts("canceled_at"),
+  cancelReason: text("cancel_reason"),
+  payoutId: uuid("payout_id"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const partnerContents = erp.table("partner_contents", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  partnerId: uuid("partner_id").notNull(),
+  externalId: text("external_id"),
+  kind: text("kind").notNull(),
+  contentDate: date("content_date").notNull(),
+  value: numeric("value", { precision: 12, scale: 2 }).notNull().default("0"),
+  link: text("link"),
+  notes: text("notes"),
+  status: text("status").notNull(),
+  deliveredOn: date("delivered_on"),
+  paidOnSite: boolean("paid_on_site").notNull().default(false),
+  reach: integer("reach"),
+  views: integer("views"),
+  payoutId: uuid("payout_id"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const partnerAdjustments = erp.table("partner_adjustments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  partnerId: uuid("partner_id").notNull(),
+  kind: text("kind").notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  adjDate: date("adj_date").notNull(),
+  description: text("description").notNull(),
+  commissionId: uuid("commission_id"),
+  contentId: uuid("content_id"),
+  externalId: text("external_id"),
+  payoutId: uuid("payout_id"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const attachments = erp.table("attachments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  entityType: text("entity_type").notNull(),
+  entityId: uuid("entity_id").notNull(),
+  kind: text("kind").notNull(),
+  fileName: text("file_name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  sha256: text("sha256").notNull(),
+  data: bytea("data").notNull(),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+Object.assign(tables, {
+  partners, coupons, partner_settings: partnerSettings, partner_payouts: partnerPayouts, partner_commissions: partnerCommissions,
+  partner_contents: partnerContents, partner_adjustments: partnerAdjustments, attachments,
+});

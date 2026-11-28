@@ -25,7 +25,7 @@ import { parseOrThrow } from "@/server/modules/identity/identity";
 
 export const RECEIVE_CATEGORIES = ["Vendas", "Vendas consignado", "Outras receitas", "Aporte do sócio"] as const;
 export const PAY_CATEGORIES = ["Compras de material", "Embalagem", "Frete e envio", "Tarifas de venda", "Marketing e anúncios",
-  "Ferramentas e sistemas", "Contador", "Impostos", "Equipamentos", "Retirada do sócio", "Outras despesas"] as const;
+  "Comissões de influenciadores", "Marketing · influenciadores", "Ferramentas e sistemas", "Contador", "Impostos", "Equipamentos", "Retirada do sócio", "Outras despesas"] as const;
 /** Como foi pago/recebido (fica gravado na baixa). */
 export const PAYMENT_FORMS = ["Pix", "Boleto", "Cartão de crédito", "Cartão de débito", "Transferência", "Dinheiro", "Débito automático", "Outro"] as const;
 export const ACCOUNT_KINDS = { banco: "Banco", carteira: "Carteira digital", dinheiro: "Dinheiro", marketplace: "Marketplace" } as const;

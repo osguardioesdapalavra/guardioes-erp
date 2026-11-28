@@ -1,0 +1,134 @@
+import Link from "next/link";
+import { NoAccess } from "@/app/ui/no-access";
+import { can } from "@/server/modules/access/context";
+import { ddmm } from "@/server/lib/dates";
+import { formatBRL, parseMoney } from "@/server/lib/money";
+import { COMMISSION_STATE, CONTENT_KINDS, MODELS, monthLabel, partnerDetail, payAccounts } from "@/server/modules/marketing/partners";
+import { requireTenant } from "@/server/web/session";
+import { AdjustmentDialog, AttachDialog, CancelPayoutButton, DeleteAdjustmentButton, PayDialog, TaxForm } from "../forms";
+
+export const metadata = { title: "Influenciador" };
+const brl = (v: string) => formatBRL(parseMoney(v));
+const day = (d: string | Date) => (typeof d === "string" ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }));
+const STATE_BADGE: Record<string, string> = { a_liberar: "info", liberada: "ok", em_pagamento: "warn", paga: "ok", cancelada: "danger", estornada: "danger" };
+const PAYOUT_BADGE: Record<string, string> = { aberto: "warn", pago: "ok", cancelado: "danger" };
+const ADJ: Record<string, string> = { estorno: "Estorno", conteudo_cancelado: "Conteúdo cancelado", pago_site: "Pago pelo site", manual: "Ajuste" };
+const KIND: Record<string, string> = { nf: "NF", rpa: "RPA", comprovante: "Comprovante", outro: "Arquivo" };
+
+export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+  const t = await requireTenant();
+  if (!can(t, "sales.read")) return <NoAccess />;
+  const { id } = await params;
+  const actor = { userId: t.userId, orgId: t.orgId, ip: t.ip };
+  const d = await partnerDetail(actor, id);
+  const fin = can(t, "finance.manage");
+  const accounts = fin ? await payAccounts(actor) : [];
+  const p = d.partner;
+  const who = p.instagram ? `@${p.instagram}` : p.name;
+  const sum = (rows: { amount: string }[]) => rows.reduce((a, r) => a + parseMoney(r.amount), 0n);
+  const by = (s: string) => d.commissions.filter((c) => c.state === s);
+  return (
+    <>
+      <div className="crumbs"><Link href="/app/influenciadores">Influenciadores</Link> / {p.name}</div>
+      <div className="page-head">
+        <div><h1>{p.name} {!p.active && <span className="badge">pausado</span>}</h1>
+          <p>{p.instagram && <>@{p.instagram} · </>}cupom <b className="mono">{p.couponCode ?? "—"}</b> · {MODELS[p.model]} · {Number(p.discountPct)}% de desconto e {Number(p.commissionPct)}% de comissão{p.city ? ` · ${p.city}` : ""}</p></div>
+        {fin && <AdjustmentDialog partnerId={p.id} today={d.today} />}
+      </div>
+
+      <section className="tiles cols-4" aria-label="Resumo">
+        <div className="tile"><div className="label">A liberar</div><div className="value sm">{formatBRL(sum(by("a_liberar")))}</div><div className="hint">{by("a_liberar").length} venda(s)</div></div>
+        <div className="tile ok"><div className="label">Liberada</div><div className="value sm">{formatBRL(sum(by("liberada")))}</div><div className="hint">entra no próximo fechamento</div></div>
+        <div className="tile warn"><div className="label">Em pagamento</div><div className="value sm">{formatBRL(d.payouts.filter((x) => x.status === "aberto").reduce((a, x) => a + parseMoney(x.net), 0n))}</div><div className="hint">repasse aberto</div></div>
+        <div className="tile"><div className="label">Já pago</div><div className="value sm">{formatBRL(d.payouts.filter((x) => x.status === "pago").reduce((a, x) => a + parseMoney(x.net), 0n))}</div><div className="hint">{d.payouts.filter((x) => x.status === "pago").length} repasse(s)</div></div>
+      </section>
+
+      <section className="card" style={{ marginTop: 16 }}>
+        <div className="card-head"><h2>Repasses</h2><span className="muted small">vencimento todo dia 10 · o Pix sai pela tela ou pelo Financeiro</span></div>
+        {d.payouts.length === 0 ? <p className="muted">Nenhum repasse ainda. O primeiro sai no fechamento do mês em que houver pelo menos o valor mínimo liberado.</p> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Repasse</th><th className="num">Comissões</th><th className="num">Conteúdos</th><th className="num">Ajustes</th><th className="num">Retenções</th>
+              <th className="num">Pix</th><th>Vence</th><th>Situação</th><th>Documentos</th><th /></tr></thead>
+            <tbody>{d.payouts.map((x) => {
+              const ret = parseMoney(x.inss) + parseMoney(x.irrf) + parseMoney(x.iss);
+              return (
+                <tr key={x.id} className={x.status === "cancelado" ? "struck" : ""}>
+                  <td><b>#{x.number}</b><span className="sub">{monthLabel(x.refMonth.slice(0, 7))}</span></td>
+                  <td className="num">{brl(x.commissionAmount)}</td><td className="num">{brl(x.contentsAmount)}</td>
+                  <td className={`num ${parseMoney(x.adjustmentsAmount) < 0n ? "amount-neg" : ""}`}>{brl(x.adjustmentsAmount)}</td>
+                  <td className="num">{ret ? `−${formatBRL(ret)}` : "—"}</td><td className="num"><b>{brl(x.net)}</b></td>
+                  <td>{ddmm(x.dueOn)}{x.paidOn && <span className="sub">pago {ddmm(x.paidOn)}</span>}</td>
+                  <td><span className={`badge ${PAYOUT_BADGE[x.status]}`}>{x.status === "aberto" ? "A pagar" : x.status === "pago" ? "Pago" : "Cancelado"}</span></td>
+                  <td className="small">{x.files.length ? x.files.map((f) => <a key={f.id} href={`/api/v1/anexos/${f.id}`} target="_blank" rel="noopener" style={{ display: "block" }}>{KIND[f.kind]}{x.docNumber && f.kind !== "comprovante" ? ` ${x.docNumber}` : ""}</a>)
+                    : x.status === "pago" ? <span className="warn-text">falta {x.taxDoc === "rpa" ? "RPA" : "NF"}</span> : "—"}</td>
+                  <td className="nowrap">{fin && x.status === "aberto" && <PayDialog partnerId={p.id} accounts={accounts} today={d.today}
+                      payout={{ id: x.id, number: x.number, net: x.net, taxDoc: x.taxDoc, who, pix: p.pixKey }} />}
+                    {fin && x.status !== "cancelado" && <AttachDialog payoutId={x.id} partnerId={p.id} taxDoc={x.taxDoc} />}
+                    {fin && x.status === "aberto" && <CancelPayoutButton payoutId={x.id} partnerId={p.id} />}</td>
+                </tr>);
+            })}</tbody>
+          </table></div>
+        )}
+      </section>
+
+      <section className="card" style={{ marginTop: 16 }}>
+        <div className="card-head"><h2>Vendas com o cupom</h2><span className="muted small">comissão = {Number(p.commissionPct)}% sobre o produto com desconto, sem frete</span></div>
+        {d.commissions.length === 0 ? <p className="muted">Nenhuma venda com o cupom ainda.</p> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Pedido</th><th>Pago em</th><th>Kit</th><th className="num">Base</th><th className="num">%</th><th className="num">Comissão</th><th>Situação</th></tr></thead>
+            <tbody>{d.commissions.map((c) => (
+              <tr key={c.id} className={c.state === "cancelada" ? "struck" : ""}>
+                <td><Link href={`/app/pedidos/${c.orderId}`}>#{c.number}</Link><span className="sub mono">{c.couponCode}</span></td>
+                <td>{day(new Date(c.paidAt))}</td><td>{c.items ?? "—"}<span className="sub">{c.packs} pacotinho(s)</span></td>
+                <td className="num">{brl(c.base)}</td><td className="num">{Number(c.pct)}%</td><td className="num"><b>{brl(c.amount)}</b></td>
+                <td><span className={`badge ${STATE_BADGE[c.state]}`}>{COMMISSION_STATE[c.state]}</span>
+                  <span className="sub">{c.state === "a_liberar" ? `libera ${ddmm(c.releasesOn)}` : c.payoutNumber ? `repasse #${c.payoutNumber}` : c.cancelReason ?? ""}</span></td>
+              </tr>))}</tbody>
+          </table></div>
+        )}
+      </section>
+
+      <div className="grid-2-even" style={{ marginTop: 16 }}>
+        <section className="card">
+          <div className="card-head"><h2>Conteúdos</h2><span className="muted small">combinados no painel do site</span></div>
+          {d.contents.length === 0 ? <p className="muted">Nenhum conteúdo combinado.</p> : (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Conteúdo</th><th className="num">Valor</th><th>Situação</th></tr></thead>
+              <tbody>{d.contents.map((c) => (
+                <tr key={c.id} className={c.status === "cancelado" ? "struck" : ""}>
+                  <td>{CONTENT_KINDS[c.kind]} · {ddmm(c.contentDate)}{c.link && <a className="sub" href={c.link} target="_blank" rel="noopener noreferrer">ver publicação</a>}</td>
+                  <td className="num">{brl(c.value)}</td>
+                  <td>{c.paidOnSite ? <span className="badge ok">Pago pelo site</span> : c.payoutId ? <span className="badge ok">No repasse</span>
+                    : c.status === "entregue" ? <span className="badge warn">Entregue · a pagar</span> : c.status === "cancelado" ? <span className="badge danger">Cancelado</span>
+                    : <span className="badge info">Combinado</span>}</td>
+                </tr>))}</tbody>
+            </table></div>
+          )}
+        </section>
+        <section className="card">
+          <div className="card-head"><h2>Ajustes</h2><span className="muted small">entram no próximo repasse</span></div>
+          {d.adjustments.length === 0 ? <p className="muted">Nenhum ajuste.</p> : (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Ajuste</th><th className="num">Valor</th><th /></tr></thead>
+              <tbody>{d.adjustments.map((a) => (
+                <tr key={a.id}>
+                  <td>{ADJ[a.kind]} · {ddmm(a.adjDate)}<span className="sub">{a.description}</span></td>
+                  <td className={`num ${parseMoney(a.amount) < 0n ? "amount-neg" : ""}`}>{brl(a.amount)}<span className="sub">{a.payoutId ? "no repasse" : "pendente"}</span></td>
+                  <td>{fin && a.kind === "manual" && !a.payoutId && <DeleteAdjustmentButton id={a.id} partnerId={p.id} />}</td>
+                </tr>))}</tbody>
+            </table></div>
+          )}
+        </section>
+      </div>
+
+      {d.finance && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <div className="card-head"><h2>Pagamento e documento fiscal</h2><span className="muted small">só no ERP; o resto do cadastro vem do site</span></div>
+          <p className="small">Pix: <b className="mono">{p.pixKey ?? "não informado no site"}</b>{p.whatsapp && <> · WhatsApp {p.whatsapp}</>}{p.email && <> · {p.email}</>}</p>
+          {fin ? <TaxForm id={p.id} taxDoc={p.taxDoc} taxId={p.taxId} legalName={p.legalName} />
+            : <p className="small">Documento: {p.taxDoc === "rpa" ? "RPA" : p.taxDoc === "nf" ? "NF (MEI)" : "a definir"}</p>}
+        </section>
+      )}
+    </>
+  );
+}

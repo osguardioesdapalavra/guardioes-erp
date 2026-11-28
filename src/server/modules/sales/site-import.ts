@@ -16,6 +16,10 @@ import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import { logEvent, nextNumber, releaseAll } from "@/server/modules/sales/orders";
+import { housekeeping, importPartnersTx, partnerForCouponTx, syncCommissionsTx, type SiteCoupon, type SitePartner } from "@/server/modules/marketing/partners";
+
+const couponCode = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 30) || null;
+const siteUrl = (fn: string) => SITE_ORDERS_URL.replace(/pedidos(\/?)$/, `${fn}$1`);
 
 export const SITE_ORDERS_URL = process.env.SITE_PEDIDOS_URL || "https://osguardioesdapalavra.com.br/.netlify/functions/pedidos";
 const KIT_SKU: Record<string, string> = { k1: "KIT-1", k3: "KIT-3", k6: "KIT-6" };
@@ -27,7 +31,7 @@ export type SiteOrder = {
   preco?: number; precoTabela?: number; campanha?: string | null; black?: boolean;
   freteTabela?: number; freteBase?: number; frete?: number; total?: number;
   lote?: number | null; loteNome?: string | null; plaquinha?: boolean; fundador?: boolean;
-  cupom?: { codigo: string; rotulo?: string; descProduto?: number; descFrete?: number } | null;
+  cupom?: { codigo: string; rotulo?: string; descProduto?: number; descFrete?: number; parceiro?: string | null; comissaoPct?: number } | null;
   cliente?: { nome?: string; email?: string; whatsapp?: string };
   endereco?: { cep?: string; rua?: string; numero?: string; complemento?: string; bairro?: string; cidade?: string; uf?: string };
   pagamento?: { id?: number | string; metodo?: string; tipo?: string; parcelas?: number; valor?: number; liquido?: number | null; data?: string };
@@ -38,6 +42,8 @@ export type SitePayload = { pedidos: SiteOrder[]; modo?: string; kits?: Record<s
 export type ImportResult = {
   at: string; created: string[]; canceled: string[]; skipped: number; problems: string[];
   lotsCreated: string[]; paidOnSite: number;
+  /** influenciadores, cupons e comissões (fase 2 dos parceiros) */
+  partners?: { partners: number; coupons: number; contents: number; legacyPayments: number }; commissions?: number;
 };
 
 const reais = (v: unknown): Cents => parseMoney(Number(v ?? 0).toFixed(2));
@@ -90,6 +96,17 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
         const refunded = REFUNDED.has(String(p.mp_status));
 
         if (existing) {
+          const patch: Partial<typeof orders.$inferInsert> = {};
+          // estorno fica registrado mesmo depois de enviado (zera a comissão do influenciador)
+          if (refunded && !existing.refundedAt) patch.refundedAt = new Date();
+          if (p.cupom && !existing.couponCode) {
+            patch.couponCode = couponCode(p.cupom.codigo);
+            patch.partnerId = await partnerForCouponTx(tx, p.cupom);
+          } else if (p.cupom && !existing.partnerId) {
+            const pid = await partnerForCouponTx(tx, p.cupom);
+            if (pid) patch.partnerId = pid;
+          }
+          if (Object.keys(patch).length) await tx.update(orders).set({ ...patch, updatedAt: new Date() }).where(eq(orders.id, existing.id));
           // estorno depois de importado: cancela se ainda não foi separado/enviado
           if (refunded && ["pago", "em_producao"].includes(existing.status)) {
             await releaseAll(tx, ctx, existing.id);
@@ -131,10 +148,12 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
           paymentMethod: [p.pagamento?.metodo, p.pagamento?.tipo].filter(Boolean).join(" / ") || "mercado_pago",
           paymentRef: p.pagamento?.id !== undefined ? String(p.pagamento.id) : null, paidAt,
           externalRef: p.id, trackingCode: p.rastreio || null, notes, createdBy: ctx.userId, createdAt: new Date(p.criado || paidAt),
+          couponCode: p.cupom ? couponCode(p.cupom.codigo) : null, partnerId: p.cupom ? await partnerForCouponTx(tx, p.cupom) : null,
           priceDetail: {
             origem: "site", precoTabela: toDecimalString(e.precoTabela), preco: toDecimalString(e.preco), campanha: p.campanha ?? (p.black ? "black-friday-2026" : null),
             descontoCampanha: toDecimalString(e.precoTabela - e.preco), cupom: p.cupom ? { codigo: p.cupom.codigo, rotulo: p.cupom.rotulo ?? null,
-              descProduto: toDecimalString(e.descProduto), descFrete: toDecimalString(e.descFrete) } : null,
+              descProduto: toDecimalString(e.descProduto), descFrete: toDecimalString(e.descFrete),
+              parceiro: p.cupom.parceiro ?? null, comissaoPct: p.cupom.comissaoPct ?? null } : null,
             freteTabela: toDecimalString(e.freteTabela), freteBase: toDecimalString(e.freteBase), frete: toDecimalString(e.frete),
             freteSubsidiadoCampanha: toDecimalString(e.freteTabela - e.freteBase), total: toDecimalString(e.total),
             pagamento: p.pagamento ? { metodo: p.pagamento.metodo ?? null, tipo: p.pagamento.tipo ?? null, parcelas: p.pagamento.parcelas ?? null,
@@ -157,14 +176,50 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
   return res;
 }
 
+/** Influenciadores e cupons do painel do site (mesma senha). Tolerante: se falhar, os pedidos ainda são importados. */
+export async function fetchSitePartners(fetcher: typeof fetch = fetch): Promise<{ partners: SitePartner[]; coupons: SiteCoupon[] }> {
+  const secret = process.env.SITE_PEDIDOS_SENHA;
+  if (!secret) throw new DomainError("invalid_state", "Falta a variável SITE_PEDIDOS_SENHA na Netlify do ERP.");
+  const get = async (fn: string) => {
+    const r = await fetcher(siteUrl(fn), { headers: { "x-senha": secret }, cache: "no-store", signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new DomainError("invalid_state", `O site respondeu ${r.status} em ${fn}.`);
+    return r.json() as Promise<Record<string, unknown>>;
+  };
+  const [p, c] = await Promise.all([get("parceiros"), get("cupons")]);
+  if (!Array.isArray(p?.lista) || !Array.isArray(c?.cupons)) throw new DomainError("invalid_state", "Resposta de influenciadores/cupons em formato inesperado.");
+  // o token do link do influenciador nunca entra no ERP
+  const partners = (p.lista as SitePartner[]).map(({ token: _t, ...rest }) => { void _t; return rest as SitePartner; });
+  return { partners, coupons: c.cupons as SiteCoupon[] };
+}
+
 /** Busca no site, importa e guarda o resultado (para a tela mostrar quando foi a última vez). */
 export async function syncFromSite(actor: Actor, fetcher?: typeof fetch): Promise<ImportResult> {
   let result: ImportResult;
+  let partnerInfo: ImportResult["partners"];
+  const partnerProblems: string[] = [];
+  if (process.env.SITE_PEDIDOS_SENHA) {
+    try {
+      const d = await fetchSitePartners(fetcher);
+      const r = await runAs(actor, "sales.manage", (tx, ctx) => importPartnersTx(tx, ctx, d.partners, d.coupons));
+      partnerInfo = { partners: r.partners, coupons: r.coupons, contents: r.contents, legacyPayments: r.legacyPayments };
+      partnerProblems.push(...r.problems);
+    } catch (e) {
+      partnerProblems.push(`Influenciadores: ${e instanceof Error ? e.message : "erro"}`);
+    }
+  }
   try {
     result = await importSiteOrders(actor, await fetchSiteOrders(fetcher));
   } catch (e) {
     result = { at: new Date().toISOString(), created: [], canceled: [], skipped: 0, lotsCreated: [], paidOnSite: 0,
       problems: [e instanceof Error ? e.message : "erro"] };
+  }
+  result.problems.push(...partnerProblems);
+  if (partnerInfo) {
+    result.partners = partnerInfo;
+    try {
+      result.commissions = (await runAs(actor, "sales.manage", (tx, ctx) => syncCommissionsTx(tx, ctx))).created;
+      await housekeeping(actor);
+    } catch (e) { result.problems.push(`Comissões: ${e instanceof Error ? e.message : "erro"}`); }
   }
   await runAs(actor, "sales.manage", async (tx, ctx) => {
     await tx.insert(siteSync).values({ orgId: ctx.orgId, lastRunAt: new Date(), lastResult: result })

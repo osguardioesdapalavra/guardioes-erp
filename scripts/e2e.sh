@@ -8,6 +8,8 @@ set -a; [ -f .env.local ] && . ./.env.local; set +a
 PORT=${E2E_PORT:-3100}
 export DATABASE_URL="$TEST_DATABASE_URL" APP_URL="http://localhost:$PORT" MAIL_PROVIDER=file
 export MAIL_FILE=${MAIL_FILE:-/tmp/erp-e2e-mail.jsonl} E2E_BASE_URL="http://localhost:$PORT"
+# site falso (pedidos, influenciadores e cupons) para a importação do e2e
+export SITE_PEDIDOS_SENHA="e2e-senha-123" SITE_PEDIDOS_URL="http://localhost:3199/.netlify/functions/pedidos"
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-/opt/pw-browsers}
 rm -f "$MAIL_FILE"
 
@@ -22,7 +24,8 @@ start() { setsid npx next start -p "$PORT" > /tmp/erp-e2e-server.log 2>&1 & echo
   echo "servidor não subiu"; cat /tmp/erp-e2e-server.log; exit 1; }
 # mata o grupo de processos inteiro (npx + servidor do Next), não só o npx
 stop() { [ -f /tmp/erp-e2e.pid ] && kill -- -"$(cat /tmp/erp-e2e.pid)" 2>/dev/null || true; sleep 1; }
-trap stop EXIT
+node scripts/fake-site.mjs 3199 > /tmp/erp-e2e-site.log 2>&1 & FAKE=$!
+trap 'stop; kill $FAKE 2>/dev/null || true' EXIT
 
 if curl -sf "http://localhost:$PORT/api/health" >/dev/null; then echo "porta $PORT ocupada"; exit 1; fi
 start
@@ -31,6 +34,7 @@ npx playwright test e2e/compras.spec.ts
 npx playwright test e2e/producao.spec.ts
 npx playwright test e2e/ml.spec.ts
 npx playwright test e2e/financeiro.spec.ts
+npx playwright test e2e/influenciadores.spec.ts
 echo "↻ reiniciando o servidor para testar persistência…"
 stop; start
 npx playwright test e2e/persistencia.spec.ts
