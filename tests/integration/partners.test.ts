@@ -7,7 +7,7 @@ import {
 } from "@/server/modules/marketing/partners";
 import { getAttachment } from "@/server/modules/files/attachments";
 import { createLot, listOrders } from "@/server/modules/sales/orders";
-import { importSiteOrders, type SiteOrder, type SitePayload } from "@/server/modules/sales/site-import";
+import { fetchSitePartners, importSiteOrders, type SiteOrder, type SitePayload } from "@/server/modules/sales/site-import";
 import { listEntriesForPayout } from "./partners-helpers";
 import { runAs } from "@/server/modules/access/context";
 import { importPartnersTx } from "@/server/modules/marketing/partners";
@@ -170,5 +170,21 @@ describe("influenciadores: importação, comissão e repasse do dia 10", () => {
     expect(d.payouts[0]).toMatchObject({ commissionAmount: "0.00", adjustmentsAmount: "25.00", gross: "25.00", inss: "2.75", iss: "1.25", net: "21.00" });
     // mês corrente não fecha
     await expect(closeMonth(actor, new Date().toISOString().slice(0, 7))).rejects.toMatchObject({ code: "validation" });
+  });
+});
+
+describe("leitura dos influenciadores no site", () => {
+  it("usa parceiros?erp=1 (lista sem token) e ainda descarta um token, se vier", async () => {
+    process.env.SITE_PEDIDOS_SENHA ??= "teste";
+    const urls: string[] = [];
+    const fake = (async (u: string | URL | Request) => {
+      const url = String(u); urls.push(url);
+      const body = url.includes("parceiros") ? { regras: {}, lista: [{ ...maria, vendas: [{ pedido: "GP-1", pct: 15 }] }] } : { cupons: [] };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    const r = await fetchSitePartners(fake);
+    expect(urls.some((u) => /\/parceiros\?erp=1$/.test(u))).toBe(true);
+    expect(r.partners[0]).not.toHaveProperty("token");
+    expect(r.partners[0].nome).toBe(maria.nome);
   });
 });

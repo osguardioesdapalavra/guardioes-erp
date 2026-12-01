@@ -185,9 +185,10 @@ export async function fetchSitePartners(fetcher: typeof fetch = fetch): Promise<
     if (!r.ok) throw new DomainError("invalid_state", `O site respondeu ${r.status} em ${fn}.`);
     return r.json() as Promise<Record<string, unknown>>;
   };
-  const [p, c] = await Promise.all([get("parceiros"), get("cupons")]);
+  // ?erp=1: o site já devolve a lista sem o token do link do influenciador (01/12)
+  const [p, c] = await Promise.all([get("parceiros?erp=1"), get("cupons")]);
   if (!Array.isArray(p?.lista) || !Array.isArray(c?.cupons)) throw new DomainError("invalid_state", "Resposta de influenciadores/cupons em formato inesperado.");
-  // o token do link do influenciador nunca entra no ERP
+  // o token nunca entra no ERP (descartado de novo aqui, por garantia)
   const partners = (p.lista as SitePartner[]).map(({ token: _t, ...rest }) => { void _t; return rest as SitePartner; });
   return { partners, coupons: c.cupons as SiteCoupon[] };
 }
