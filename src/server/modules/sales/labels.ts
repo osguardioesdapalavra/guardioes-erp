@@ -348,3 +348,75 @@ export async function syncLabelStatuses(actor: Actor, fetcher: typeof fetch = fe
   }
   return out;
 }
+
+// ------------------------------------------------------------------ etiquetas em lote (dia com muitos pedidos)
+
+/** Pedidos separados sem etiqueta: destinatário conferido? embalagem sugerida? (a tela de lote cota todos de uma vez). */
+export async function labelBatch(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const { boxes, sender } = await settingsTx(tx);
+    const rows = await tx.select().from(orders).where(inArray(orders.status, ["pronto"])).orderBy(orders.paidAt, orders.number);
+    const ids = rows.map((r) => r.id);
+    const active = ids.length ? await tx.select({ orderId: shipments.orderId }).from(shipments).where(and(inArray(shipments.orderId, ids), eq(shipments.status, "gerada"))) : [];
+    const has = new Set(active.map((a) => a.orderId));
+    const out = [];
+    for (const o of rows.filter((r) => !has.has(r.id))) {
+      const r = recipientSchema.safeParse({ customerName: o.customerName, customerDoc: o.customerDoc ?? "", customerPhone: o.customerPhone ?? "",
+        ...o.shippingAddress, cep: o.shippingAddress.cep ?? "" });
+      const packs = await packsTx(tx, ctx.orgId, o.id);
+      const box = suggestBox(boxes, packs);
+      out.push({ id: o.id, number: o.number, customerName: o.customerName, customerPhone: o.customerPhone, place: [o.shippingAddress.cidade, o.shippingAddress.uf].filter(Boolean).join("/"),
+        packs, box, problem: !r.success ? r.error.issues[0]?.message ?? "Destinatário incompleto." : !box ? "Nenhuma embalagem cadastrada para essa quantidade: use a etiqueta do pedido (manual)." : null });
+    }
+    return { rows: out, senderOk: senderSchema.safeParse(sender).success };
+  });
+}
+
+/** Cota vários pedidos com o destinatário gravado e a embalagem sugerida. */
+export async function quoteBatch(actor: Actor, orderIds: string[], fetcher: typeof fetch = fetch) {
+  const ids = z.array(z.uuid()).min(1).max(60).parse(orderIds);
+  const b = await labelBatch(actor);
+  const res: Record<string, { quotes: Quote[]; error: string | null; pkg: z.input<typeof packageSchema> | null }> = {};
+  const todo = b.rows.filter((r) => ids.includes(r.id));
+  for (let i = 0; i < todo.length; i += 5) {
+    await Promise.all(todo.slice(i, i + 5).map(async (r) => {
+      if (r.problem || !r.box) { res[r.id] = { quotes: [], error: r.problem ?? "sem embalagem", pkg: null }; return; }
+      const pkg = { width: r.box.width, length: r.box.length, height: r.box.height, weightG: r.box.weightG, box: r.box.name };
+      try {
+        const o = await runAs(actor, "sales.read", async (tx) => (await tx.select().from(orders).where(eq(orders.id, r.id)))[0]);
+        const quotes = await quoteLabel(actor, { orderId: r.id, pkg, recipient: { customerName: o.customerName, customerDoc: o.customerDoc ?? "", customerPhone: o.customerPhone ?? "",
+          cep: o.shippingAddress.cep ?? "", logradouro: o.shippingAddress.logradouro ?? "", numero: o.shippingAddress.numero ?? "", complemento: o.shippingAddress.complemento,
+          bairro: o.shippingAddress.bairro ?? "", cidade: o.shippingAddress.cidade ?? "", uf: o.shippingAddress.uf ?? "" } }, fetcher);
+        res[r.id] = { quotes, error: quotes.some((q) => !q.error) ? null : "Nenhum serviço disponível.", pkg };
+      } catch (e) { res[r.id] = { quotes: [], error: e instanceof Error ? e.message : "falha na cotação", pkg }; }
+    }));
+  }
+  return res;
+}
+
+export const buyBatchSchema = z.array(buySchema).min(1).max(60);
+
+/** Compra várias etiquetas (uma por vez: se o saldo acabar no meio, as que já foram ficam) e devolve um link de impressão para todas. */
+export async function buyBatch(actor: Actor, input: z.input<typeof buyBatchSchema>, fetcher: typeof fetch = fetch) {
+  const items = parseOrThrow(buyBatchSchema, input);
+  const ok: string[] = [], failed: { orderId: string; reason: string }[] = [];
+  for (const it of items) {
+    try { await buyLabel(actor, it, fetcher); ok.push(it.orderId); }
+    catch (e) {
+      failed.push({ orderId: it.orderId, reason: e instanceof Error ? e.message : "falha" });
+      if (e instanceof Error && /saldo/i.test(e.message)) {   // sem saldo: nem tenta as próximas
+        for (const rest of items.slice(items.indexOf(it) + 1)) failed.push({ orderId: rest.orderId, reason: "não comprada (saldo acabou)" });
+        break;
+      }
+    }
+  }
+  let url: string | null = null, printError: string | null = null;
+  if (ok.length) { try { url = (await printLabels(actor, ok, fetcher)).url; } catch (e) { printError = e instanceof Error ? e.message : "falha ao imprimir"; } }
+  return { ok, failed, url, printError };
+}
+
+/** Saldo da carteira do Melhor Envio (para avisar antes de comprar em lote). */
+export async function walletBalance(actor: Actor, fetcher: typeof fetch = fetch) {
+  const b = await meFetch<{ balance?: number | string }>(actor, "sales.read", "/api/v2/me/balance", { method: "GET" }, fetcher);
+  return b?.balance !== undefined ? Number(b.balance) : null;
+}

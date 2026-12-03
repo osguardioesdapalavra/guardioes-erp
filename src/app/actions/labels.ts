@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { isDomainError } from "@/server/lib/errors";
 import {
-  buyLabel, cancelLabel, labelDraft, printLabels, quoteLabel, saveLabelSettings, syncLabelStatuses,
+  buyBatch, buyLabel, cancelLabel, labelDraft, printLabels, quoteBatch, quoteLabel, saveLabelSettings, syncLabelStatuses, walletBalance,
+  type buyBatchSchema,
   type buySchema, type quoteSchema,
 } from "@/server/modules/sales/labels";
 import { requireTenant } from "@/server/web/session";
@@ -84,5 +85,16 @@ export async function saveLabelSettingsAction(_: FormState, f: FormData): Promis
 export async function syncLabelsAction(force = false) {
   const r = await run((a) => syncLabelStatuses(a, fetch, { maxAgeMin: force ? 0 : 30 }));
   if (r.ok && (r.data.shipped.length || r.data.delivered.length)) refresh();
+  return r;
+}
+
+export async function quoteBatchAction(orderIds: string[]) {
+  return run(async (a) => ({ quotes: await quoteBatch(a, orderIds), balance: await walletBalance(a).catch(() => null) }));
+}
+
+export async function buyBatchAction(items: z.input<typeof buyBatchSchema>) {
+  const r = await run((a) => buyBatch(a, items));
+  refresh();
+  revalidatePath("/app/envios/etiquetas");
   return r;
 }

@@ -4,7 +4,7 @@ import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { connectMelhorEnvio } from "@/server/modules/integrations/melhorenvio";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { financeOverview } from "@/server/modules/finance/finance";
-import { buyLabel, cancelLabel, labelDraft, printLabels, quoteLabel, saveLabelSettings, syncLabelStatuses } from "@/server/modules/sales/labels";
+import { buyBatch, labelBatch, quoteBatch, buyLabel, cancelLabel, labelDraft, printLabels, quoteLabel, saveLabelSettings, syncLabelStatuses } from "@/server/modules/sales/labels";
 import { moveStock } from "@/server/modules/inventory/inventory";
 import { pickOrders } from "@/server/modules/sales/dispatch";
 import { mailOutbox } from "@/server/modules/identity/mailer";
@@ -163,5 +163,27 @@ describe("rastreio automático", () => {
     r = await syncLabelStatuses(o.actor, me.f, { maxAgeMin: 0 });
     expect(r.delivered).toHaveLength(1);
     expect((await getOrder(o.actor, o.orderId)).order.status).toBe("entregue");
+  });
+});
+
+describe("etiquetas em lote", () => {
+  it("lista separados sem etiqueta, cota com a embalagem sugerida, compra e devolve um link para todas", async () => {
+    const o = await setup(true);
+    const me = fakeMe();
+    await connectMelhorEnvio(o.actor, "codigo-autorizacao-xyz", me.f);
+    await saveLabelSettings(o.actor, { sender, boxes: [{ name: "3 pacotes", maxPacks: 3, width: 14, length: 19, height: 5, weightG: 80 }] });
+    await pickOrders(o.actor, [o.orderId]);
+    let b = await labelBatch(o.actor);
+    expect(b.rows[0]).toMatchObject({ packs: 3, box: { name: "3 pacotes" } });
+    expect(b.rows[0].problem).toMatch(/CPF/);   // pedido sem CPF não entra no lote
+    // completa o CPF (como faria a janela do pedido) e cota em lote
+    await quoteLabel(o.actor, { orderId: o.orderId, recipient, pkg: { width: 14, length: 19, height: 5, weightG: 80 } }, me.f);
+    b = await labelBatch(o.actor);
+    expect(b.rows[0].problem).toBeNull();
+    const q = await quoteBatch(o.actor, [o.orderId], me.f);
+    expect(q[o.orderId].quotes[0]).toMatchObject({ service: "PAC", price: 19.4 });
+    const r = await buyBatch(o.actor, [{ orderId: o.orderId, serviceId: 1, carrier: "Correios", service: "PAC", price: 19.4, pkg: q[o.orderId].pkg! }], me.f);
+    expect(r).toMatchObject({ ok: [o.orderId], failed: [], url: expect.stringContaining("imprimir") });
+    expect((await labelBatch(o.actor)).rows).toHaveLength(0);
   });
 });

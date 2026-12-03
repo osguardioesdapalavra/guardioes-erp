@@ -91,6 +91,7 @@ export default async function Page() {
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>2 · Separados: postar</h2>
           <div className="row" style={{ gap: 8 }}>
+            {labelsOk && q.picked.length > pickedWithLabel.length && <Link className="btn btn-primary btn-sm" href="/app/envios/etiquetas">Gerar etiquetas em lote ({q.picked.length - pickedWithLabel.length})</Link>}
             {labelsOk && pickedWithLabel.length > 0 && <PrintLabelsButton orderIds={pickedWithLabel} />}
             {q.picked.length > 0 && <Link className="btn btn-ghost btn-sm" href="/app/envios/separacao">Imprimir separação e endereços</Link>}</div></div>
         {q.picked.length === 0 ? <p className="muted">Nenhum pedido separado.</p> : (

@@ -286,6 +286,24 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
   await page.getByRole("link", { name: "P00001" }).click();
   await page.locator("section", { has: page.getByRole("heading", { name: "Separar para envio" }) }).getByRole("button", { name: "Separar para envio" }).click();
   await expect(page.getByRole("heading", { name: /Pedido P00001/ })).toContainText("Separado para envio");
+  // Envios: etiqueta (sem Melhor Envio conectado a janela abre com o destinatário e a embalagem sugerida)
+  await page.goto("/app/envios");
+  await expect(page.getByRole("link", { name: /Gerar etiquetas em lote/ })).toBeVisible();
+  await shot(page, "08b-envios");
+  await page.getByRole("button", { name: "Gerar etiqueta" }).first().click();
+  const lbl = page.locator("dialog[open]");
+  await expect(lbl.getByLabel("Embalagem")).toBeVisible();
+  await expect(lbl.getByLabel("Nome", { exact: true })).not.toHaveValue("");
+  await shot(page, "08c-etiqueta");
+  await page.keyboard.press("Escape");
+  await page.goto("/app/envios/etiquetas");
+  await expect(page.getByRole("heading", { name: "Etiquetas em lote" })).toBeVisible();
+  await shot(page, "08d-etiquetas-lote");
+  await page.goto("/app/expedicao");
+  await expect(page.getByRole("region", { name: "Etiquetas" })).toBeVisible();
+  await shot(page, "08e-expedicao");
+  await page.goto("/app/pedidos?status=pronto");
+  await page.getByRole("link", { name: "P00001" }).click();
   const env = page.locator("section", { has: page.getByRole("heading", { name: "Marcar como enviado" }) });
   await env.getByLabel("Código de rastreio").fill("BR123456789BR");
   await env.getByRole("button", { name: "Marcar como enviado" }).click();

@@ -53,8 +53,8 @@ export default async function Painel() {
     if (s.month.toMake) alerts.push({ tone: "warn", title: `${s.month.toMake} pedido(s) pago(s) para produzir ou separar`,
       text: missingRows.length ? `Falta produzir: ${missingRows.slice(0, 3).map((r) => `${r.sku} ${fmtNum(Number(r.missing))}`).join(" · ")}` : "O estoque livre cobre tudo: dá para separar.",
       href: "/app/pedidos?status=pago", cta: "Ver" });
-    if (s.month.ready) alerts.push({ tone: "warn", title: `${s.month.ready} pedido(s) separado(s) esperando envio`, text: "Gerar etiqueta e marcar como enviado.",
-      href: "/app/pedidos?status=pronto", cta: "Ver" });
+    if (s.month.ready) alerts.push({ tone: "warn", title: `${s.month.ready} pedido(s) separado(s) esperando envio`, text: "Gerar as etiquetas em lote, imprimir e postar.",
+      href: "/app/envios/etiquetas", cta: "Etiquetas" });
   }
   if (fin?.recLateN) alerts.push({ tone: "danger", title: `${fin.recLateN} recebimento(s) vencido(s)`, text: `${formatBRL(fin.recLate)} para cobrar ou dar baixa.`,
     href: "/app/financeiro?st=vencidos&d=receber", cta: "Ver" });
