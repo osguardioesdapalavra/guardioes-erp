@@ -8,7 +8,7 @@ import { dispatchQueue } from "@/server/modules/sales/dispatch";
 import { CHANNEL_LABEL, formatOrderNumber } from "@/server/modules/sales/format";
 import { activeLabels } from "@/server/modules/sales/labels";
 import { requireTenant } from "@/server/web/session";
-import { LabelDialog, PrintLabelsButton } from "./labels";
+import { LabelDialog, PrintLabelsButton, TrackingSync } from "./labels";
 
 export const metadata = { title: "Envios" };
 const br = (d: string | null | undefined) => (d ? d.split("-").reverse().join("/") : null);
@@ -52,7 +52,9 @@ export default async function Page() {
     <>
       <div className="page-head"><div><h1>Envios</h1>
         <p>Fila única de todos os canais. Marque vários e avance de uma vez: separar → enviar → entregue.</p></div>
-        <Link className="btn btn-ghost" href="/app/envios/separacao">Lista de separação ({q.picked.length})</Link></div>
+        <div className="row" style={{ gap: 8 }}>
+          {labelsOk && <TrackingSync hasLabels={labels.size > 0 || q.shipped.length > 0} />}
+          <Link className="btn btn-ghost" href="/app/envios/separacao">Lista de separação ({q.picked.length})</Link></div></div>
 
       <section className="tiles cols-4" aria-label="Fila de envios">
         <div className="tile warn"><div className="label">A separar</div><div className="value">{q.toPick.length}</div><div className="hint">{ready} com estoque</div></div>
@@ -119,7 +121,7 @@ export default async function Page() {
                 <tr key={o.id}>
                   {act && <td><input type="checkbox" name="ids" value={o.id} aria-label={`Entregue ${formatOrderNumber(o.number)}`} /></td>}
                   <td>{who(o)}</td><td>{o.shippedAt ? new Date(o.shippedAt).toLocaleDateString("pt-BR", { timeZone: t.timezone }) : "—"}</td>
-                  <td className="mono small">{o.trackingCode ?? "—"}</td>
+                  <td className="mono small">{o.trackingCode ? <a href={`https://melhorrastreio.com.br/rastreio/${encodeURIComponent(o.trackingCode)}`} target="_blank" rel="noopener noreferrer">{o.trackingCode}</a> : "—"}</td>
                 </tr>))}</tbody>
             </table></div>
             {act && <div style={{ marginTop: 12 }}><Submit className="btn btn-ghost">Marcar como entregues</Submit></div>}

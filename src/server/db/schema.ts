@@ -611,6 +611,8 @@ export const shippingSettings = erp.table("shipping_settings", {
   sender: jsonb("sender").$type<SenderInfo>().notNull().default({}),
   /** embalagens de envio por quantidade de pacotes (0025) */
   boxes: jsonb("boxes").$type<ShipBox[]>().notNull().default([]),
+  /** e-mail ao cliente quando o pedido é enviado (0026) */
+  notifyCustomer: boolean("notify_customer").notNull().default(false),
 });
 
 export type SenderInfo = { name?: string; document?: string; stateRegister?: string; phone?: string; email?: string;
@@ -681,6 +683,8 @@ export const finEntries = erp.table("fin_entries", {
   paymentDetail: text("payment_detail"),
   transferId: uuid("transfer_id"),
   partnerPayoutId: uuid("partner_payout_id"),
+  /** etiqueta de envio que gerou a despesa de frete (0026) */
+  shipmentId: uuid("shipment_id"),
 });
 
 export const consignmentPoints = erp.table("consignment_points", {
@@ -944,6 +948,10 @@ export const shipments = erp.table("shipments", {
   createdAt: ts("created_at").notNull().defaultNow(),
   canceledAt: ts("canceled_at"),
   cancelReason: text("cancel_reason"),
+  meStatus: text("me_status"),
+  postedAt: ts("posted_at"),
+  deliveredAt: ts("delivered_at"),
+  syncedAt: ts("synced_at"),
 });
 
 Object.assign(tables, { shipments });

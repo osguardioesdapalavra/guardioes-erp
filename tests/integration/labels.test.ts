@@ -3,7 +3,11 @@ import { listItems } from "@/server/modules/catalog/catalog";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { connectMelhorEnvio } from "@/server/modules/integrations/melhorenvio";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
-import { buyLabel, cancelLabel, labelDraft, printLabels, quoteLabel, saveLabelSettings } from "@/server/modules/sales/labels";
+import { financeOverview } from "@/server/modules/finance/finance";
+import { buyLabel, cancelLabel, labelDraft, printLabels, quoteLabel, saveLabelSettings, syncLabelStatuses } from "@/server/modules/sales/labels";
+import { moveStock } from "@/server/modules/inventory/inventory";
+import { pickOrders } from "@/server/modules/sales/dispatch";
+import { mailOutbox } from "@/server/modules/identity/mailer";
 import { createLot, createOrder, getOrder, markPaid } from "@/server/modules/sales/orders";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
@@ -15,7 +19,7 @@ beforeAll(() => {
 beforeEach(resetDb);
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
-function fakeMe(opts: { balanceOk?: boolean } = {}) {
+function fakeMe(opts: { balanceOk?: boolean; meStatus?: () => string } = {}) {
   const calls: Call[] = [];
   const f = (async (u: string | URL | Request, init?: RequestInit) => {
     const url = String(u);
@@ -33,7 +37,7 @@ function fakeMe(opts: { balanceOk?: boolean } = {}) {
     if (url.endsWith("/shipment/checkout")) return opts.balanceOk === false ? new Response(JSON.stringify({ message: "Saldo insuficiente" }), { status: 422 }) : ok({ purchase: { id: "p1" } });
     if (url.includes("/api/v2/me/cart/")) return ok({});
     if (url.endsWith("/shipment/generate")) return ok({ "me-ord-1": { status: true } });
-    if (url.endsWith("/api/v2/me/orders/me-ord-1")) return ok({ id: "me-ord-1", tracking: "AA123456789BR" });
+    if (url.endsWith("/api/v2/me/orders/me-ord-1")) return ok({ id: "me-ord-1", tracking: "AA123456789BR", status: opts.meStatus?.() ?? "released" });
     if (url.endsWith("/shipment/print")) return ok({ url: "https://melhorenvio.com.br/imprimir/abc" });
     if (url.endsWith("/shipment/cancel")) return ok({ "me-ord-1": { canceled: true } });
     return new Response("{}", { status: 404 });
@@ -46,7 +50,7 @@ const sender = { name: "Guardiões da Palavra", document: "11.222.333/0001-81", 
 const recipient = { customerName: "Maria Cliente", customerDoc: "529.982.247-25", customerPhone: "47999990000", cep: "89200-000",
   logradouro: "Rua A", numero: "10", bairro: "Centro", cidade: "Joinville", uf: "SC" };
 
-async function setup() {
+async function setup(withStock = false) {
   const o = await makeOrg("Guardiões");
   await seedColecaoOrigem(o.actor);
   const [company] = await listCompanies(o.actor);
@@ -54,6 +58,10 @@ async function setup() {
   const all = await listItems(o.actor);
   const id = (sku: string) => all.find((r) => r.item.sku === sku)!.item.id;
   const lot = (await createLot(o.actor, { name: "Lote Fundador", capacity: 10, shipsOn: "2026-12-05" }))!.id;
+  if (withStock) {
+    await moveStock(o.actor, { itemId: id("PACOTE-ORIGEM"), unitId: unit, kind: "entrada", qty: "4", unitCost: "7.29", reason: "teste" });
+    await moveStock(o.actor, { itemId: id("ENVELOPE-ENVIO"), unitId: unit, kind: "entrada", qty: "10", unitCost: "1", reason: "teste" });
+  }
   const r = (await createOrder(o.actor, { customerName: "Maria", customerEmail: "maria@exemplo.com", shippingAddress: { cidade: "Joinville", uf: "SC", cep: "89200000" },
     kind: "pre_venda", lotId: lot, unitId: unit, lines: [{ itemId: id("KIT-1"), qty: 3 }] }))!;
   await markPaid(o.actor, r.id, { paymentMethod: "pix" });
@@ -98,6 +106,11 @@ describe("etiquetas pelo Melhor Envio", () => {
     expect((await getOrder(o.actor, o.orderId)).order.trackingCode).toBe("AA123456789BR");
     await expect(buyLabel(o.actor, { orderId: o.orderId, serviceId: 1, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f)).rejects.toThrow(/já tem etiqueta/);
 
+    // o frete real entra no Financeiro, pago pela carteira do Melhor Envio
+    await financeOverview(o.actor);
+    const fin = async () => adminSql()`select e.status, e.amount::text, e.category, a.name from erp.fin_entries e left join erp.fin_accounts a on a.id = e.account_id where e.shipment_id is not null`;
+    expect(await fin()).toEqual([{ status: "liquidado", amount: "19.40", category: "Frete de entrega (etiquetas)", name: "Carteira Melhor Envio" }]);
+
     const p = await printLabels(o.actor, [o.orderId], me.f);
     expect(p.url).toContain("imprimir");
     expect(me.calls.find((c) => c.url.endsWith("/shipment/print"))!.body).toEqual({ mode: "public", orders: ["me-ord-1"] });
@@ -107,6 +120,8 @@ describe("etiquetas pelo Melhor Envio", () => {
     expect(d.active).toBeNull();
     expect(d.history[0].status).toBe("cancelada");
     expect((await getOrder(o.actor, o.orderId)).order.trackingCode).toBeNull();
+    await financeOverview(o.actor);
+    expect((await fin()).map((r) => r.status)).toEqual(["cancelado"]);
   });
 
   it("sem saldo: tira do carrinho e não grava etiqueta", async () => {
@@ -118,5 +133,35 @@ describe("etiquetas pelo Melhor Envio", () => {
     await expect(buyLabel(o.actor, { orderId: o.orderId, serviceId: 1, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f)).rejects.toThrow(/Saldo insuficiente/);
     expect(me.calls.some((c) => c.method === "DELETE" && c.url.includes("/api/v2/me/cart/me-ord-1"))).toBe(true);
     expect((await labelDraft(o.actor, o.orderId)).history).toHaveLength(0);
+  });
+});
+
+describe("rastreio automático", () => {
+  it("postada no Melhor Envio → pedido separado vira enviado (e o cliente recebe o e-mail); entregue → entregue", async () => {
+    const o = await setup(true);
+    let st = "released";
+    const me = fakeMe({ meStatus: () => st });
+    await connectMelhorEnvio(o.actor, "codigo-autorizacao-xyz", me.f);
+    await saveLabelSettings(o.actor, { sender, boxes: [{ name: "6 pacotes", maxPacks: 6, width: 18, length: 25, height: 5, weightG: 130 }], notifyCustomer: true });
+    await quoteLabel(o.actor, { orderId: o.orderId, recipient, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f);
+    await buyLabel(o.actor, { orderId: o.orderId, serviceId: 1, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f);
+    await pickOrders(o.actor, [o.orderId]);
+
+    let r = await syncLabelStatuses(o.actor, me.f, { maxAgeMin: 0 });
+    expect(r).toMatchObject({ checked: 1, shipped: [], delivered: [] });
+    st = "posted";
+    r = await syncLabelStatuses(o.actor, me.f, { maxAgeMin: 0 });
+    expect(r.shipped).toHaveLength(1);
+    const ord = (await getOrder(o.actor, o.orderId)).order;
+    expect(ord.status).toBe("enviado");
+    const mail = mailOutbox.last("maria@exemplo.com");
+    expect(mail?.subject).toContain("foi enviado");
+    expect(mail?.text).toContain("AA123456789BR");
+    // não consulta de novo antes do prazo
+    expect((await syncLabelStatuses(o.actor, me.f)).checked).toBe(0);
+    st = "delivered";
+    r = await syncLabelStatuses(o.actor, me.f, { maxAgeMin: 0 });
+    expect(r.delivered).toHaveLength(1);
+    expect((await getOrder(o.actor, o.orderId)).order.status).toBe("entregue");
   });
 });

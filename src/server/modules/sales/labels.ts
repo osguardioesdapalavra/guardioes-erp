@@ -9,7 +9,7 @@
  *   4. Imprimir (um ou vários pedidos num PDF só, 10x15 para a térmica) e, se preciso, cancelar (o valor volta à carteira).
  * Seguro mínimo (insurance_value 0) e envio com declaração de conteúdo (non_commercial), por decisão do Daniel.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
 import { companies, orderItems, orders, shipments, shippingSettings, type SenderInfo, type ShipBox, type ShipPackage, type ShippingAddress } from "@/server/db/schema";
@@ -20,6 +20,7 @@ import { runAs, type Actor } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { meFetch } from "@/server/modules/integrations/melhorenvio";
 import { formatOrderNumber } from "./format";
+import { deliverOrders, shipOrders } from "./dispatch";
 import { expandToStock } from "./orders";
 import { shippingTx } from "./shipping";
 
@@ -52,10 +53,10 @@ const boxSchema = z.object({
   width: z.coerce.number().min(1).max(200), length: z.coerce.number().min(1).max(200), height: z.coerce.number().min(0.5).max(200),
   weightG: z.coerce.number().int().min(1).max(30000),
 });
-export const labelSettingsSchema = z.object({ sender: senderSchema, boxes: z.array(boxSchema).min(1).max(12) });
+export const labelSettingsSchema = z.object({ sender: senderSchema, boxes: z.array(boxSchema).min(1).max(12), notifyCustomer: z.boolean().default(false) });
 
 async function settingsTx(tx: Tx) {
-  const [s] = await tx.select({ sender: shippingSettings.sender, boxes: shippingSettings.boxes }).from(shippingSettings);
+  const [s] = await tx.select({ sender: shippingSettings.sender, boxes: shippingSettings.boxes, notifyCustomer: shippingSettings.notifyCustomer }).from(shippingSettings);
   let sender: SenderInfo = s?.sender ?? {};
   if (!sender.document) {   // primeira vez: o CNPJ e o nome da empresa cadastrada
     const [c] = await tx.select().from(companies).limit(1);
@@ -63,7 +64,7 @@ async function settingsTx(tx: Tx) {
       cidade: sender.cidade ?? c.city ?? undefined, uf: sender.uf ?? c.uf ?? undefined };
   }
   const boxes = (s?.boxes?.length ? s.boxes : DEFAULT_BOXES).slice().sort((a, b) => a.maxPacks - b.maxPacks);
-  return { sender, boxes };
+  return { sender, boxes, notifyCustomer: s?.notifyCustomer ?? false };
 }
 
 export async function getLabelSettings(actor: Actor) {
@@ -74,10 +75,10 @@ export async function saveLabelSettings(actor: Actor, input: z.input<typeof labe
   const d = parseOrThrow(labelSettingsSchema, input);
   return runAs(actor, "shipping.manage", async (tx, ctx) => {
     const sender: SenderInfo = { ...d.sender };
-    await tx.insert(shippingSettings).values({ orgId: ctx.orgId, sender, boxes: d.boxes })
-      .onConflictDoUpdate({ target: shippingSettings.orgId, set: { sender, boxes: d.boxes, updatedAt: new Date() } });
+    await tx.insert(shippingSettings).values({ orgId: ctx.orgId, sender, boxes: d.boxes, notifyCustomer: d.notifyCustomer })
+      .onConflictDoUpdate({ target: shippingSettings.orgId, set: { sender, boxes: d.boxes, notifyCustomer: d.notifyCustomer, updatedAt: new Date() } });
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "shipping.label_settings", entityType: "shipping_settings", entityId: ctx.orgId,
-      data: { remetente: sender.name, cep: sender.cep, embalagens: d.boxes.map((b) => `${b.name}: ${b.length}×${b.width}×${b.height} cm, ${b.weightG} g`) }, ip: actor.ip });
+      data: { remetente: sender.name, cep: sender.cep, avisaCliente: d.notifyCustomer, embalagens: d.boxes.map((b) => `${b.name}: ${b.length}×${b.width}×${b.height} cm, ${b.weightG} g`) }, ip: actor.ip });
   });
 }
 
@@ -296,4 +297,54 @@ export async function activeLabels(actor: Actor, orderIds: string[]) {
   const rows = await runAs(actor, "sales.read", (tx) => tx.select({ orderId: shipments.orderId, service: shipments.service, carrier: shipments.carrier,
     price: shipments.price, tracking: shipments.tracking }).from(shipments).where(and(inArray(shipments.orderId, orderIds), eq(shipments.status, "gerada"))));
   return new Map(rows.map((r) => [r.orderId, r]));
+}
+
+// ------------------------------------------------------------------ rastreio automático
+
+type MeOrderStatus = MeOrder & { posted_at?: string | null; delivered_at?: string | null };
+const POSTED = new Set(["posted", "delivered"]);
+
+/**
+ * Consulta no Melhor Envio as etiquetas ativas e anda com os pedidos sozinho:
+ * postada → pedido separado vira "enviado" (baixa o estoque reservado); entregue → "entregue".
+ * Cada etiqueta é consultada no máximo a cada `maxAgeMin` minutos (a tela de Envios chama ao abrir).
+ */
+export async function syncLabelStatuses(actor: Actor, fetcher: typeof fetch = fetch, opts: { maxAgeMin?: number; limit?: number } = {}) {
+  const maxAge = new Date(Date.now() - (opts.maxAgeMin ?? 30) * 60_000);
+  const list = await runAs(actor, "shipping.manage", (tx) => tx.select({ s: shipments, status: orders.status, number: orders.number })
+    .from(shipments).innerJoin(orders, eq(orders.id, shipments.orderId))
+    .where(and(eq(shipments.status, "gerada"), inArray(orders.status, ["pago", "em_producao", "pronto", "enviado"]),
+      sql`(${shipments.syncedAt} is null or ${shipments.syncedAt} < ${maxAge.toISOString()}::timestamptz)`))
+    .orderBy(shipments.syncedAt).limit(opts.limit ?? 40));
+  const out = { checked: 0, shipped: [] as number[], delivered: [] as number[], notes: [] as string[] };
+  const results: { row: (typeof list)[number]; info: MeOrderStatus | null }[] = [];
+  for (let i = 0; i < list.length; i += 6) {   // de 6 em 6 para não estourar o limite da API
+    const part = await Promise.all(list.slice(i, i + 6).map(async (row) => ({ row,
+      info: await meFetch<MeOrderStatus>(actor, "shipping.manage", `/api/v2/me/orders/${encodeURIComponent(row.s.externalId)}`, { method: "GET" }, fetcher).catch(() => null) })));
+    results.push(...part);
+  }
+  for (const { row, info } of results) {
+    out.checked++;
+    const tracking = info?.tracking || info?.self_tracking || row.s.tracking;
+    const st = info?.status ?? row.s.meStatus;
+    await runAs(actor, "shipping.manage", async (tx) => {
+      await tx.update(shipments).set({ meStatus: st ?? null, tracking: tracking ?? null, syncedAt: new Date(),
+        postedAt: info?.posted_at ? new Date(info.posted_at) : row.s.postedAt, deliveredAt: info?.delivered_at ? new Date(info.delivered_at) : row.s.deliveredAt })
+        .where(eq(shipments.id, row.s.id));
+      if (tracking && tracking !== row.s.tracking) await tx.update(orders).set({ trackingCode: tracking, updatedAt: new Date() }).where(eq(orders.id, row.s.orderId));
+    });
+    if (!st || !POSTED.has(st)) continue;
+    let status = row.status;
+    if (status === "pronto") {
+      const r = await shipOrders(actor, [{ id: row.s.orderId, tracking: tracking ?? undefined }]);
+      if (r.ok.length) { out.shipped.push(row.number); status = "enviado"; } else out.notes.push(`${formatOrderNumber(row.number)}: ${r.failed[0]?.reason ?? "não deu para marcar enviado"}`);
+    } else if (status === "pago" || status === "em_producao") {
+      out.notes.push(`${formatOrderNumber(row.number)} foi postado mas não está separado: separe para dar baixa no estoque.`);
+    }
+    if (st === "delivered" && status === "enviado") {
+      const r = await deliverOrders(actor, [row.s.orderId]);
+      if (r.ok.length) out.delivered.push(row.number);
+    }
+  }
+  return out;
 }

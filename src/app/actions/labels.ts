@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { isDomainError } from "@/server/lib/errors";
 import {
-  buyLabel, cancelLabel, labelDraft, printLabels, quoteLabel, saveLabelSettings,
+  buyLabel, cancelLabel, labelDraft, printLabels, quoteLabel, saveLabelSettings, syncLabelStatuses,
   type buySchema, type quoteSchema,
 } from "@/server/modules/sales/labels";
 import { requireTenant } from "@/server/web/session";
@@ -73,9 +73,16 @@ export async function saveLabelSettingsAction(_: FormState, f: FormData): Promis
       sender: { name: str(f, "name"), document: str(f, "document"), stateRegister: str(f, "stateRegister"), phone: str(f, "phone"), email: str(f, "email"),
         cep: str(f, "cep"), logradouro: str(f, "logradouro"), numero: str(f, "numero"), complemento: str(f, "complemento"), bairro: str(f, "bairro"),
         cidade: str(f, "cidade"), uf: str(f, "uf") },
-      boxes: boxes as never,
+      boxes: boxes as never, notifyCustomer: f.get("notifyCustomer") === "on",
     });
     revalidatePath("/app/expedicao");
     return { ok: true, message: "Remetente e embalagens salvos.", at: Date.now() };
   } catch (e) { return toFormState(e); }
+}
+
+/** Rastreios: ao abrir Envios (só o que não foi consultado há 30 min) ou no botão (força). */
+export async function syncLabelsAction(force = false) {
+  const r = await run((a) => syncLabelStatuses(a, fetch, { maxAgeMin: force ? 0 : 30 }));
+  if (r.ok && (r.data.shipped.length || r.data.delivered.length)) refresh();
+  return r;
 }

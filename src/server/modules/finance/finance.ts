@@ -24,7 +24,8 @@ import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/conte
 import { parseOrThrow } from "@/server/modules/identity/identity";
 
 export const RECEIVE_CATEGORIES = ["Vendas", "Vendas consignado", "Outras receitas", "Aporte do sócio"] as const;
-export const PAY_CATEGORIES = ["Compras de material", "Embalagem", "Frete e envio", "Tarifas de venda", "Marketing e anúncios",
+export const SHIPPING_LABEL_CATEGORY = "Frete de entrega (etiquetas)";
+export const PAY_CATEGORIES = ["Compras de material", "Embalagem", "Frete e envio", SHIPPING_LABEL_CATEGORY, "Tarifas de venda", "Marketing e anúncios",
   "Comissões de influenciadores", "Marketing · influenciadores", "Ferramentas e sistemas", "Contador", "Impostos", "Equipamentos", "Retirada do sócio", "Outras despesas"] as const;
 /** Como foi pago/recebido (fica gravado na baixa). */
 export const PAYMENT_FORMS = ["Pix", "Boleto", "Cartão de crédito", "Cartão de débito", "Transferência", "Dinheiro", "Débito automático", "Outro"] as const;
@@ -120,6 +121,31 @@ export async function syncFromOperations(tx: Tx, ctx: Pick<TenantCtx, "orgId" | 
      where p.status = 'lancada' and p.total > 0
        and not exists (select 1 from erp.fin_entries e where e.purchase_id = p.id and e.status <> 'cancelado')
     on conflict do nothing`);
+  // 6) etiquetas de envio (Melhor Envio): despesa já paga pela carteira; cancelada → cancela a despesa (o valor volta à carteira)
+  const labels = await tx.execute(sql`
+    select s.id, s.price::text as price, s.carrier, s.service, s.created_at, o.number
+      from erp.shipments s join erp.orders o on o.id = s.order_id
+     where s.status = 'gerada' and s.price > 0
+       and not exists (select 1 from erp.fin_entries e where e.shipment_id = s.id and e.status <> 'cancelado')`) as unknown as
+    { id: string; price: string; carrier: string; service: string; created_at: Date; number: number }[];
+  if (labels.length) {
+    let wallet = acc.find((a) => a.name.toLowerCase() === "carteira melhor envio");
+    if (!wallet) {
+      [wallet] = await tx.insert(finAccounts).values({ orgId: ctx.orgId, name: "Carteira Melhor Envio", kind: "carteira" }).returning();
+      acc.push(wallet);
+    }
+    for (const l of labels) {
+      const d = day(new Date(l.created_at), tz)!;
+      await tx.insert(finEntries).values({
+        orgId: ctx.orgId, direction: "pagar", status: "liquidado", description: `Etiqueta P${String(l.number).padStart(5, "0")} · ${l.carrier} ${l.service}`.slice(0, 200),
+        category: SHIPPING_LABEL_CATEGORY, counterparty: "Melhor Envio", amount: l.price, dueOn: d, settledOn: d, accountId: wallet.id,
+        paymentMethod: "Saldo da carteira", shipmentId: l.id, createdBy: ctx.userId,
+      }).onConflictDoNothing();
+    }
+  }
+  await tx.execute(sql`
+    update erp.fin_entries e set status = 'cancelado', canceled_at = now()
+      from erp.shipments s where e.shipment_id = s.id and s.status = 'cancelada' and e.status <> 'cancelado'`);
   return acc;
 }
 

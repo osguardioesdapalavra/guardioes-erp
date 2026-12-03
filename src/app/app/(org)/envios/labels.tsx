@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { buyLabelAction, cancelLabelAction, labelDraftAction, printLabelsAction, quoteLabelAction } from "@/app/actions/labels";
+import { buyLabelAction, cancelLabelAction, labelDraftAction, printLabelsAction, quoteLabelAction, syncLabelsAction } from "@/app/actions/labels";
 import { Modal } from "@/app/ui/modal";
 
 type Draft = Extract<Awaited<ReturnType<typeof labelDraftAction>>, { ok: true }>["data"];
@@ -199,6 +199,31 @@ export function PrintLabelsButton({ orderIds }: { orderIds: string[] }) {
         window.open(r.data.url, "_blank", "noopener");
       })}>{pending ? "Abrindo…" : `Imprimir etiquetas (${orderIds.length})`}</button>
       {error && <span className="warn-text small" role="alert">{error}</span>}
+    </span>
+  );
+}
+
+/** Consulta os rastreios no Melhor Envio ao abrir a tela e anda com os pedidos (postado → enviado, entregue → entregue). */
+export function TrackingSync({ hasLabels }: { hasLabels: boolean }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const sync = (force: boolean) => start(async () => {
+    const r = await syncLabelsAction(force);
+    if (!r.ok) { setMsg(r.error); return; }
+    const d = r.data;
+    const parts = [
+      d.shipped.length ? `${d.shipped.length} pedido(s) postado(s) marcados como enviados` : "",
+      d.delivered.length ? `${d.delivered.length} entregue(s)` : "",
+      ...d.notes,
+    ].filter(Boolean);
+    setMsg(parts.length ? parts.join(" · ") : force ? `Rastreios conferidos (${d.checked}).` : null);
+  });
+  useEffect(() => { if (hasLabels) sync(false); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (!hasLabels) return null;
+  return (
+    <span className="row" style={{ gap: 8 }}>
+      <button type="button" className="btn btn-ghost btn-sm" disabled={pending} onClick={() => sync(true)}>{pending ? "Conferindo rastreios…" : "Atualizar rastreios"}</button>
+      {msg && <span className="small muted" role="status">{msg}</span>}
     </span>
   );
 }

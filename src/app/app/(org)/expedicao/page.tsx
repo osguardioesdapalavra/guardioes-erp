@@ -100,6 +100,10 @@ export default async function Page() {
                 <td><input name="boxG" defaultValue={b?.weightG ?? ""} inputMode="numeric" aria-label={`Embalagem ${i + 1}: peso`} style={{ width: 80 }} disabled={!manage} /></td>
               </tr>))}</tbody>
           </table></div>
+          <label className="check" style={{ marginTop: 12, display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <input type="checkbox" name="notifyCustomer" defaultChecked={ls.notifyCustomer} disabled={!manage} />
+            <span><b>Avisar o cliente por e-mail quando o pedido for enviado</b>, com o código de rastreio e o link para acompanhar.</span>
+          </label>
           {manage && <div style={{ marginTop: 12 }}><Submit>Salvar remetente e embalagens</Submit></div>}
         </ActionForm>
       </section>
