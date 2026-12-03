@@ -25,7 +25,10 @@ async function run<T>(fn: (actor: { userId: string; orgId: string; ip: string | 
   }
 }
 
-const refresh = (orderId?: string) => { revalidatePath("/app/envios"); if (orderId) revalidatePath(`/app/pedidos/${orderId}`); };
+const refresh = (orderId?: string) => {
+  revalidatePath("/app/envios"); revalidatePath("/app/envios/etiquetas");
+  if (orderId) revalidatePath(`/app/pedidos/${orderId}`);
+};
 
 export async function labelDraftAction(orderId: string) {
   const r = await run((a) => labelDraft(a, orderId));
@@ -37,7 +40,9 @@ export async function labelDraftAction(orderId: string) {
 }
 
 export async function quoteLabelAction(input: z.input<typeof quoteSchema>) {
-  return run((a) => quoteLabel(a, input));
+  const r = await run((a) => quoteLabel(a, input));
+  refresh(input.orderId);   // o destinatário conferido pode ter mudado (CPF, endereço)
+  return r;
 }
 
 export async function buyLabelAction(input: z.input<typeof buySchema>) {
