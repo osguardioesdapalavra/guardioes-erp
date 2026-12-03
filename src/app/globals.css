@@ -538,3 +538,10 @@ dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; ma
 dl.kv dt { color: var(--text-2); font-weight: 700; }
 dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { dl.kv { grid-template-columns: 1fr; } dl.kv dd { margin-bottom: 6px; } }
+/* etiqueta: escolha do serviço */
+.quote { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 8px 12px; margin-bottom: 6px; cursor: pointer; background: var(--surface); }
+.quote.on { border-color: var(--navy); box-shadow: 0 0 0 2px color-mix(in srgb, var(--navy) 20%, transparent); }
+.quote.off { opacity: .55; cursor: not-allowed; }
+.quote .sub { display: block; font-size: 12px; color: var(--text-2); font-weight: 400; }
+.quote .money { font-weight: 800; }

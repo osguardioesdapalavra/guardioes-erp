@@ -1,0 +1,299 @@
+/**
+ * Etiquetas de envio pelo Melhor Envio (Correios, Jadlog, Loggi…), direto do pedido.
+ *
+ * Fluxo por pedido (Daniel escolhe o serviço na hora, 03/12):
+ *   1. Destinatário (nome, CPF, telefone, endereço) e embalagem: a sugestão vem da quantidade de pacotes
+ *      (1, 3 ou 6 pacotes → embalagem cadastrada), mas tudo é editável ("manual", ex.: caixa dos fundadores).
+ *   2. Cotar → lista de serviços com preço e prazo.
+ *   3. Comprar → carrinho → pagamento com o saldo da carteira → gerar → a etiqueta fica salva no pedido (shipments).
+ *   4. Imprimir (um ou vários pedidos num PDF só, 10x15 para a térmica) e, se preciso, cancelar (o valor volta à carteira).
+ * Seguro mínimo (insurance_value 0) e envio com declaração de conteúdo (non_commercial), por decisão do Daniel.
+ */
+import { and, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+import type { Tx } from "@/server/db/client";
+import { companies, orderItems, orders, shipments, shippingSettings, type SenderInfo, type ShipBox, type ShipPackage, type ShippingAddress } from "@/server/db/schema";
+import { isValidCnpj, isValidCpf, UFS } from "@/server/lib/documentos";
+import { DomainError } from "@/server/lib/errors";
+import { audit } from "@/server/modules/audit/audit";
+import { runAs, type Actor } from "@/server/modules/access/context";
+import { parseOrThrow } from "@/server/modules/identity/identity";
+import { meFetch } from "@/server/modules/integrations/melhorenvio";
+import { formatOrderNumber } from "./format";
+import { expandToStock } from "./orders";
+import { shippingTx } from "./shipping";
+
+/** Embalagens informadas pelo Daniel em 03/12 (peso = pacote pronto para envio). */
+export const DEFAULT_BOXES: ShipBox[] = [
+  { name: "1 pacote", maxPacks: 1, width: 12, length: 16, height: 5, weightG: 40 },
+  { name: "3 pacotes", maxPacks: 3, width: 14, length: 19, height: 5, weightG: 80 },
+  { name: "6 pacotes", maxPacks: 6, width: 18, length: 25, height: 5, weightG: 130 },
+];
+
+const digits = (v: string | undefined | null) => (v ?? "").replace(/\D/g, "");
+const txt = (max: number) => z.string().trim().max(max);
+
+// ------------------------------------------------------------------ configuração (remetente e embalagens)
+
+export const senderSchema = z.object({
+  name: txt(60).min(2, "Nome do remetente."),
+  document: z.string().transform(digits).refine((v) => (v.length === 14 ? isValidCnpj(v) : v.length === 11 && isValidCpf(v)), "CNPJ ou CPF inválido."),
+  stateRegister: txt(20).optional().transform((v) => v || undefined),
+  phone: z.string().transform(digits).refine((v) => v.length >= 10 && v.length <= 11, "Telefone com DDD."),
+  email: z.email("E-mail inválido.").max(120),
+  cep: z.string().transform(digits).refine((v) => v.length === 8, "CEP com 8 números."),
+  logradouro: txt(80).min(2, "Rua."), numero: txt(10).min(1, "Número."), complemento: txt(40).optional().transform((v) => v || undefined),
+  bairro: txt(60).min(2, "Bairro."), cidade: txt(60).min(2, "Cidade."), uf: z.enum(UFS as unknown as [string, ...string[]], "UF."),
+});
+
+const boxSchema = z.object({
+  name: txt(30).min(1, "Nome da embalagem."),
+  maxPacks: z.coerce.number().int().min(1).max(500),
+  width: z.coerce.number().min(1).max(200), length: z.coerce.number().min(1).max(200), height: z.coerce.number().min(0.5).max(200),
+  weightG: z.coerce.number().int().min(1).max(30000),
+});
+export const labelSettingsSchema = z.object({ sender: senderSchema, boxes: z.array(boxSchema).min(1).max(12) });
+
+async function settingsTx(tx: Tx) {
+  const [s] = await tx.select({ sender: shippingSettings.sender, boxes: shippingSettings.boxes }).from(shippingSettings);
+  let sender: SenderInfo = s?.sender ?? {};
+  if (!sender.document) {   // primeira vez: o CNPJ e o nome da empresa cadastrada
+    const [c] = await tx.select().from(companies).limit(1);
+    if (c) sender = { ...sender, name: sender.name ?? c.tradeName ?? c.legalName, document: c.cnpj ?? undefined, stateRegister: sender.stateRegister ?? c.stateReg ?? undefined,
+      cidade: sender.cidade ?? c.city ?? undefined, uf: sender.uf ?? c.uf ?? undefined };
+  }
+  const boxes = (s?.boxes?.length ? s.boxes : DEFAULT_BOXES).slice().sort((a, b) => a.maxPacks - b.maxPacks);
+  return { sender, boxes };
+}
+
+export async function getLabelSettings(actor: Actor) {
+  return runAs(actor, "sales.read", (tx) => settingsTx(tx));
+}
+
+export async function saveLabelSettings(actor: Actor, input: z.input<typeof labelSettingsSchema>) {
+  const d = parseOrThrow(labelSettingsSchema, input);
+  return runAs(actor, "shipping.manage", async (tx, ctx) => {
+    const sender: SenderInfo = { ...d.sender };
+    await tx.insert(shippingSettings).values({ orgId: ctx.orgId, sender, boxes: d.boxes })
+      .onConflictDoUpdate({ target: shippingSettings.orgId, set: { sender, boxes: d.boxes, updatedAt: new Date() } });
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "shipping.label_settings", entityType: "shipping_settings", entityId: ctx.orgId,
+      data: { remetente: sender.name, cep: sender.cep, embalagens: d.boxes.map((b) => `${b.name}: ${b.length}×${b.width}×${b.height} cm, ${b.weightG} g`) }, ip: actor.ip });
+  });
+}
+
+// ------------------------------------------------------------------ rascunho da etiqueta de um pedido
+
+/** Quantos pacotes (itens com estoque, fora a embalagem de envio) o pedido leva. */
+async function packsTx(tx: Tx, orgId: string, orderId: string) {
+  const lines = await tx.select({ itemId: orderItems.itemId, qty: orderItems.qty }).from(orderItems).where(eq(orderItems.orderId, orderId));
+  const ship = await shippingTx(tx, orgId);
+  const own = new Set([ship.envelopeItemId, ship.boxItemId].filter(Boolean));
+  const need = await expandToStock(tx, lines);
+  return need.filter((n) => !own.has(n.itemId)).reduce((a, n) => a + Math.ceil(Number(n.qty)), 0);
+}
+
+export function suggestBox(boxes: ShipBox[], packs: number): ShipBox | null {
+  const sorted = boxes.slice().sort((a, b) => a.maxPacks - b.maxPacks);
+  return sorted.find((b) => b.maxPacks >= packs) ?? null;
+}
+
+export async function labelDraft(actor: Actor, orderId: string) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.id, orderId));
+    if (!o) throw new DomainError("not_found", "Pedido não encontrado.");
+    const { sender, boxes } = await settingsTx(tx);
+    const packs = await packsTx(tx, ctx.orgId, o.id);
+    const list = await tx.select().from(shipments).where(eq(shipments.orderId, o.id)).orderBy(shipments.createdAt);
+    return {
+      order: { id: o.id, number: o.number, status: o.status, customerName: o.customerName, customerDoc: o.customerDoc, customerPhone: o.customerPhone,
+        customerEmail: o.customerEmail, address: o.shippingAddress, total: o.total },
+      packs, boxes, suggested: suggestBox(boxes, packs), senderOk: senderSchema.safeParse(sender).success,
+      active: list.find((s) => s.status === "gerada") ?? null, history: list,
+    };
+  });
+}
+
+// ------------------------------------------------------------------ cotação
+
+export const recipientSchema = z.object({
+  customerName: txt(80).min(3, "Nome de quem recebe."),
+  customerDoc: z.string().transform(digits).refine((v) => isValidCpf(v) || (v.length === 14 && isValidCnpj(v)), "CPF (ou CNPJ) de quem recebe, válido."),
+  customerPhone: z.string().transform(digits).refine((v) => v.length === 0 || (v.length >= 10 && v.length <= 11), "Telefone com DDD.").transform((v) => v || null),
+  cep: z.string().transform(digits).refine((v) => v.length === 8, "CEP com 8 números."),
+  logradouro: txt(80).min(2, "Rua."), numero: txt(10).min(1, "Número (ou S/N)."), complemento: txt(40).optional().transform((v) => v || undefined),
+  bairro: txt(60).min(2, "Bairro."), cidade: txt(60).min(2, "Cidade."), uf: z.enum(UFS as unknown as [string, ...string[]], "UF."),
+});
+export const packageSchema = z.object({
+  width: z.coerce.number().min(1, "Largura.").max(200), length: z.coerce.number().min(1, "Comprimento.").max(200),
+  height: z.coerce.number().min(0.5, "Altura.").max(200), weightG: z.coerce.number().int().min(1, "Peso.").max(30000),
+  box: txt(30).optional(),
+});
+export const quoteSchema = z.object({ orderId: z.uuid(), recipient: recipientSchema, pkg: packageSchema });
+
+export type Quote = { id: number; carrier: string; service: string; price: number; days: number | null; error: string | null };
+type MeQuote = { id: number; name?: string; price?: string | number; custom_price?: string | number; delivery_time?: number; custom_delivery_time?: number;
+  error?: string; company?: { name?: string } };
+
+const SHIPPABLE = ["pago", "em_producao", "pronto"] as const;
+
+/** Grava destinatário corrigido no pedido (com antes → depois na auditoria) e cota no Melhor Envio. */
+export async function quoteLabel(actor: Actor, input: z.input<typeof quoteSchema>, fetcher: typeof fetch = fetch) {
+  const d = parseOrThrow(quoteSchema, input);
+  const from = await runAs(actor, "shipping.manage", async (tx, ctx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.id, d.orderId)).for("update");
+    if (!o) throw new DomainError("not_found", "Pedido não encontrado.");
+    if (!(SHIPPABLE as readonly string[]).includes(o.status)) throw new DomainError("invalid_state", "Etiqueta só para pedido pago e ainda não enviado.");
+    const { sender } = await settingsTx(tx);
+    const s = senderSchema.safeParse(sender);
+    if (!s.success) throw new DomainError("invalid_state", "Complete o remetente em Configurações › Expedição (endereço de onde sai o pacote).");
+    await saveRecipientTx(tx, ctx.orgId, ctx.userId, actor.ip ?? null, o, d.recipient);
+    return s.data.cep;
+  });
+  const body = {
+    from: { postal_code: from }, to: { postal_code: d.recipient.cep },
+    package: { width: d.pkg.width, length: d.pkg.length, height: d.pkg.height, weight: d.pkg.weightG / 1000 },
+    options: { insurance_value: 0, receipt: false, own_hand: false },
+  };
+  const r = await meFetch<MeQuote[]>(actor, "shipping.manage", "/api/v2/me/shipment/calculate", { method: "POST", body: JSON.stringify(body) }, fetcher);
+  const quotes: Quote[] = (Array.isArray(r) ? r : []).map((q) => ({
+    id: Number(q.id), carrier: q.company?.name ?? "—", service: q.name ?? "—",
+    price: Number(q.custom_price ?? q.price ?? 0), days: q.custom_delivery_time ?? q.delivery_time ?? null, error: q.error ?? null,
+  }));
+  return quotes.sort((a, b) => (a.error ? 1 : 0) - (b.error ? 1 : 0) || a.price - b.price);
+}
+
+async function saveRecipientTx(tx: Tx, orgId: string, userId: string, ip: string | null, o: typeof orders.$inferSelect, r: z.output<typeof recipientSchema>) {
+  const address: ShippingAddress = { cep: r.cep, logradouro: r.logradouro, numero: r.numero, complemento: r.complemento, bairro: r.bairro, cidade: r.cidade, uf: r.uf };
+  const before = { nome: o.customerName, documento: o.customerDoc, telefone: o.customerPhone, endereco: o.shippingAddress };
+  const after = { nome: r.customerName, documento: r.customerDoc, telefone: r.customerPhone, endereco: address };
+  const changes: Record<string, { antes: unknown; depois: unknown }> = {};
+  for (const k of Object.keys(after) as (keyof typeof after)[]) {
+    const a = k === "endereco" ? JSON.stringify(Object.fromEntries(Object.entries(before.endereco ?? {}).filter(([, v]) => v))) : before[k];
+    const b = k === "endereco" ? JSON.stringify(Object.fromEntries(Object.entries(address).filter(([, v]) => v))) : after[k];
+    if ((a ?? null) !== (b ?? null)) changes[k] = { antes: k === "endereco" ? before.endereco : before[k], depois: after[k] };
+  }
+  if (!Object.keys(changes).length) return;
+  await tx.update(orders).set({ customerName: r.customerName, customerDoc: r.customerDoc, customerPhone: r.customerPhone, shippingAddress: address, updatedAt: new Date() })
+    .where(eq(orders.id, o.id));
+  await audit(tx, { orgId, actorUserId: userId, action: "order.recipient_updated", entityType: "order", entityId: o.id,
+    data: { number: o.number, motivo: "conferido na etiqueta", mudancas: changes }, ip });
+}
+
+// ------------------------------------------------------------------ compra
+
+export const buySchema = z.object({ orderId: z.uuid(), serviceId: z.coerce.number().int().min(1), carrier: txt(60).optional(), service: txt(60).optional(), price: z.coerce.number().min(0).optional(), pkg: packageSchema });
+
+type MeCartItem = { id: string; protocol?: string; price?: string | number; delivery_max?: number; service_id?: number };
+type MeOrder = { id: string; protocol?: string; tracking?: string | null; self_tracking?: string | null; status?: string };
+
+export async function buyLabel(actor: Actor, input: z.input<typeof buySchema>, fetcher: typeof fetch = fetch) {
+  const d = parseOrThrow(buySchema, input);
+  // dados do pedido e do remetente (sem segurar transação durante as chamadas externas)
+  const ctxData = await runAs(actor, "shipping.manage", async (tx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.id, d.orderId));
+    if (!o) throw new DomainError("not_found", "Pedido não encontrado.");
+    if (!(SHIPPABLE as readonly string[]).includes(o.status)) throw new DomainError("invalid_state", "Etiqueta só para pedido pago e ainda não enviado.");
+    const [act] = await tx.select({ id: shipments.id }).from(shipments).where(and(eq(shipments.orderId, o.id), eq(shipments.status, "gerada")));
+    if (act) throw new DomainError("invalid_state", "Este pedido já tem etiqueta. Cancele a atual para comprar outra.");
+    const r = recipientSchema.safeParse({ customerName: o.customerName, customerDoc: o.customerDoc ?? "", customerPhone: o.customerPhone ?? "",
+      ...o.shippingAddress, cep: o.shippingAddress.cep ?? "" });
+    if (!r.success) throw new DomainError("validation", `Confira o destinatário: ${r.error.issues[0]?.message ?? "dados incompletos"}`);
+    const s = senderSchema.safeParse((await settingsTx(tx)).sender);
+    if (!s.success) throw new DomainError("invalid_state", "Complete o remetente em Configurações › Expedição.");
+    const lines = await tx.select({ description: orderItems.description, qty: orderItems.qty, unitPrice: orderItems.unitPrice }).from(orderItems).where(eq(orderItems.orderId, o.id));
+    return { o, to: r.data, from: s.data, lines };
+  });
+  const { o, to, from, lines } = ctxData;
+  const cnpj = from.document.length === 14;
+  const cart = {
+    service: d.serviceId,
+    from: { name: from.name, phone: from.phone, email: from.email, ...(cnpj ? { company_document: from.document, state_register: from.stateRegister ?? "" } : { document: from.document }),
+      address: from.logradouro, number: from.numero, complement: from.complemento ?? "", district: from.bairro, city: from.cidade, state_abbr: from.uf, country_id: "BR", postal_code: from.cep },
+    to: { name: to.customerName, phone: to.customerPhone ?? "", email: o.customerEmail ?? "", ...(to.customerDoc.length === 14 ? { company_document: to.customerDoc } : { document: to.customerDoc }),
+      address: to.logradouro, number: to.numero, complement: to.complemento ?? "", district: to.bairro, city: to.cidade, state_abbr: to.uf, country_id: "BR", postal_code: to.cep },
+    products: lines.map((l) => ({ name: l.description.slice(0, 60), quantity: l.qty, unitary_value: Number(l.unitPrice) })),
+    volumes: [{ width: d.pkg.width, length: d.pkg.length, height: d.pkg.height, weight: d.pkg.weightG / 1000 }],
+    options: { insurance_value: 0, receipt: false, own_hand: false, reverse: false, non_commercial: true, platform: "ERP Guardiões",
+      tags: [{ tag: formatOrderNumber(o.number), url: null }] },
+  };
+  const item = await meFetch<MeCartItem>(actor, "shipping.manage", "/api/v2/me/cart", { method: "POST", body: JSON.stringify(cart) }, fetcher);
+  if (!item?.id) throw new DomainError("invalid_state", "O Melhor Envio não devolveu a etiqueta do carrinho.");
+  try {
+    await meFetch(actor, "shipping.manage", "/api/v2/me/shipment/checkout", { method: "POST", body: JSON.stringify({ orders: [item.id] }) }, fetcher);
+  } catch (e) {
+    // não pagou: tira do carrinho para não ficar pendurado
+    await meFetch(actor, "shipping.manage", `/api/v2/me/cart/${encodeURIComponent(item.id)}`, { method: "DELETE" }, fetcher).catch(() => undefined);
+    const msg = e instanceof Error ? e.message : "";
+    throw new DomainError("invalid_state", /saldo|balance|insuficiente/i.test(msg) ? "Saldo insuficiente na carteira do Melhor Envio: coloque saldo e tente de novo." : msg || "Falha ao pagar a etiqueta.");
+  }
+  // paga: daqui para frente a etiqueta é guardada mesmo se gerar falhar (dá para gerar de novo ao imprimir)
+  let tracking: string | null = null, generateError: string | null = null;
+  try {
+    await meFetch(actor, "shipping.manage", "/api/v2/me/shipment/generate", { method: "POST", body: JSON.stringify({ orders: [item.id] }) }, fetcher);
+    const info = await meFetch<MeOrder>(actor, "shipping.manage", `/api/v2/me/orders/${encodeURIComponent(item.id)}`, { method: "GET" }, fetcher).catch(() => null);
+    tracking = info?.tracking || info?.self_tracking || null;
+  } catch (e) { generateError = e instanceof Error ? e.message : "falha ao gerar"; }
+  const q = Number(item.price ?? d.price ?? 0);
+  return runAs(actor, "shipping.manage", async (tx, ctx) => {
+    const [sh] = await tx.insert(shipments).values({
+      orgId: ctx.orgId, orderId: o.id, externalId: item.id, protocol: item.protocol ?? null, serviceId: d.serviceId,
+      carrier: d.carrier ?? "Melhor Envio", service: d.service ?? `Serviço ${d.serviceId}`, price: q.toFixed(2), deliveryDays: item.delivery_max ?? null,
+      package: d.pkg as ShipPackage, tracking, createdBy: ctx.userId,
+    }).returning();
+    if (tracking) await tx.update(orders).set({ trackingCode: tracking, updatedAt: new Date() }).where(eq(orders.id, o.id));
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "shipment.bought", entityType: "order", entityId: o.id,
+      data: { number: o.number, servico: sh.service, transportadora: sh.carrier, valor: sh.price, embalagem: d.pkg, rastreio: tracking, protocolo: item.protocol ?? null }, ip: actor.ip });
+    return { shipment: sh, generateError };
+  });
+}
+
+// ------------------------------------------------------------------ impressão e cancelamento
+
+/** Um link com as etiquetas de vários pedidos (PDF 10x15 se a conta do Melhor Envio estiver configurada para térmica). */
+export async function printLabels(actor: Actor, orderIds: string[], fetcher: typeof fetch = fetch) {
+  const ids = z.array(z.uuid()).min(1).max(200).parse(orderIds);
+  const list = await runAs(actor, "shipping.manage", (tx) => tx.select().from(shipments).where(and(inArray(shipments.orderId, ids), eq(shipments.status, "gerada"))));
+  if (!list.length) throw new DomainError("invalid_state", "Nenhum desses pedidos tem etiqueta comprada.");
+  const ext = list.map((s) => s.externalId);
+  // gera de novo as que ainda não têm rastreio (se já estavam geradas, o Melhor Envio só responde que já está)
+  const pending = list.filter((s) => !s.tracking).map((s) => s.externalId);
+  if (pending.length) await meFetch(actor, "shipping.manage", "/api/v2/me/shipment/generate", { method: "POST", body: JSON.stringify({ orders: pending }) }, fetcher).catch(() => undefined);
+  const r = await meFetch<{ url?: string }>(actor, "shipping.manage", "/api/v2/me/shipment/print", { method: "POST", body: JSON.stringify({ mode: "public", orders: ext }) }, fetcher);
+  if (!r?.url) throw new DomainError("invalid_state", "O Melhor Envio não devolveu o link de impressão.");
+  // aproveita para buscar rastreios que faltavam
+  for (const s of list.filter((x) => !x.tracking)) {
+    const info = await meFetch<MeOrder>(actor, "shipping.manage", `/api/v2/me/orders/${encodeURIComponent(s.externalId)}`, { method: "GET" }, fetcher).catch(() => null);
+    const t = info?.tracking || info?.self_tracking;
+    if (t) await runAs(actor, "shipping.manage", async (tx) => {
+      await tx.update(shipments).set({ tracking: t }).where(eq(shipments.id, s.id));
+      await tx.update(orders).set({ trackingCode: t, updatedAt: new Date() }).where(eq(orders.id, s.orderId));
+    });
+  }
+  return { url: r.url, count: list.length };
+}
+
+export const cancelLabelSchema = z.object({ orderId: z.uuid(), reason: txt(200).min(3, "Diga o motivo.") });
+
+export async function cancelLabel(actor: Actor, input: z.input<typeof cancelLabelSchema>, fetcher: typeof fetch = fetch) {
+  const d = parseOrThrow(cancelLabelSchema, input);
+  const sh = await runAs(actor, "shipping.manage", async (tx) =>
+    (await tx.select().from(shipments).where(and(eq(shipments.orderId, d.orderId), eq(shipments.status, "gerada"))))[0]);
+  if (!sh) throw new DomainError("invalid_state", "Este pedido não tem etiqueta ativa.");
+  await meFetch(actor, "shipping.manage", "/api/v2/me/shipment/cancel", { method: "POST",
+    body: JSON.stringify({ order: { id: sh.externalId, reason_id: "2", description: d.reason } }) }, fetcher);
+  return runAs(actor, "shipping.manage", async (tx, ctx) => {
+    await tx.update(shipments).set({ status: "cancelada", canceledAt: new Date(), cancelReason: d.reason }).where(eq(shipments.id, sh.id));
+    const [o] = await tx.select({ number: orders.number, tracking: orders.trackingCode }).from(orders).where(eq(orders.id, d.orderId));
+    if (o?.tracking && o.tracking === sh.tracking) await tx.update(orders).set({ trackingCode: null, updatedAt: new Date() }).where(eq(orders.id, d.orderId));
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "shipment.canceled", entityType: "order", entityId: d.orderId,
+      data: { number: o?.number, servico: sh.service, valor: sh.price, motivo: d.reason }, ip: actor.ip });
+  });
+}
+
+/** Etiquetas ativas de vários pedidos (para a fila de Envios). */
+export async function activeLabels(actor: Actor, orderIds: string[]) {
+  if (!orderIds.length) return new Map<string, { service: string; carrier: string; price: string; tracking: string | null }>();
+  const rows = await runAs(actor, "sales.read", (tx) => tx.select({ orderId: shipments.orderId, service: shipments.service, carrier: shipments.carrier,
+    price: shipments.price, tracking: shipments.tracking }).from(shipments).where(and(inArray(shipments.orderId, orderIds), eq(shipments.status, "gerada"))));
+  return new Map(rows.map((r) => [r.orderId, r]));
+}

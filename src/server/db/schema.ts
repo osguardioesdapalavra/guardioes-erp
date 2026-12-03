@@ -607,7 +607,16 @@ export const shippingSettings = erp.table("shipping_settings", {
   boxItemId: uuid("box_item_id"),
   envelopeMaxItems: integer("envelope_max_items").notNull().default(6),
   updatedAt: ts("updated_at").notNull().defaultNow(),
+  /** remetente da etiqueta (0025) */
+  sender: jsonb("sender").$type<SenderInfo>().notNull().default({}),
+  /** embalagens de envio por quantidade de pacotes (0025) */
+  boxes: jsonb("boxes").$type<ShipBox[]>().notNull().default([]),
 });
+
+export type SenderInfo = { name?: string; document?: string; stateRegister?: string; phone?: string; email?: string;
+  cep?: string; logradouro?: string; numero?: string; complemento?: string; bairro?: string; cidade?: string; uf?: string };
+export type ShipBox = { name: string; maxPacks: number; width: number; length: number; height: number; weightG: number };
+export type ShipPackage = { width: number; length: number; height: number; weightG: number; box?: string };
 
 Object.assign(tables, { shipping_settings: shippingSettings });
 
@@ -914,3 +923,27 @@ export const integrations = erp.table("integrations", {
 }, (t) => [primaryKey({ columns: [t.orgId, t.provider] })]);
 
 Object.assign(tables, { integrations });
+
+/** Etiquetas compradas (0025). Uma "gerada" por pedido; canceladas ficam no histórico. */
+export const shipments = erp.table("shipments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  provider: text("provider").$type<"melhorenvio">().notNull().default("melhorenvio"),
+  externalId: text("external_id").notNull(),
+  protocol: text("protocol"),
+  serviceId: integer("service_id").notNull(),
+  carrier: text("carrier").notNull(),
+  service: text("service").notNull(),
+  price: numeric("price", { precision: 12, scale: 2 }).notNull(),
+  deliveryDays: smallint("delivery_days"),
+  package: jsonb("package").$type<ShipPackage>().notNull(),
+  status: text("status").$type<"gerada" | "cancelada">().notNull().default("gerada"),
+  tracking: text("tracking"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  canceledAt: ts("canceled_at"),
+  cancelReason: text("cancel_reason"),
+});
+
+Object.assign(tables, { shipments });

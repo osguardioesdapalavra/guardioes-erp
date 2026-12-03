@@ -12,6 +12,7 @@ import { getOrder } from "@/server/modules/sales/orders";
 import {
   CHANNEL_LABEL, formatOrderNumber, KIND_LABEL, nextStatuses, STATUS_LABEL, STATUS_TONE, PAYMENT_METHODS, } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
+import { LabelDialog } from "../../envios/labels";
 
 export const metadata = { title: "Pedido" };
 
@@ -75,6 +76,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           </table></div>
           {o.paidAt && <p className="muted small" style={{ marginTop: 8 }}>Pago em {fmt.format(o.paidAt)} · {o.paymentMethod}{o.paymentRef && ` · ${o.paymentRef}`}</p>}
           {o.trackingCode && <p className="muted small">Rastreio: <span className="mono">{o.trackingCode}</span></p>}
+          {can(t, "shipping.manage") && ["pago", "em_producao", "pronto"].includes(o.status) && (
+            <div style={{ marginTop: 8 }}><LabelDialog orderId={o.id} label="Etiqueta de envio" /></div>)}
           {o.cancelReason && <div className="alert warn" style={{ marginTop: 8 }}>Cancelado: {o.cancelReason}</div>}
         </section>
 

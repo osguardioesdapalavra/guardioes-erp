@@ -6,7 +6,9 @@ import { can } from "@/server/modules/access/context";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { dispatchQueue } from "@/server/modules/sales/dispatch";
 import { CHANNEL_LABEL, formatOrderNumber } from "@/server/modules/sales/format";
+import { activeLabels } from "@/server/modules/sales/labels";
 import { requireTenant } from "@/server/web/session";
+import { LabelDialog, PrintLabelsButton } from "./labels";
 
 export const metadata = { title: "Envios" };
 const br = (d: string | null | undefined) => (d ? d.split("-").reverse().join("/") : null);
@@ -17,6 +19,15 @@ export default async function Page() {
   if (!can(t, "sales.read")) return <NoAccess />;
   const q = await dispatchQueue(t);
   const act = can(t, "shipping.manage") || can(t, "sales.manage");
+  const labelsOk = can(t, "shipping.manage");
+  const labels = await activeLabels(t, [...q.toPick, ...q.picked].map((x) => x.o.id));
+  const labelCell = (id: string) => {
+    const l = labels.get(id);
+    if (l) return <><span className="badge ok">{l.carrier} · {l.service}</span><span className="sub mono">{l.tracking ?? "gerando rastreio…"}</span>
+      {labelsOk && <LabelDialog orderId={id} label="Ver etiqueta" />}</>;
+    return labelsOk ? <LabelDialog orderId={id} label="Gerar etiqueta" /> : <span className="muted small">—</span>;
+  };
+  const pickedWithLabel = q.picked.filter((x) => labels.has(x.o.id)).map((x) => x.o.id);
   const ready = q.toPick.filter((x) => x.ready).length;
   const lineText = (ls: { qty: number; sku: string }[]) => ls.map((l) => `${l.qty}× ${l.sku}`).join(", ");
   const who = (o: (typeof q.picked)[number]["o"]) => (
@@ -43,7 +54,7 @@ export default async function Page() {
         {q.toPick.length === 0 ? <p className="muted">Nada para separar.</p> : (
           <ActionForm action={pickAction} resetOnOk>
             <div className="table-wrap"><table>
-              <thead><tr>{act && <th><span className="sr-only">Marcar</span></th>}<th>Pedido</th><th>Itens</th><th>Pago em</th><th>Envio prometido</th><th>Estoque</th></tr></thead>
+              <thead><tr>{act && <th><span className="sr-only">Marcar</span></th>}<th>Pedido</th><th>Itens</th><th>Pago em</th><th>Envio prometido</th><th>Estoque</th><th>Etiqueta</th></tr></thead>
               <tbody>{q.toPick.map(({ o, lines, ready: ok, problem }) => (
                 <tr key={o.id}>
                   {act && <td><input type="checkbox" name="ids" value={o.id} defaultChecked={ok} disabled={!ok} aria-label={`Separar ${formatOrderNumber(o.number)}`} /></td>}
@@ -51,6 +62,7 @@ export default async function Page() {
                   <td>{o.paidAt ? new Date(o.paidAt).toLocaleDateString("pt-BR", { timeZone: t.timezone }) : "—"}</td>
                   <td>{br(o.lotShipsOn) ?? (o.kind === "pre_venda" ? <span className="muted small">defina no lote</span> : "imediato")}</td>
                   <td>{ok ? <span className="badge ok">pronto para separar</span> : <span className="badge warn">{problem}</span>}</td>
+                  <td>{labelCell(o.id)}</td>
                 </tr>))}</tbody>
             </table></div>
             {act && <div className="row" style={{ marginTop: 12, gap: 12 }}>
@@ -62,15 +74,18 @@ export default async function Page() {
 
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>2 · Separados: postar</h2>
-          {q.picked.length > 0 && <Link className="btn btn-ghost btn-sm" href="/app/envios/separacao">Imprimir separação e endereços</Link>}</div>
+          <div className="row" style={{ gap: 8 }}>
+            {labelsOk && pickedWithLabel.length > 0 && <PrintLabelsButton orderIds={pickedWithLabel} />}
+            {q.picked.length > 0 && <Link className="btn btn-ghost btn-sm" href="/app/envios/separacao">Imprimir separação e endereços</Link>}</div></div>
         {q.picked.length === 0 ? <p className="muted">Nenhum pedido separado.</p> : (
           <ActionForm action={shipAction} resetOnOk>
             <div className="table-wrap"><table>
-              <thead><tr>{act && <th><span className="sr-only">Marcar</span></th>}<th>Pedido</th><th>Itens</th><th>Valor</th><th>Rastreio (opcional)</th></tr></thead>
+              <thead><tr>{act && <th><span className="sr-only">Marcar</span></th>}<th>Pedido</th><th>Itens</th><th>Valor</th><th>Etiqueta</th><th>Rastreio</th></tr></thead>
               <tbody>{q.picked.map(({ o, lines }) => (
                 <tr key={o.id}>
                   {act && <td><input type="checkbox" name="ids" value={o.id} defaultChecked aria-label={`Enviar ${formatOrderNumber(o.number)}`} /></td>}
                   <td>{who(o)}</td><td className="small">{lineText(lines)}</td><td className="money">{formatBRL(parseMoney(o.total))}</td>
+                  <td>{labelCell(o.id)}</td>
                   <td><input name={`track_${o.id}`} defaultValue={o.trackingCode ?? ""} placeholder="ex.: AB123456789BR" aria-label={`Rastreio de ${formatOrderNumber(o.number)}`} style={{ width: 190 }} /></td>
                 </tr>))}</tbody>
             </table></div>
