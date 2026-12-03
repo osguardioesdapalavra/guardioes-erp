@@ -20,7 +20,7 @@ import { runAs, type Actor } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { meFetch } from "@/server/modules/integrations/melhorenvio";
 import { formatOrderNumber } from "./format";
-import { deliverOrders, shipOrders } from "./dispatch";
+import { deliverOrders, pickOrders, shipOrders } from "./dispatch";
 import { expandToStock } from "./orders";
 import { shippingTx } from "./shipping";
 
@@ -343,11 +343,14 @@ export async function syncLabelStatuses(actor: Actor, fetcher: typeof fetch = fe
     });
     if (!st || !POSTED.has(st)) continue;
     let status = row.status;
+    if (status === "pago" || status === "em_producao") {   // postou sem separar no sistema: separa agora (reserva o estoque) e segue
+      const p = await pickOrders(actor, [row.s.orderId]);
+      if (p.ok.length) status = "pronto";
+      else out.notes.push(`${formatOrderNumber(row.number)} foi postado, mas não deu para separar: ${p.failed[0]?.reason ?? "confira o estoque"}`);
+    }
     if (status === "pronto") {
       const r = await shipOrders(actor, [{ id: row.s.orderId, tracking: tracking ?? undefined }]);
       if (r.ok.length) { out.shipped.push(row.number); status = "enviado"; } else out.notes.push(`${formatOrderNumber(row.number)}: ${r.failed[0]?.reason ?? "não deu para marcar enviado"}`);
-    } else if (status === "pago" || status === "em_producao") {
-      out.notes.push(`${formatOrderNumber(row.number)} foi postado mas não está separado: separe para dar baixa no estoque.`);
     }
     if (st === "delivered" && status === "enviado") {
       const r = await deliverOrders(actor, [row.s.orderId]);

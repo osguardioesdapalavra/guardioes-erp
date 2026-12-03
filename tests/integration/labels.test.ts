@@ -182,6 +182,20 @@ describe("rastreio automático", () => {
     expect(r.delivered).toHaveLength(1);
     expect((await getOrder(o.actor, o.orderId)).order.status).toBe("entregue");
   });
+
+  it("etiqueta comprada e postada sem separar no sistema: separa sozinho e marca enviado", async () => {
+    const o = await setup(true);
+    const me = fakeMe({ meStatus: () => "posted" });
+    await connectMelhorEnvio(o.actor, "codigo-autorizacao-xyz", me.f);
+    await saveLabelSettings(o.actor, { sender, boxes: [{ name: "6 pacotes", maxPacks: 6, width: 18, length: 25, height: 5, weightG: 130 }] });
+    await quoteLabel(o.actor, { orderId: o.orderId, recipient, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f);
+    await buyLabel(o.actor, { orderId: o.orderId, serviceId: 1, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f);
+    const r = await syncLabelStatuses(o.actor, me.f, { maxAgeMin: 0 });
+    expect(r.shipped).toHaveLength(1);
+    const { order, events } = await getOrder(o.actor, o.orderId);
+    expect(order.status).toBe("enviado");
+    expect(events.map((e) => e.e.toStatus)).toEqual(["aberto", "pago", "pronto", "enviado"]);
+  });
 });
 
 describe("etiquetas em lote", () => {
