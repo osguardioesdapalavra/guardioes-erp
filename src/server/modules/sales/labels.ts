@@ -208,7 +208,7 @@ export async function buyLabel(actor: Actor, input: z.input<typeof buySchema>, f
   const cnpj = from.document.length === 14;
   const cart = {
     service: d.serviceId,
-    from: { name: from.name, phone: from.phone, email: from.email, ...(cnpj ? { company_document: from.document, state_register: from.stateRegister ?? "" } : { document: from.document }),
+    from: { name: from.name, phone: from.phone, email: from.email, ...(cnpj ? { company_document: from.document, ...(from.stateRegister ? { state_register: from.stateRegister } : {}) } : { document: from.document }),
       address: from.logradouro, number: from.numero, complement: from.complemento ?? "", district: from.bairro, city: from.cidade, state_abbr: from.uf, country_id: "BR", postal_code: from.cep },
     to: { name: to.customerName, phone: to.customerPhone ?? "", email: o.customerEmail ?? "", ...(to.customerDoc.length === 14 ? { company_document: to.customerDoc } : { document: to.customerDoc }),
       address: to.logradouro, number: to.numero, complement: to.complemento ?? "", district: to.bairro, city: to.cidade, state_abbr: to.uf, country_id: "BR", postal_code: to.cep },

@@ -70,7 +70,7 @@ export default async function Page() {
           <div className="grid grid-3">
             <Field name="name" label="Nome na etiqueta" defaultValue={sd.name ?? ""} required disabled={!manage} />
             <Field name="document" label="CNPJ (ou CPF)" defaultValue={sd.document ?? ""} inputMode="numeric" required disabled={!manage} />
-            <Field name="stateRegister" label="Inscrição estadual" defaultValue={sd.stateRegister ?? ""} help="Vazio se for isento." disabled={!manage} />
+            <Field name="stateRegister" label="Inscrição estadual" defaultValue={sd.stateRegister ?? ""} help="MEI sem inscrição: deixe vazio ou escreva ISENTO." disabled={!manage} />
           </div>
           <div className="grid grid-3">
             <Field name="phone" label="Telefone" defaultValue={sd.phone ?? ""} inputMode="tel" required disabled={!manage} />
