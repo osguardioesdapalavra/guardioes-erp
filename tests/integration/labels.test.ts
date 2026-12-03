@@ -19,7 +19,7 @@ beforeAll(() => {
 beforeEach(resetDb);
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null };
-function fakeMe(opts: { balanceOk?: boolean; meStatus?: () => string } = {}) {
+function fakeMe(opts: { balanceOk?: boolean; meStatus?: () => string; onlyJadlog?: boolean } = {}) {
   const calls: Call[] = [];
   const f = (async (u: string | URL | Request, init?: RequestInit) => {
     const url = String(u);
@@ -28,6 +28,13 @@ function fakeMe(opts: { balanceOk?: boolean; meStatus?: () => string } = {}) {
     if (url.endsWith("/oauth/token")) return ok({ expires_in: 2592000, access_token: "acesso", refresh_token: "renova" });
     if (url.endsWith("/api/v2/me")) return ok({ firstname: "Daniel", email: "d@exemplo.com" });
     if (url.endsWith("/api/v2/me/companies")) return ok({ data: [] });
+    if (url.endsWith("/shipment/calculate") && opts.onlyJadlog) {
+      const b = init?.body ? JSON.parse(String(init.body)) : {};
+      return ok(b.services === "1,2,17" ? [
+        { id: 1, name: "PAC", price: "22.10", delivery_time: 7, company: { name: "Correios" } },
+        { id: 17, name: "Mini Envios", error: "Dimensões acima do permitido.", company: { name: "Correios" } },
+      ] : [{ id: 3, name: ".Package", price: "36.56", delivery_time: 10, company: { name: "Jadlog" } }]);
+    }
     if (url.endsWith("/shipment/calculate")) return ok([
       { id: 2, name: "SEDEX", price: "31.90", delivery_time: 2, company: { name: "Correios" } },
       { id: 1, name: "PAC", price: "19.40", delivery_time: 6, company: { name: "Correios" } },
@@ -89,6 +96,7 @@ describe("etiquetas pelo Melhor Envio", () => {
       .rejects.toMatchObject({ fields: { "recipient.customerDoc": expect.any(String) } });
     const quotes = await quoteLabel(o.actor, { orderId: o.orderId, recipient, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f);
     expect(quotes.map((q) => [q.service, q.price, q.error === null])).toEqual([["PAC", 19.4, true], ["SEDEX", 31.9, true], [".Package", 0, false]]);
+    expect(me.calls.filter((c) => c.url.endsWith("/shipment/calculate"))).toHaveLength(1);   // Correios já veio: não cota de novo
     const calc = me.calls.find((c) => c.url.endsWith("/shipment/calculate"))!;
     expect(calc.body).toMatchObject({ from: { postal_code: "89266464" }, to: { postal_code: "89200000" }, package: { weight: 0.13 }, options: { insurance_value: 0 } });
     // destinatário conferido ficou no pedido, com auditoria
@@ -122,6 +130,16 @@ describe("etiquetas pelo Melhor Envio", () => {
     expect((await getOrder(o.actor, o.orderId)).order.trackingCode).toBeNull();
     await financeOverview(o.actor);
     expect((await fin()).map((r) => r.status)).toEqual(["cancelado"]);
+  });
+
+  it("conta que não devolve Correios: cota PAC/SEDEX/Mini Envios à parte e mostra junto (preço ou motivo)", async () => {
+    const o = await setup();
+    const me = fakeMe({ onlyJadlog: true });
+    await connectMelhorEnvio(o.actor, "codigo-autorizacao-xyz", me.f);
+    await saveLabelSettings(o.actor, { sender, boxes: [{ name: "6 pacotes", maxPacks: 6, width: 18, length: 25, height: 5, weightG: 130 }] });
+    const quotes = await quoteLabel(o.actor, { orderId: o.orderId, recipient, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f);
+    expect(quotes.map((q) => [q.carrier, q.service, q.error])).toEqual([
+      ["Correios", "PAC", null], ["Jadlog", ".Package", null], ["Correios", "Mini Envios", "Dimensões acima do permitido."]]);
   });
 
   it("sem saldo: tira do carrinho e não grava etiqueta", async () => {

@@ -135,6 +135,7 @@ export type Quote = { id: number; carrier: string; service: string; price: numbe
 type MeQuote = { id: number; name?: string; price?: string | number; custom_price?: string | number; delivery_time?: number; custom_delivery_time?: number;
   error?: string; company?: { name?: string } };
 
+const CORREIOS_IDS = [1, 2, 17];   // PAC, SEDEX, Mini Envios
 const SHIPPABLE = ["pago", "em_producao", "pronto"] as const;
 
 /** Grava destinatário corrigido no pedido (com antes → depois na auditoria) e cota no Melhor Envio. */
@@ -155,8 +156,15 @@ export async function quoteLabel(actor: Actor, input: z.input<typeof quoteSchema
     package: { width: d.pkg.width, length: d.pkg.length, height: d.pkg.height, weight: d.pkg.weightG / 1000 },
     options: { insurance_value: 0, receipt: false, own_hand: false },
   };
-  const r = await meFetch<MeQuote[]>(actor, "shipping.manage", "/api/v2/me/shipment/calculate", { method: "POST", body: JSON.stringify(body) }, fetcher);
-  const quotes: Quote[] = (Array.isArray(r) ? r : []).map((q) => ({
+  const calc = (b: object) => meFetch<MeQuote[]>(actor, "shipping.manage", "/api/v2/me/shipment/calculate", { method: "POST", body: JSON.stringify(b) }, fetcher)
+    .then((x) => (Array.isArray(x) ? x : []));
+  const r = await calc(body);
+  // Correios sempre na comparação: se a conta não devolveu, pede PAC, SEDEX e Mini Envios explicitamente
+  // (vem com preço ou com o motivo do Melhor Envio para não atender).
+  if (!r.some((q) => CORREIOS_IDS.includes(Number(q.id)))) {
+    try { r.push(...await calc({ ...body, services: CORREIOS_IDS.join(",") })); } catch { /* segue só com o que veio */ }
+  }
+  const quotes: Quote[] = r.map((q) => ({
     id: Number(q.id), carrier: q.company?.name ?? "—", service: q.name ?? "—",
     price: Number(q.custom_price ?? q.price ?? 0), days: q.custom_delivery_time ?? q.delivery_time ?? null, error: q.error ?? null,
   }));
