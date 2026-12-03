@@ -13,6 +13,7 @@ export default async function Page() {
     { href: "/app/pedidos/lotes", title: "Lotes de pré-venda", text: "Capacidade, datas e encerramento de cada lote.", ok: can(t, "sales.read") },
     { href: "/app/fornecedores", title: "Fornecedores", text: "Quem vende para você: gráfica, filamento, embalagens.", ok: can(t, "purchasing.read") },
     { href: "/app/expedicao", title: "Expedição", text: "Envelope ou caixa por pedido, e até quantos itens cabem no envelope.", ok: can(t, "sales.read") },
+    { href: "/app/integracoes", title: "Integrações", text: "Melhor Envio (frete e etiquetas) e outras contas que o ERP usa.", ok: can(t, "sales.read") },
     { href: "/app/organizacao", title: "Organização", text: "Nome, fuso horário e moeda.", ok: can(t, "org.manage") },
     { href: "/app/auditoria", title: "Auditoria", text: "Quem fez o quê e quando. Registro que não pode ser apagado.", ok: can(t, "audit.read") },
     { href: "/app/conta", title: "Minha conta", text: "Seu nome, senha e aparelhos conectados.", ok: true },

@@ -898,3 +898,19 @@ Object.assign(tables, {
   partners, coupons, partner_settings: partnerSettings, partner_payouts: partnerPayouts, partner_commissions: partnerCommissions,
   partner_contents: partnerContents, partner_adjustments: partnerAdjustments, attachments,
 });
+
+/** Integrações por empresa (0024). Tokens cifrados com AES-256-GCM (src/server/lib/secretbox.ts). */
+export const integrations = erp.table("integrations", {
+  orgId: uuid("org_id").notNull(),
+  provider: text("provider").$type<"melhorenvio">().notNull(),
+  env: text("env").$type<"producao" | "sandbox">().notNull(),
+  accessTokenEnc: text("access_token_enc").notNull(),
+  refreshTokenEnc: text("refresh_token_enc"),
+  expiresAt: ts("expires_at"),
+  account: jsonb("account").$type<{ name?: string; email?: string; document?: string; companies?: { id: string; name: string; document?: string | null }[] }>().notNull().default({}),
+  connectedBy: uuid("connected_by"),
+  connectedAt: ts("connected_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.provider] })]);
+
+Object.assign(tables, { integrations });
