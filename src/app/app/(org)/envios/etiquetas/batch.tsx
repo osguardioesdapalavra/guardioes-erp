@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState, useTransition } from "react";
 import { buyBatchAction, quoteBatchAction } from "@/app/actions/labels";
+import { LabelDialog } from "../labels";
 
 type Row = { id: string; number: number; customerName: string; customerPhone: string | null; place: string; packs: number;
   box: { name: string; width: number; length: number; height: number; weightG: number } | null; problem: string | null };
@@ -74,7 +75,7 @@ export function BatchLabels({ rows, disabled }: { rows: Row[]; disabled: boolean
               <td><Link href={`/app/pedidos/${r.id}`}><b>{pn(r.number)}</b></Link> · {r.customerName}</td>
               <td>{r.place || "—"}</td>
               <td className="small">{r.box ? `${r.box.name} · ${r.packs} pct` : "—"}</td>
-              <td>{r.problem ? <span className="badge warn">{r.problem}</span>
+              <td>{r.problem ? <><span className="badge warn">{r.problem}</span> <LabelDialog orderId={r.id} label="Corrigir e gerar" /></>
                 : qr?.error ? <span className="badge warn">{qr.error}</span>
                 : qr ? (
                   <select value={choice[r.id] ?? ""} onChange={(e) => setChoice({ ...choice, [r.id]: Number(e.target.value) })} aria-label={`Serviço de ${pn(r.number)}`}>
