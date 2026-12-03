@@ -11,6 +11,7 @@
  */
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { items, orderItems, orders, presaleLots, siteSync, units } from "@/server/db/schema";
+import { isValidCpf } from "@/server/lib/documentos";
 import { DomainError } from "@/server/lib/errors";
 import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
 import { audit } from "@/server/modules/audit/audit";
@@ -25,6 +26,12 @@ export const SITE_ORDERS_URL = process.env.SITE_PEDIDOS_URL || "https://osguardi
 const KIT_SKU: Record<string, string> = { k1: "KIT-1", k3: "KIT-3", k6: "KIT-6" };
 const REFUNDED = new Set(["refunded", "charged_back", "cancelled"]);
 
+/** CPF do pedido do site (campo do checkout desde 03/12 ou o do pagador no Mercado Pago), só se válido. */
+function siteCpf(p: { cliente?: { cpf?: string } }) {
+  const d = (p.cliente?.cpf ?? "").replace(/\D/g, "");
+  return d.length === 11 && isValidCpf(d) ? d : null;
+}
+
 /** Pedido como o site guarda (só o que o ERP usa). */
 export type SiteOrder = {
   id: string; kit: string; teste?: boolean; modo?: string; status?: string; mp_status?: string | null;
@@ -32,7 +39,7 @@ export type SiteOrder = {
   freteTabela?: number; freteBase?: number; frete?: number; total?: number;
   lote?: number | null; loteNome?: string | null; plaquinha?: boolean; fundador?: boolean;
   cupom?: { codigo: string; rotulo?: string; descProduto?: number; descFrete?: number; parceiro?: string | null; comissaoPct?: number } | null;
-  cliente?: { nome?: string; email?: string; whatsapp?: string };
+  cliente?: { nome?: string; email?: string; whatsapp?: string; cpf?: string };
   endereco?: { cep?: string; rua?: string; numero?: string; complemento?: string; bairro?: string; cidade?: string; uf?: string };
   pagamento?: { id?: number | string; metodo?: string; tipo?: string; parcelas?: number; valor?: number; liquido?: number | null; data?: string };
   criado?: string; rastreio?: string; enviadoEm?: string;
@@ -106,6 +113,9 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
             const pid = await partnerForCouponTx(tx, p.cupom);
             if (pid) patch.partnerId = pid;
           }
+          // CPF que chegou depois (checkout novo ou busca no Mercado Pago): só preenche se o pedido ainda não tem
+          const cpf = siteCpf(p);
+          if (cpf && !existing.customerDoc) patch.customerDoc = cpf;
           if (Object.keys(patch).length) await tx.update(orders).set({ ...patch, updatedAt: new Date() }).where(eq(orders.id, existing.id));
           // estorno depois de importado: cancela se ainda não foi separado/enviado
           if (refunded && ["pago", "em_producao"].includes(existing.status)) {
@@ -143,6 +153,7 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
         const [o] = await tx.insert(orders).values({
           orgId: ctx.orgId, number, kind: "pre_venda", channel: "site", status: "pago", lotId: lot.id, unitId: unit.id,
           customerName: (c.nome || "Cliente do site").slice(0, 160).padEnd(2, "."), customerEmail: c.email || null, customerPhone: c.whatsapp || null,
+          customerDoc: siteCpf(p),
           shippingAddress: { cep: a.cep, logradouro: a.rua, numero: a.numero, complemento: a.complemento, bairro: a.bairro, cidade: a.cidade, uf: a.uf },
           subtotal: toDecimalString(e.preco), discount: toDecimalString(e.descProduto), shipping: toDecimalString(e.frete), total: toDecimalString(e.total),
           paymentMethod: [p.pagamento?.metodo, p.pagamento?.tipo].filter(Boolean).join(" / ") || "mercado_pago",
@@ -207,6 +218,13 @@ export async function syncFromSite(actor: Actor, fetcher?: typeof fetch): Promis
     } catch (e) {
       partnerProblems.push(`Influenciadores: ${e instanceof Error ? e.message : "erro"}`);
     }
+  }
+  // pede ao site para completar os CPFs dos pedidos antigos com o do pagador no Mercado Pago (cada pedido uma vez só)
+  if (process.env.SITE_PEDIDOS_SENHA) {
+    try {
+      await (fetcher ?? fetch)(SITE_ORDERS_URL, { method: "POST", headers: { "x-senha": process.env.SITE_PEDIDOS_SENHA, "content-type": "application/json" },
+        body: JSON.stringify({ acao: "buscar-cpfs" }), cache: "no-store", signal: AbortSignal.timeout(25_000) });
+    } catch { /* site antigo ou fora do ar: segue sem */ }
   }
   try {
     result = await importSiteOrders(actor, await fetchSiteOrders(fetcher));

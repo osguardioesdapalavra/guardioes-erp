@@ -85,3 +85,21 @@ describe("importação dos pedidos do site (somente leitura)", () => {
     if (old === undefined) delete process.env.SITE_PEDIDOS_SENHA; else process.env.SITE_PEDIDOS_SENHA = old;
   });
 });
+
+describe("CPF dos pedidos do site", () => {
+  it("importa o CPF válido e completa depois o pedido que veio sem (sem sobrescrever o que já tem)", async () => {
+    const o = await setup();
+    const semCpf: SiteOrder = { ...antigo, id: "GP-SEMCPF" };
+    const comCpf: SiteOrder = { ...antigo, id: "GP-COMCPF", cliente: { ...cliente, cpf: "529.982.247-25" } };
+    const invalido: SiteOrder = { ...antigo, id: "GP-CPFINV", cliente: { ...cliente, cpf: "111.111.111-11" } };
+    await importSiteOrders(o.actor, payload([semCpf, comCpf, invalido]));
+    const doc = async (ref: string) => (await listOrders(o.actor)).find((x) => x.order.externalRef === ref)?.order.customerDoc ?? null;
+    expect(await doc("GP-COMCPF")).toBe("52998224725");
+    expect(await doc("GP-SEMCPF")).toBeNull();
+    expect(await doc("GP-CPFINV")).toBeNull();
+    // o site achou o CPF do pagador no Mercado Pago: a próxima importação completa
+    await importSiteOrders(o.actor, payload([{ ...semCpf, cliente: { ...cliente, cpf: "39053344705" } }, { ...comCpf, cliente: { ...cliente, cpf: "39053344705" } }]));
+    expect(await doc("GP-SEMCPF")).toBe("39053344705");
+    expect(await doc("GP-COMCPF")).toBe("52998224725");
+  });
+});

@@ -21,8 +21,22 @@ export default async function Page() {
   const act = can(t, "shipping.manage") || can(t, "sales.manage");
   const labelsOk = can(t, "shipping.manage");
   const labels = await activeLabels(t, [...q.toPick, ...q.picked].map((x) => x.o.id));
+  const waCpf = (o: { number: number; customerName: string; customerPhone: string | null }) => {
+    const d = (o.customerPhone ?? "").replace(/\D/g, "");
+    if (d.length < 10) return null;
+    const msg = `Olá, ${o.customerName.split(" ")[0]}! Aqui é dos Guardiões da Palavra. Para gerar a etiqueta do seu pedido ${formatOrderNumber(o.number)}, os Correios pedem o CPF de quem vai receber. Pode me mandar por aqui?`;
+    return `https://wa.me/55${d.replace(/^55(?=\d{10,11}$)/, "")}?text=${encodeURIComponent(msg)}`;
+  };
+  const byId = new Map([...q.toPick, ...q.picked].map((x) => [x.o.id, x.o]));
   const labelCell = (id: string) => {
     const l = labels.get(id);
+    const ord = byId.get(id);
+    if (!l && ord && !ord.customerDoc) {
+      const wa = waCpf(ord);
+      return <><span className="badge warn">sem CPF</span>
+        {wa && <a className="sub" href={wa} target="_blank" rel="noopener noreferrer">pedir no WhatsApp</a>}
+        {labelsOk && <LabelDialog orderId={id} label="Gerar etiqueta" />}</>;
+    }
     if (l) return <><span className="badge ok">{l.carrier} · {l.service}</span><span className="sub mono">{l.tracking ?? "gerando rastreio…"}</span>
       {labelsOk && <LabelDialog orderId={id} label="Ver etiqueta" />}</>;
     return labelsOk ? <LabelDialog orderId={id} label="Gerar etiqueta" /> : <span className="muted small">—</span>;
