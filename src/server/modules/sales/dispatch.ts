@@ -49,11 +49,13 @@ export async function dispatchQueue(actor: Actor) {
       if (reserved.has(o.id)) { toPick.push({ o, lines: ls, ready: true, problem: null }); continue; }
       let needs: { itemId: string; qty: string }[] = [];
       let problem: string | null = null;
+      let pack: string | null = null;
       try {
         needs = await expandToStock(tx, ls.map((l) => ({ itemId: l.itemId, qty: l.qty })));
-        const pack = choosePackaging(ship, needs);
-        if (pack) needs.push({ itemId: pack, qty: "1.000" });
+        pack = choosePackaging(ship, needs);
       } catch (e) { problem = isDomainError(e) ? e.message : "Composição inválida."; }
+      // embalagem em falta não bloqueia: só consome do livre quando houver
+      if (pack && !needs.some((n) => n.itemId === pack) && (free.get(`${o.unitId}:${pack}`) ?? 0n) >= 1000n) needs.push({ itemId: pack, qty: "1.000" });
       const short: string[] = [];
       for (const n of needs) {
         const k = `${o.unitId}:${n.itemId}`;

@@ -225,10 +225,15 @@ async function reserveForOrder(tx: Tx, ctx: TenantCtx, order: { id: string; unit
   const lines = await tx.select({ itemId: orderItems.itemId, qty: orderItems.qty }).from(orderItems).where(eq(orderItems.orderId, order.id));
   const needs = await expandToStock(tx, lines);
   // embalagem de envio: uma por pedido (envelope ou caixa, pela quantidade de itens; Configurações › Expedição)
+  // Sem embalagem em estoque não trava a separação: reserva o que der e avisa no pedido.
   const pack = choosePackaging(await shippingTx(tx, ctx.orgId), needs);
-  if (pack) {
-    const same = needs.find((n) => n.itemId === pack);
-    if (same) same.qty = fromMilli(toMilli(same.qty) + 1000n); else needs.push({ itemId: pack, qty: "1.000" });
+  let packWarning: string | null = null;
+  if (pack && !needs.some((n) => n.itemId === pack)) {
+    const [p] = await tx.select({ sku: items.sku, name: items.name,
+      free: sql<string>`coalesce((select (b.on_hand - b.reserved)::text from erp.stock_balances b
+        where b.item_id = items.id and b.unit_id = ${order.unitId}), '0')` }).from(items).where(eq(items.id, pack)).limit(1);
+    if (p && toMilli(Number(p.free).toFixed(3)) >= 1000n) needs.push({ itemId: pack, qty: "1.000" });
+    else if (p) packWarning = `Sem ${p.name.toLowerCase()} (${p.sku}) no estoque da unidade: embalagem não baixada. Dê entrada em Estoque quando comprar.`;
   }
   // confere tudo antes para dizer de uma vez o que falta (o CHECK do banco continua garantindo sob concorrência)
   const info = await tx.select({ id: items.id, sku: items.sku, unit: items.unit,
@@ -245,7 +250,7 @@ async function reserveForOrder(tx: Tx, ctx: TenantCtx, order: { id: string; unit
   for (const n of needs) {
     await reserveInTx(tx, ctx, { itemId: n.itemId, unitId: order.unitId, qty: n.qty, refType: REF_TYPE, refId: order.id });
   }
-  return needs;
+  return { needs, packWarning };
 }
 
 async function activeReservations(tx: Tx, orderId: string) {
@@ -440,8 +445,8 @@ export async function advanceOrder(actor: Actor, orderId: string, to: OrderStatu
       // pré-venda reserva agora (pacotes prontos); pronta entrega já reservou ao criar
       const active = await activeReservations(tx, o.id);
       if (!active.length) {
-        await reserveForOrder(tx, ctx, o);
-        note = [note, "Estoque reservado para envio."].filter(Boolean).join(" ");
+        const { packWarning } = await reserveForOrder(tx, ctx, o);
+        note = [note, "Estoque reservado para envio.", packWarning].filter(Boolean).join(" ");
       }
     }
     if (to === "enviado") {

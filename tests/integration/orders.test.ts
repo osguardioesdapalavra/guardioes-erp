@@ -123,7 +123,7 @@ describe("pedidos · pré-venda e lote", () => {
 
     await advanceOrder(actor, o.id, "em_producao");
     // sem pacotes prontos não dá para separar
-    await expect(advanceOrder(actor, o.id, "pronto")).rejects.toThrow("ENVELOPE-ENVIO (precisa 1 un, livre 0 un); PACOTE-ORIGEM (precisa 4 un, livre 0 un)");
+    await expect(advanceOrder(actor, o.id, "pronto")).rejects.toThrow("Falta estoque nesta unidade: PACOTE-ORIGEM (precisa 4 un, livre 0 un).");
     await stock(actor, unit, id("PACOTE-ORIGEM"), 10);
     await stock(actor, unit, id("ENVELOPE-ENVIO"), 5);   // 4 pacotes: um envelope para o pedido todo
     await advanceOrder(actor, o.id, "pronto");
@@ -141,6 +141,20 @@ describe("pedidos · pré-venda e lote", () => {
     expect(events.map((e) => e.e.toStatus)).toEqual(["aberto", "pago", "em_producao", "pronto", "enviado", "entregue"]);
     expect(reservations.every((r) => r.r.status === "consumida")).toBe(true);
     await expect(cancelOrder(actor, o.id, "desistiu")).rejects.toMatchObject({ code: "invalid_state" });
+  });
+
+  it("sem envelope em estoque a separação segue, sem baixar embalagem, e avisa no pedido", async () => {
+    const { actor, unit, id, lot } = await setup();
+    const o = (await createOrder(actor, { ...cliente, kind: "pre_venda", lotId: lot, unitId: unit, lines: [{ itemId: id("KIT-1"), qty: 1 }] }))!;
+    await markPaid(actor, o.id, { paymentMethod: "pix" });
+    await stock(actor, unit, id("PACOTE-ORIGEM"), 3);
+    await advanceOrder(actor, o.id, "pronto");
+    expect(await balance(actor, id("PACOTE-ORIGEM"))).toEqual({ onHand: 3, reserved: 1 });
+    const { events, reservations } = await getOrder(actor, o.id);
+    expect(events.at(-1)!.e.note).toContain("ENVELOPE-ENVIO");
+    expect(reservations).toHaveLength(1);
+    await advanceOrder(actor, o.id, "enviado");
+    expect(await balance(actor, id("PACOTE-ORIGEM"))).toEqual({ onHand: 2, reserved: 0 });
   });
 
   it("lote não aceita capacidade menor que os pagos e pode ser encerrado", async () => {
