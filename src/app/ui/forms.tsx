@@ -2,6 +2,8 @@
 
 import { createContext, useActionState, useContext, useEffect, useId, useRef, useTransition } from "react";
 import type { FormState } from "@/server/web/form";
+import { ModalClose } from "./modal";
+import { toast } from "./toast";
 
 type Action = (state: FormState, f: FormData) => Promise<FormState>;
 const FieldErrors = createContext<Record<string, string>>({});
@@ -12,10 +14,13 @@ const Pending = createContext(false);
  * O envio é feito manualmente (startTransition) e não pelo atributo action do <form>:
  * no React 19 o form nativo é limpo depois de cada envio, e a pessoa perderia o que
  * digitou quando a validação recusa um campo. Só limpa quando resetOnOk e deu certo.
+ * Deu certo: aviso flutuante de sucesso e, dentro de uma janela, a janela fecha (stayOpen mantém aberta).
  */
-export function ActionForm({ action, children, className = "form", resetOnOk = false, confirm, onOk, ...rest }: {
+export function ActionForm({ action, children, className = "form", resetOnOk = false, confirm, onOk, stayOpen = false, inline = false, ...rest }: {
   action: Action; children: React.ReactNode; className?: string; resetOnOk?: boolean; confirm?: string;
-  onOk?: () => void;   // chamado depois de cada envio que deu certo (ex.: fechar a janela)
+  onOk?: () => void;   // chamado depois de cada envio que deu certo
+  stayOpen?: boolean;   // avisa, mas não fecha a janela (passo de um fluxo que continua nela)
+  inline?: boolean;     // mensagem fica no formulário em vez de aviso (ex.: link que a pessoa precisa copiar)
 } & Omit<React.FormHTMLAttributes<HTMLFormElement>, "action" | "onSubmit">) {
   const [state, dispatch] = useActionState(action, undefined);
   const [pending, startTransition] = useTransition();
@@ -23,7 +28,16 @@ export function ActionForm({ action, children, className = "form", resetOnOk = f
   useEffect(() => { if (state?.ok && resetOnOk) ref.current?.reset(); }, [state, resetOnOk]);
   const okRef = useRef(onOk);
   useEffect(() => { okRef.current = onOk; });
-  useEffect(() => { if (state?.ok) okRef.current?.(); }, [state]);
+  const closeModal = useContext(ModalClose);
+  const closeRef = useRef(closeModal);
+  useEffect(() => { closeRef.current = closeModal; });
+  useEffect(() => {
+    if (!state?.ok) return;
+    okRef.current?.();
+    if (inline) return;
+    toast(state.message ?? "Feito com sucesso.");
+    if (!stayOpen) closeRef.current?.();
+  }, [state, stayOpen, inline]);
   useEffect(() => {
     if (!state?.fields) return;
     const first = Object.keys(state.fields)[0];
@@ -40,7 +54,7 @@ export function ActionForm({ action, children, className = "form", resetOnOk = f
         startTransition(() => dispatch(data));
       }}>
       {state?.error && <div className="alert error" role="alert">{state.error}</div>}
-      {state?.ok && state.message && <div className="alert ok" role="status">{state.message}</div>}
+      {state?.ok && state.message && inline && <div className="alert ok" role="status">{state.message}</div>}
       <Pending.Provider value={pending}>
         <FieldErrors.Provider value={state?.fields ?? {}}>{children}</FieldErrors.Provider>
       </Pending.Provider>

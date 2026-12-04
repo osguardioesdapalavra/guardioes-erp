@@ -20,7 +20,7 @@ test("importar a planilha do Mercado Livre", async ({ page }) => {
     const f = ml.locator("form", { hasText: sku });
     await f.getByLabel("É o produto").selectOption({ label: kit });
     await f.getByRole("button", { name: "Ligar" }).click();
-    await expect(f.locator(".alert.ok")).toContainText("ligado");
+    await expect(page.locator(".toast-tx").last()).toContainText("ligado");
   }
   await page.reload();
   await send();

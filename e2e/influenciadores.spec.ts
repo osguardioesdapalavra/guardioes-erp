@@ -10,7 +10,7 @@ test("comissão do influenciador vira repasse no dia 10 e é paga com NF", async
 
   await page.locator(".side").getByRole("link", { name: "Influenciadores" }).click();
   await page.getByRole("button", { name: "Importar do site" }).click();
-  await expect(page.locator(".alert.ok")).toContainText("Importado do site");
+  await expect(page.locator(".toast-tx").last()).toContainText("Importado do site");
   const row = page.getByRole("row", { name: /Maria Influenciadora/ });
   await expect(row).toContainText("MARIAE2E");
   await expect(row).toContainText("9");   // 3 kits de 3

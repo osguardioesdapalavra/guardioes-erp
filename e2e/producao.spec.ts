@@ -28,7 +28,7 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
     await mov.getByLabel("Custo unit. (entrada)").fill(cost);
     await mov.getByLabel("Motivo").fill("Compra para produção");
     await mov.getByRole("button", { name: "Registrar" }).click();
-    await expect(mov.locator(".alert.ok")).toBeVisible();
+    await expect(page.locator(".toast-tx").last()).toBeVisible();
   }
 
   await page.keyboard.press("Escape");   // fecha a janela de movimentar
@@ -37,7 +37,7 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   const params = page.locator("section", { has: page.getByRole("heading", { name: "Parâmetros da fábrica" }) });
   await params.getByLabel("Energia (R$ por kWh)").fill("0,34");
   await params.getByRole("button", { name: "Salvar" }).click();
-  await expect(params.locator(".alert.ok")).toBeVisible();
+  await expect(page.locator(".toast-tx").last()).toBeVisible();
 
   await page.getByText("+ Nova impressora").click();
   const nova = page.locator("form", { has: page.getByRole("button", { name: "Cadastrar impressora" }) });
@@ -131,8 +131,8 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await emb.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await emb.locator("input[name=pickQty]").first().fill("3");   // a única figura em estoque é a que acabou de sair
   await emb.getByRole("button", { name: "Lançar embalagem" }).click();
-  await expect(emb.locator(".alert.ok")).toBeVisible();
-  await emb.getByRole("button", { name: "Fechar" }).click();
+  await expect(page.locator(".toast-tx").last()).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/13-producao.png`, fullPage: true });
 
   // dashboard da produção

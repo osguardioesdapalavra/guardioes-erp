@@ -34,7 +34,7 @@ export function MlImport({ action, mapAction, items, mapped }: {
         <div style={{ marginTop: 12 }}>
           <div className="alert warn">Anúncio(s) com SKU ainda não ligado a um produto do ERP. Ligue uma vez e envie a mesma planilha de novo.</div>
           {r.unmapped.map((u) => (
-            <ActionForm key={u.sku} action={mapAction} className="row" style={{ flexWrap: "wrap", gap: 10, alignItems: "end", marginTop: 8 }}>
+            <ActionForm key={u.sku} action={mapAction} stayOpen className="row" style={{ flexWrap: "wrap", gap: 10, alignItems: "end", marginTop: 8 }}>
               <input type="hidden" name="sku" value={u.sku} /><input type="hidden" name="title" value={u.title ?? ""} />
               <div style={{ minWidth: 220 }}><b>{u.sku}</b><div className="muted small">{u.title}</div></div>
               <div className="field" style={{ margin: 0 }}>

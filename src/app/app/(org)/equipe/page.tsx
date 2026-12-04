@@ -78,7 +78,7 @@ export default async function Page() {
         {manage && (
           <section className="card">
             <div className="card-head"><h2>Convidar</h2></div>
-            <ActionForm action={inviteAction} resetOnOk>
+            <ActionForm action={inviteAction} resetOnOk inline>
               <Field name="email" label="E-mail" type="email" required />
               <SelectField name="roleId" label="Papel" options={roleOptions}
                 defaultValue={roles.find((r) => r.key === "operador_producao")?.id} />

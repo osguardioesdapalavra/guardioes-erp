@@ -17,7 +17,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await mov.getByLabel("Quantidade").fill("30");
   await mov.getByLabel("Motivo").fill("Caixa para consignado");
   await mov.getByRole("button", { name: "Registrar" }).click();
-  await expect(mov.locator(".alert.ok")).toBeVisible();
+  await expect(page.locator(".toast-tx").last()).toBeVisible();
 
   await page.keyboard.press("Escape");
   await page.locator(".side").getByRole("link", { name: "Consignado" }).click();
@@ -31,14 +31,14 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await ship.getByLabel("Sai de").selectOption({ label: "Unidade principal" });
   await ship.getByLabel("PACOTE-ORIGEM · Pacote surpresa · Coleção Origem", { exact: true }).fill("30");
   await ship.getByRole("button", { name: "Registrar remessa" }).click();
-  await expect(ship.locator(".alert.ok")).toContainText("Remessa registrada");
+  await expect(page.locator(".toast-tx").last()).toContainText("Remessa registrada");
 
   await page.reload();
   const acerto = page.locator("section", { has: page.getByRole("heading", { name: "Acerto / visita" }) });
   await acerto.getByLabel("Sobrou de PACOTE-ORIGEM").fill("10");
   await acerto.getByLabel("Recolhido volta para / reposição sai de").selectOption({ label: "Unidade principal" });
   await acerto.getByRole("button", { name: "Registrar acerto" }).click();
-  await expect(acerto.locator(".alert.ok")).toContainText("20 vendido(s), R$ 598,00 a receber");
+  await expect(page.locator(".toast-tx").last()).toContainText("20 vendido(s), R$ 598,00 a receber");
 
   await page.locator(".side").getByRole("link", { name: "Financeiro" }).click();
   await expect(page.getByRole("heading", { name: "Caixa projetado" })).toBeVisible();
@@ -66,8 +66,8 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await dlg.getByLabel("Já foi pago").check();
   await dlg.getByLabel("Forma de pagamento").selectOption("Pix");
   await dlg.getByRole("button", { name: "Lançar" }).click();
-  await expect(dlg.locator(".alert.ok")).toContainText("Lançamento criado");
-  await dlg.getByRole("button", { name: "Fechar" }).click();
+  await expect(page.locator(".toast-tx").last()).toContainText("Lançamento criado");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);   // deu certo: a janela fecha sozinha
   await page.getByRole("link", { name: "Limpar filtros" }).click();
   await expect(page.getByRole("row", { name: /Energia elétrica/ })).toContainText("Pago");
 

@@ -195,8 +195,10 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
   await mov.getByLabel("Custo unit. (entrada)").fill("0,12");
   await mov.getByLabel("Motivo").fill("Compra de 1 rolo");
   await mov.getByRole("button", { name: "Registrar" }).click();
-  await expect(mov.locator(".alert.ok")).toHaveText("Movimento registrado.");
+  await expect(page.locator(".toast-tx").last()).toHaveText("Movimento registrado.");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);   // deu certo: a janela fecha e o aviso fica
 
+  await page.getByRole("button", { name: "Movimentar", exact: true }).click();
   await mov.getByLabel("Item").selectOption({ label: "PLA-AZUL-1KG · PLA Azul 1 kg (g)" });
   await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await mov.getByLabel("Tipo").selectOption("saida");
@@ -207,7 +209,8 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
   await expect(mov.getByLabel("Motivo")).toHaveValue("Impressão grande demais");   // nada se perdeu
   await mov.getByLabel("Quantidade").fill("620");
   await mov.getByRole("button", { name: "Registrar" }).click();
-  await expect(mov.locator(".alert.ok")).toHaveText("Movimento registrado.");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);   // fechou: o segundo movimento foi gravado
+  await expect(page.locator(".toast-tx").last()).toHaveText("Movimento registrado.");
 
   await page.reload();
   const row = page.getByRole("row", { name: /PLA-AZUL-1KG/ }).first();
@@ -234,7 +237,7 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
   await novo.getByLabel("Nome").fill("Lote Fundador");
   await novo.getByLabel("Capacidade (pedidos pagos)").fill("2");
   await novo.getByRole("button", { name: "Criar lote" }).click();
-  await expect(novo.locator(".alert.ok")).toHaveText("Lote criado.");
+  await expect(page.locator(".toast-tx").last()).toHaveText("Lote criado.");
 
   // pedido de pré-venda: Kit 3 + frete, com erro de validação sem perder o que foi digitado
   await page.goto("/app/pedidos/novo");
@@ -279,7 +282,7 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
     await mov.getByLabel("Quantidade").fill(qty);
     await mov.getByLabel("Motivo").fill("Embalagem do lote");
     await mov.getByRole("button", { name: "Registrar" }).click();
-    await expect(mov.locator(".alert.ok")).toHaveText("Movimento registrado.");
+    await expect(page.locator(".toast-tx").last()).toHaveText("Movimento registrado.");
   }
   await page.goto("/app/pedidos?status=pago");
   await page.getByRole("link", { name: "P00001" }).click();
