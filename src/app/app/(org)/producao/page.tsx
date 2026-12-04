@@ -30,7 +30,16 @@ export default async function Page() {
   const idle = opt.printers.filter((p) => !running.some((r) => r.j.printerId === p.id));
   const printingNow = new Map<string, number>();
   for (const r of running) if (r.j.itemId) printingNow.set(r.j.itemId, (printingNow.get(r.j.itemId) ?? 0) + r.j.planned);
-  const suggestions = suggestNextTrays(plan, printingNow, 3);
+  const ranked = suggestNextTrays(plan, printingNow, 99);
+  const suggestions = ranked.slice(0, 3);
+  // cada máquina livre ganha a sua sugestão: a melhor peça com ficha nessa máquina, sem repetir entre máquinas
+  const perMachine = new Map<string, (typeof ranked)[number]>();
+  for (const pr of idle) {
+    const taken = new Set([...perMachine.values()].map((x) => x.id));
+    const fit = ranked.find((x) => !taken.has(x.id) && opt.profiles.some((p) => p.itemId === x.id && p.printerId === pr.id))
+      ?? ranked.find((x) => !taken.has(x.id));
+    if (fit) perMachine.set(pr.id, fit);
+  }
   const opFor = (itemId: string) => openOps.find(({ op }) => op.itemId === itemId);
   const tot = plan.totals;
   const toBuy = [...plan.materials.filter((x) => x.missing > 0).map((x) => ({ name: x.name, txt: `${num(x.missing, 0)} ${x.unit}` })),
@@ -66,11 +75,12 @@ export default async function Page() {
           {opt.printers.map((pr) => {
             const r = running.find((x) => x.j.printerId === pr.id);
             if (!r) {
-              const top = suggestions[0];
+              const top = perMachine.get(pr.id);
               return (
                 <div key={pr.id} className="machine idle">
                   <div className="row" style={{ justifyContent: "space-between", gap: 8 }}><b>{pr.name}</b><span className="muted small">livre</span></div>
-                  {exec && <PrintDialog {...printProps} action={startPrintAction} mode="start" label={top ? `Iniciar · ${short(top.name)}` : "Iniciar impressão"}
+                  {top && <div className="small">Sugestão: <b>{short(top.name)}</b><span className="muted"> · {top.why}</span></div>}
+                  {exec && <PrintDialog {...printProps} action={startPrintAction} mode="start" label="Iniciar impressão"
                     itemId={top?.id} opId={top ? opFor(top.id)?.op.id : undefined} opLabel={top && opFor(top.id) ? formatOp(opFor(top.id)!.op.number) : undefined}
                     triggerClass="btn btn-primary btn-sm" />}
                 </div>);
@@ -98,7 +108,7 @@ export default async function Page() {
 
         {suggestions.length > 0 && (
           <div className="proximo">
-            <h3 className="small muted" style={{ margin: "0 0 8px" }}>Próxima bandeja: {plan.orders ? "primeiro o que os pedidos pedem, depois as figuras mais baixas" : "as figuras mais baixas primeiro, para a caixa surpresa ficar equilibrada"}</h3>
+            <h3 className="small muted" style={{ margin: "0 0 8px" }}>Próximas bandejas: {plan.orders ? "primeiro o que os pedidos pedem, depois as figuras mais baixas" : "as figuras mais baixas primeiro, para a caixa surpresa ficar equilibrada"} (empate: ordem da coleção). Ao iniciar, dá para trocar a peça.</h3>
             <ul className="sugestoes">{suggestions.map((s) => {
               const op = opFor(s.id);
               return (

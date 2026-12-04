@@ -344,7 +344,7 @@ describe("iniciar e finalizar bandeja, OP por peças, perdas e dashboard", () =>
     expect(await runningPrints(o.actor)).toHaveLength(0);
 
     // dashboard
-    const d = await productionDashboard(o.actor, 30);
+    const d = await productionDashboard(o.actor, "90d");
     expect(d.kpi).toMatchObject({ trays: 3, planned: 20, good: 10, lost: 10, lostTrays: 1 });
     expect(d.kpi.failPct).toBeCloseTo(0.5, 5);
     expect(d.kpi.hoursDev).toBeCloseTo((14 / 13.58 - 1 + 0) / 2, 4);

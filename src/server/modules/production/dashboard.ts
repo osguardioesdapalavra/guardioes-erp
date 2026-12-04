@@ -3,15 +3,18 @@
  * e custo por peça boa. Só bandejas lançadas (finalizadas) de produção; testes à parte.
  */
 import { sql } from "drizzle-orm";
-import { addDays, todayIn } from "@/server/lib/dates";
+import { periodRange, todayIn, type PeriodKey } from "@/server/lib/dates";
 import { runAs, type Actor } from "@/server/modules/access/context";
 
 const n = (v: unknown) => Number(v ?? 0);
 
-export async function productionDashboard(actor: Actor, days = 30) {
+export async function productionDashboard(actor: Actor, period: PeriodKey = "mes") {
   return runAs(actor, "production.read", async (tx, ctx) => {
-    const today = todayIn(ctx.timezone);
-    const start = addDays(today, -(days - 1));
+    const range = periodRange(period, todayIn(ctx.timezone));
+    const { start, days } = range;
+    const today = range.end;   // fim do período (ontem termina ontem)
+    // até um mês, barras por dia; 90 dias, por semana (segunda-feira)
+    const unit = days <= 31 ? sql.raw("'day'") : sql.raw("'week'");
     const base = sql`from erp.print_jobs j where j.status = 'lancado' and j.purpose = 'producao' and j.printed_on between ${start}::date and ${today}::date`;
 
     const [k] = await tx.execute(sql`
@@ -27,12 +30,12 @@ export async function productionDashboard(actor: Actor, days = 30) {
       select count(*)::int as n, coalesce(sum(total_cost), 0)::float as cost from erp.print_jobs
        where status = 'lancado' and purpose = 'teste' and printed_on between ${start}::date and ${today}::date`) as unknown as [{ n: number; cost: number }];
 
-    // semanas (segunda-feira) com peças boas e perdidas
+    // dias ou semanas com peças boas e perdidas
     const weeks = await tx.execute(sql`
-      with w as (select generate_series(date_trunc('week', ${start}::date), date_trunc('week', ${today}::date), interval '1 week')::date as wk)
+      with w as (select generate_series(date_trunc(${unit}, ${start}::date), date_trunc(${unit}, ${today}::date), ('1 ' || ${unit})::interval)::date as wk)
       select w.wk::text as week, coalesce(sum(j.good), 0)::int as good, coalesce(sum(j.planned - j.good), 0)::int as lost,
              coalesce(sum(j.hours), 0)::float as hours
-        from w left join erp.print_jobs j on date_trunc('week', j.printed_on)::date = w.wk and j.status = 'lancado' and j.purpose = 'producao'
+        from w left join erp.print_jobs j on date_trunc(${unit}, j.printed_on)::date = w.wk and j.status = 'lancado' and j.purpose = 'producao'
          and j.printed_on between ${start}::date and ${today}::date
        group by w.wk order by w.wk`) as unknown as { week: string; good: number; lost: number; hours: number }[];
 
@@ -45,7 +48,7 @@ export async function productionDashboard(actor: Actor, days = 30) {
        where p.archived_at is null group by p.id, p.name order by p.name`) as unknown as
       { id: string; name: string; hours: number; trays: number; good: number; planned: number; cost: number; hoursDev: number | null; running: number }[];
     const byWeekPrinter = await tx.execute(sql`
-      select date_trunc('week', j.printed_on)::date::text as week, j.printer_id as "printerId", sum(j.hours)::float as hours
+      select date_trunc(${unit}, j.printed_on)::date::text as week, j.printer_id as "printerId", sum(j.hours)::float as hours
         ${base} group by 1, 2`) as unknown as { week: string; printerId: string; hours: number }[];
 
     const perPiece = await tx.execute(sql`
@@ -72,7 +75,7 @@ export async function productionDashboard(actor: Actor, days = 30) {
         outcome: string | null; reason: string | null; hours: number; plannedHours: number | null; grams: number; plannedGrams: number | null }[];
 
     return {
-      days, start, today,
+      days, start, today, period: range, bucket: days <= 31 ? "dia" as const : "semana" as const,
       kpi: { trays: n(k.trays), planned: n(k.planned), good: n(k.good), lost: n(k.planned) - n(k.good), hours: n(k.hours), grams: n(k.grams),
         cost: n(k.cost), lossCost: n(k.lossCost), lostTrays: n(k.lostTrays), hoursDev: k.hoursDev as number | null, gramsDev: k.gramsDev as number | null,
         withPlan: n(k.withPlan), failPct: n(k.planned) ? (n(k.planned) - n(k.good)) / n(k.planned) : 0, costPerGood: n(k.good) ? n(k.cost) / n(k.good) : null },

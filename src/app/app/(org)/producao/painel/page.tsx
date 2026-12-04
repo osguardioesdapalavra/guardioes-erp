@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { GroupedBars, HBars } from "@/app/ui/charts";
 import { NoAccess } from "@/app/ui/no-access";
-import { ddmm } from "@/server/lib/dates";
+import { PeriodPicker } from "@/app/ui/period-picker";
+import { ddmm, isPeriod } from "@/server/lib/dates";
 import { can } from "@/server/modules/access/context";
 import { productionDashboard } from "@/server/modules/production/dashboard";
 import { requireTenant } from "@/server/web/session";
@@ -16,11 +17,11 @@ const dev = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${pc
 const kg = (g: number) => (g >= 1000 ? `${num(g / 1000, 2)} kg` : `${num(g, 0)} g`);
 
 /** Dashboard de produção: o que saiu, o que falhou e por quê, previsto × real, máquinas e custo por peça boa. */
-export default async function Page({ searchParams }: { searchParams: Promise<{ dias?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ periodo?: string }> }) {
   const t = await requireTenant();
   if (!can(t, "production.read")) return <NoAccess />;
-  const days = (await searchParams).dias === "90" ? 90 : 30;
-  const d = await productionDashboard(t, days);
+  const q = (await searchParams).periodo;
+  const d = await productionDashboard(t, isPeriod(q) ? q : "mes");
   const k = d.kpi;
   const printerColor = new Map(d.printers.map((p, i) => [p.id, i % 2 ? C2 : C1]));
   const weekRows = d.weeks.map((w) => ({ label: ddmm(w.week), values: [w.good, w.lost] }));
@@ -30,13 +31,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
     <>
       <div className="page-head">
         <div><h1>Produção 3D</h1><p>Dashboard: peças boas e perdidas, motivos das falhas, previsto × real e o uso de cada máquina.</p></div>
-        <nav className="row" style={{ gap: 6 }} aria-label="Período">
-          {[30, 90].map((n) => <Link key={n} href={`/app/producao/painel?dias=${n}`} className={`btn btn-sm ${days === n ? "btn-primary" : "btn-ghost"}`}
-            aria-current={days === n ? "page" : undefined}>{n} dias</Link>)}
-        </nav>
+        <PeriodPicker current={d.period.key} start={d.start} end={d.today} base="/app/producao/painel" />
       </div>
       <ProdTabs on="painel" />
-      <p className="muted small" style={{ marginTop: 0 }}>De {ddmm(d.start)} a {ddmm(d.today)} · só bandejas finalizadas de produção{d.tests.n ? ` · testes à parte: ${d.tests.n} (${brl(d.tests.cost)})` : ""}.</p>
+      <p className="muted small" style={{ marginTop: 0 }}>{d.period.label}: {d.start === d.today ? ddmm(d.start) : `de ${ddmm(d.start)} a ${ddmm(d.today)}`} · só bandejas finalizadas de produção{d.tests.n ? ` · testes à parte: ${d.tests.n} (${brl(d.tests.cost)})` : ""}.</p>
 
       <section className="tiles cols-6" aria-label="Resumo">
         <div className="tile"><div className="label">Peças boas</div><div className="value">{num(k.good, 0)}</div><div className="hint">{k.trays} bandeja(s) · {num(k.planned, 0)} previstas</div></div>
@@ -51,12 +49,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
 
       {empty ? <div className="card"><p className="muted" style={{ margin: 0 }}>Nenhuma bandeja finalizada neste período. Use a <Link href="/app/producao">Esteira</Link> → Iniciar.</p></div> : (<>
         <div className="grid grid-2" style={{ alignItems: "start" }}>
-          <section className="card"><div className="card-head"><h2>Peças por semana</h2></div>
+          <section className="card"><div className="card-head"><h2>Peças por {d.bucket}</h2></div>
             <GroupedBars rows={weekRows} series={[{ name: "Boas", color: C1 }, { name: "Perdidas", color: C2 }]} format={(n) => num(n, 0)}
-              label={`Peças boas e perdidas por semana: ${weekRows.map((r) => `${r.label} ${r.values[0]} boas e ${r.values[1]} perdidas`).join("; ")}`} /></section>
-          <section className="card"><div className="card-head"><h2>Horas de máquina por semana</h2></div>
+              label={`Peças boas e perdidas por ${d.bucket}: ${weekRows.map((r) => `${r.label} ${r.values[0]} boas e ${r.values[1]} perdidas`).join("; ")}`} /></section>
+          <section className="card"><div className="card-head"><h2>Horas de máquina por {d.bucket}</h2></div>
             <GroupedBars rows={hourRows} series={d.printers.map((p) => ({ name: p.name, color: printerColor.get(p.id)! }))} format={(n) => `${num(n, 0)} h`}
-              label={`Horas por semana e máquina: ${hourRows.map((r) => `${r.label} ${r.values.map((v, i) => `${d.printers[i].name} ${num(v)} h`).join(", ")}`).join("; ")}`} /></section>
+              label={`Horas por ${d.bucket} e máquina: ${hourRows.map((r) => `${r.label} ${r.values.map((v, i) => `${d.printers[i].name} ${num(v)} h`).join(", ")}`).join("; ")}`} /></section>
         </div>
 
         <div className="grid grid-2" style={{ alignItems: "start" }}>

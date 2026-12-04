@@ -168,12 +168,12 @@ type PlanLike = { figureStock: { id: string; name: string; free: number; hasProf
  * (livre + o que falta nas OPs + o que está na máquina), para a caixa surpresa ficar equilibrada.
  */
 export function suggestNextTrays(plan: PlanLike, printingNow: Map<string, number>, limit = 3) {
-  return plan.figureStock.filter((f) => f.hasProfile).map((f) => {
+  return plan.figureStock.filter((f) => f.hasProfile).map((f, order) => {
     const p = plan.print.find((x) => x.id === f.id);
     const orders = p ? Math.max(0, p.qty - p.covered - (printingNow.get(f.id) ?? 0)) : 0;
     const level = f.free + f.inOp + (printingNow.get(f.id) ?? 0);
-    return { id: f.id, name: f.name, free: f.free, orders, level,
+    return { id: f.id, name: f.name, free: f.free, orders, level, order,
       why: orders > 0 ? `pedidos precisam de ${orders}` : f.inOp ? `${f.free} em estoque · ${f.inOp} em OP` : `${f.free} em estoque` };
   }).filter((s) => s.orders > 0 || !printingNow.has(s.id))   // já está na máquina: só volta se os pedidos ainda pedirem mais
-    .sort((a, b) => b.orders - a.orders || a.level - b.level || a.name.localeCompare(b.name)).slice(0, limit);
+    .sort((a, b) => b.orders - a.orders || a.level - b.level || a.order - b.order).slice(0, limit);
 }

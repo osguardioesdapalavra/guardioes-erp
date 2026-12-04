@@ -139,6 +139,14 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await page.goto("/app/producao/painel");
   await expect(page.getByRole("region", { name: "Resumo" }).locator(".tile").first()).toContainText("38");
   await expect(page.getByText("Defeito de acabamento").first()).toBeVisible();
+  // caixinha de período: ontem não teve bandeja; hoje teve
+  await page.locator(".period-pick summary").click();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/15b-periodo.png` });
+  await page.getByRole("menuitem", { name: "Ontem" }).click();
+  await expect(page.getByText("Nenhuma bandeja finalizada neste período")).toBeVisible();
+  await page.locator(".period-pick summary").click();
+  await page.getByRole("menuitem", { name: "Hoje" }).click();
+  await expect(page.getByRole("region", { name: "Resumo" }).locator(".tile").first()).toContainText("38");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/15-dashboard-producao.png`, fullPage: true });
 
   await page.locator(".side").getByRole("link", { name: "Painel" }).click();
