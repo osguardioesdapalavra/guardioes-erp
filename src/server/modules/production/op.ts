@@ -5,6 +5,7 @@
  *   folha   → o que carregar na AMS (cor 1…N: filamento, gramas por bandeja, total da OP, estoque)
  *   apontar → cada bandeja lançada com a OP vira "em produção"; ao completar as bandejas, "concluída"
  *   cancelar/concluir à mão quando o PCP decidir.
+ *   automática → bandeja iniciada sem OP ganha uma OP própria (snapshot.auto), que fecha quando a bandeja sai.
  */
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -12,7 +13,7 @@ import type { Tx } from "@/server/db/client";
 import { items, printers, printJobs, printProfileFilaments, printProfiles, productionOrders, type OpSnapshot } from "@/server/db/schema";
 import { DomainError } from "@/server/lib/errors";
 import { audit } from "@/server/modules/audit/audit";
-import { runAs, type Actor } from "@/server/modules/access/context";
+import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 
 export const OP_STATUS: Record<string, string> = { aberta: "Aberta", em_producao: "Em produção", concluida: "Concluída", cancelada: "Cancelada" };
@@ -39,37 +40,57 @@ async function nextOpNumber(tx: Tx, orgId: string) {
 export async function createProductionOrder(actor: Actor, input: z.input<typeof opSchema>) {
   const d = parseOrThrow(opSchema, input);
   if (!d.trays && !d.pieces) throw new DomainError("validation", "Diga quantas peças (ou bandejas) produzir.", { pieces: "Quantas peças?" });
-  return runAs(actor, "production.plan", async (tx, ctx) => {
-    const [it] = await tx.select().from(items).where(eq(items.id, d.itemId));
-    if (!it) throw new DomainError("not_found", "Peça não encontrada.");
-    // a ficha da máquina escolhida; sem máquina (ou sem ficha nela), a ficha padrão da peça
-    const all = await tx.select().from(printProfiles).where(eq(printProfiles.itemId, d.itemId));
-    const p = (d.printerId ? all.find((x) => x.printerId === d.printerId) : undefined) ?? all.find((x) => x.isDefault) ?? all[0];
-    if (!p) throw new DomainError("invalid_state", `${it.name} ainda não tem ficha técnica: cadastre em Produção › Cadastros.`, { itemId: "Sem ficha técnica." });
-    const cs = await tx.select({ c: printProfileFilaments, sku: items.sku, name: items.name }).from(printProfileFilaments)
-      .innerJoin(items, eq(items.id, printProfileFilaments.filamentItemId)).where(eq(printProfileFilaments.profileId, p.id)).orderBy(asc(printProfileFilaments.slot));
-    const printerId = d.printerId ?? p.printerId;
-    const [pr] = printerId ? await tx.select().from(printers).where(eq(printers.id, printerId)) : [];
-    const altIds = cs.map(({ c }) => c.altFilamentItemId).filter((x): x is string => !!x);
-    const alts = altIds.length ? await tx.select({ id: items.id, sku: items.sku, name: items.name }).from(items).where(inArray(items.id, altIds)) : [];
-    const snapshot: OpSnapshot = {
-      itemSku: it.sku, itemName: it.name, printerName: pr?.name ?? null, trayHours: p.trayHours, trayGrams: p.trayGrams, usualGood: p.usualGood, notes: p.notes,
-      colors: cs.map(({ c, sku, name }) => {
-        const a = alts.find((x) => x.id === c.altFilamentItemId);
-        return { slot: c.slot, filamentItemId: c.filamentItemId, sku, name, color: c.color, grams: c.grams, alt: a ? { filamentItemId: a.id, sku: a.sku, name: a.name } : null };
-      }),
-    };
-    // peças pedidas → bandejas estimadas pelas boas da ficha
-    const trays = d.trays ?? Math.max(1, Math.ceil(d.pieces! / Math.max(1, p.usualGood ?? p.unitsPerTray)));
-    const number = await nextOpNumber(tx, ctx.orgId);
-    const [op] = await tx.insert(productionOrders).values({
-      orgId: ctx.orgId, number, itemId: it.id, printerId: pr?.id ?? null, trays, unitsPerTray: p.unitsPerTray,
-      qtyPlanned: d.pieces ?? trays * (p.usualGood ?? p.unitsPerTray), dueOn: d.dueOn, snapshot, notes: d.notes, createdBy: ctx.userId,
-    }).returning();
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "production_order.created", entityType: "production_order", entityId: op.id,
-      data: { number, item: it.sku, trays, pieces: d.pieces ?? null }, ip: actor.ip });
-    return op;
-  });
+  return runAs(actor, "production.plan", async (tx, ctx) => (await createOpTx(tx, ctx, actor.ip ?? null, d))!);
+}
+
+/** Emite a OP com a ficha técnica de agora. auto: nasceu de uma bandeja sem OP (sem ficha, não emite: devolve null). */
+async function createOpTx(tx: Tx, ctx: TenantCtx, ip: string | null, d: z.output<typeof opSchema>, auto = false) {
+  const [it] = await tx.select().from(items).where(eq(items.id, d.itemId));
+  if (!it) { if (auto) return null; throw new DomainError("not_found", "Peça não encontrada."); }   // auto: quem chamou valida a peça
+  // a ficha da máquina escolhida; sem máquina (ou sem ficha nela), a ficha padrão da peça
+  const all = await tx.select().from(printProfiles).where(eq(printProfiles.itemId, d.itemId));
+  const p = (d.printerId ? all.find((x) => x.printerId === d.printerId) : undefined) ?? all.find((x) => x.isDefault) ?? all[0];
+  if (!p) {
+    if (auto) return null;
+    throw new DomainError("invalid_state", `${it.name} ainda não tem ficha técnica: cadastre em Produção › Cadastros.`, { itemId: "Sem ficha técnica." });
+  }
+  const cs = await tx.select({ c: printProfileFilaments, sku: items.sku, name: items.name }).from(printProfileFilaments)
+    .innerJoin(items, eq(items.id, printProfileFilaments.filamentItemId)).where(eq(printProfileFilaments.profileId, p.id)).orderBy(asc(printProfileFilaments.slot));
+  const printerId = d.printerId ?? p.printerId;
+  const [pr] = printerId ? await tx.select().from(printers).where(eq(printers.id, printerId)) : [];
+  const altIds = cs.map(({ c }) => c.altFilamentItemId).filter((x): x is string => !!x);
+  const alts = altIds.length ? await tx.select({ id: items.id, sku: items.sku, name: items.name }).from(items).where(inArray(items.id, altIds)) : [];
+  const snapshot: OpSnapshot = {
+    itemSku: it.sku, itemName: it.name, printerName: pr?.name ?? null, trayHours: p.trayHours, trayGrams: p.trayGrams, usualGood: p.usualGood, notes: p.notes,
+    colors: cs.map(({ c, sku, name }) => {
+      const a = alts.find((x) => x.id === c.altFilamentItemId);
+      return { slot: c.slot, filamentItemId: c.filamentItemId, sku, name, color: c.color, grams: c.grams, alt: a ? { filamentItemId: a.id, sku: a.sku, name: a.name } : null };
+    }),
+    ...(auto ? { auto: true } : {}),
+  };
+  // peças pedidas → bandejas estimadas pelas boas da ficha
+  const trays = d.trays ?? Math.max(1, Math.ceil(d.pieces! / Math.max(1, p.usualGood ?? p.unitsPerTray)));
+  const number = await nextOpNumber(tx, ctx.orgId);
+  const [op] = await tx.insert(productionOrders).values({
+    orgId: ctx.orgId, number, itemId: it.id, printerId: pr?.id ?? null, trays, unitsPerTray: p.unitsPerTray,
+    qtyPlanned: d.pieces ?? trays * (p.usualGood ?? p.unitsPerTray), dueOn: d.dueOn, snapshot, notes: d.notes, createdBy: ctx.userId,
+  }).returning();
+  await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "production_order.created", entityType: "production_order", entityId: op.id,
+    data: { number, item: it.sku, trays, pieces: d.pieces ?? null, ...(auto ? { automatica: true } : {}) }, ip });
+  return op;
+}
+
+/**
+ * Toda bandeja de produção pertence a uma OP: usa a OP aberta mais antiga da peça (a que o PCP emitiu)
+ * ou emite uma automática só para esta bandeja. Peça sem ficha técnica segue sem OP.
+ */
+export async function ensureOpTx(tx: Tx, ctx: TenantCtx, ip: string | null, a: { itemId: string; printerId: string; pieces: number }) {
+  const [open] = await tx.select({ id: productionOrders.id }).from(productionOrders)
+    .where(and(eq(productionOrders.itemId, a.itemId), inArray(productionOrders.status, ["aberta", "em_producao"])))
+    .orderBy(asc(productionOrders.number)).limit(1);
+  if (open) return open.id;
+  const op = await createOpTx(tx, ctx, ip, { itemId: a.itemId, printerId: a.printerId, pieces: a.pieces, trays: 1, dueOn: null, notes: null }, true);
+  return op?.id ?? null;
 }
 
 /** Andamento: bandejas lançadas na OP (não canceladas) e peças boas. */
@@ -138,6 +159,7 @@ export async function syncOpStatusTx(tx: Tx, opId: string) {
   // concluída quando as peças boas chegam ao pedido (bandeja que falhou não conta); em produção se já começou alguma
   const prog = (await progressTx(tx, [opId])).get(opId);
   const [{ running }] = await tx.execute(sql`select count(*)::int as running from erp.print_jobs where production_order_id = ${opId} and status = 'imprimindo'`) as unknown as [{ running: number }];
-  const status = (prog?.good ?? 0) >= op.qtyPlanned ? "concluida" : (prog?.trays ?? 0) > 0 || running > 0 ? "em_producao" : "aberta";
+  const done = (prog?.good ?? 0) >= op.qtyPlanned || (!!op.snapshot.auto && (prog?.trays ?? 0) > 0 && running === 0);
+  const status = done ? "concluida" : (prog?.trays ?? 0) > 0 || running > 0 ? "em_producao" : "aberta";
   if (status !== op.status) await tx.update(productionOrders).set({ status, closedAt: status === "concluida" ? new Date() : null }).where(eq(productionOrders.id, opId));
 }

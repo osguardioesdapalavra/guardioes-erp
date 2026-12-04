@@ -402,3 +402,28 @@ describe("ajustar bandeja já lançada", () => {
       filaments: [{ itemId: o.pla, grams: "100" }] })).rejects.toMatchObject({ code: "invalid_state" });
   });
 });
+
+describe("esteira: OP automática e sugestão da próxima bandeja", () => {
+  it("iniciar sem OP cria uma OP só da bandeja, que fecha ao finalizar; com OP aberta da peça, usa a dela", async () => {
+    const o = await setup();
+    const item = o.id("ORI-14-PEDRO");
+    await saveProfile(o.actor, { itemId: item, printerId: o.a1, unitsPerTray: 15, trayHours: "21.67", usualGood: 14, filaments: [{ itemId: o.pla, grams: "174" }] });
+    const j = await startPrint(o.actor, { printerId: o.a1, itemId: item, unitId: o.unit, planned: 15, plannedHours: "21.67", filaments: [{ itemId: o.pla, grams: "174" }] });
+    expect(j.productionOrderId).toBeTruthy();
+    let [op] = await listProductionOrders(o.actor);
+    expect(op.op).toMatchObject({ status: "em_producao", qtyPlanned: 15 });
+    expect(op.op.snapshot.auto).toBe(true);
+    await finishPrint(o.actor, { id: j.id, outcome: "parcial", good: 13, hours: "21", filaments: [{ itemId: o.pla, grams: "174" }], failureReason: "Outro", finishedOn: todayIn("America/Sao_Paulo") });
+    [op] = await listProductionOrders(o.actor);
+    expect(op.op.status).toBe("concluida");   // 13 de 15: a OP automática vale pela bandeja, não fica pendurada
+
+    // OP do plano aberta: a bandeja lançada sem OP entra nela, sem criar outra
+    const planned = (await createProductionOrder(o.actor, { itemId: item, pieces: 28 }))!;
+    const j2 = await recordPrint(o.actor, { printerId: o.a1, itemId: item, unitId: o.unit, printedOn: todayIn("America/Sao_Paulo"), planned: 15, good: 14, hours: "21",
+      filaments: [{ itemId: o.pla, grams: "174" }] });
+    expect(j2.productionOrderId).toBe(planned.id);
+    expect(await listProductionOrders(o.actor)).toHaveLength(2);
+    const auto = await adminSql()`select 1 from erp.audit_log where action = 'production_order.created' and data->>'automatica' = 'true'`;
+    expect(auto).toHaveLength(1);
+  });
+});

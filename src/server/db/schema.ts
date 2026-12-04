@@ -514,6 +514,8 @@ export type OpSnapshot = {
   itemSku: string; itemName: string; printerName: string | null; trayHours: string; trayGrams: string; usualGood: number | null; notes: string | null;
   colors: { slot: number; filamentItemId: string; sku: string; name: string; color: string | null; grams: string;
     alt?: { filamentItemId: string; sku: string; name: string } | null }[];
+  /** nasceu sozinha ao iniciar/lançar uma bandeja sem OP: vale por aquela bandeja e fecha quando ela sai da máquina */
+  auto?: boolean;
 };
 
 export const printProfileFilaments = erp.table("print_profile_filaments", {

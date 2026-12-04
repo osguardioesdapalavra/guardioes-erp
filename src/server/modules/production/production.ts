@@ -25,7 +25,7 @@ import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { applyBalance, costIn, costOut, insertMovement } from "@/server/modules/inventory/inventory";
-import { syncOpStatusTx } from "@/server/modules/production/op";
+import { ensureOpTx, syncOpStatusTx } from "@/server/modules/production/op";
 
 // ---------------------------------------------------------------- contas (puras, testadas à parte)
 
@@ -327,7 +327,12 @@ async function moveIn(tx: Tx, ctx: TenantCtx, itemId: string, unitId: string, qt
 
 export async function recordPrint(actor: Actor, input: z.input<typeof printJobSchema>) {
   const d = parseOrThrow(printJobSchema, input);
-  return runAs(actor, "production.execute", (tx, ctx) => postPrintTx(tx, ctx, actor, d));
+  return runAs(actor, "production.execute", async (tx, ctx) => {
+    if (d.purpose === "producao" && d.itemId && !d.productionOrderId) {
+      d.productionOrderId = await ensureOpTx(tx, ctx, actor.ip ?? null, { itemId: d.itemId, printerId: d.printerId, pieces: d.planned });
+    }
+    return postPrintTx(tx, ctx, actor, d);
+  });
 }
 
 type ParsedPrint = z.output<typeof printJobSchema>;
@@ -435,6 +440,7 @@ export async function startPrint(actor: Actor, input: z.input<typeof startSchema
     const [it] = d.itemId ? await tx.select().from(items).where(eq(items.id, d.itemId)) : [];
     if (!test && (!it || !it.stockTracked || it.archivedAt)) throw new DomainError("validation", "Escolha uma peça com estoque.", { itemId: "Item inválido." });
     for (const f of d.filaments) await assertFilament(tx, f.itemId);
+    if (!test && !d.productionOrderId) d.productionOrderId = await ensureOpTx(tx, ctx, actor.ip ?? null, { itemId: it.id, printerId: printer.id, pieces: d.planned });
     if (!test && d.productionOrderId) {
       const [op] = await tx.select().from(productionOrders).where(eq(productionOrders.id, d.productionOrderId));
       if (!op || op.status === "cancelada" || op.status === "concluida" || op.itemId !== it.id)

@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { deliverAction, pickAction, shipAction } from "@/app/actions/dispatch";
 import { ActionForm, Submit } from "@/app/ui/forms";
+import { Esteira, loadEsteira } from "@/app/ui/esteira";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { dispatchQueue } from "@/server/modules/sales/dispatch";
-import { productionDemand } from "@/server/modules/sales/orders";
 import { CHANNEL_LABEL, formatOrderNumber } from "@/server/modules/sales/format";
 import { activeLabels } from "@/server/modules/sales/labels";
 import { requireTenant } from "@/server/web/session";
@@ -18,7 +18,7 @@ const place = (a: { cidade?: string; uf?: string } | null) => [a?.cidade, a?.uf]
 export default async function Page() {
   const t = await requireTenant();
   if (!can(t, "sales.read")) return <NoAccess />;
-  const [q, demand] = await Promise.all([dispatchQueue(t), productionDemand(t)]);
+  const [q, esteira] = await Promise.all([dispatchQueue(t), loadEsteira(t)]);
   const act = can(t, "shipping.manage") || can(t, "sales.manage");
   const labelsOk = can(t, "shipping.manage");
   const labels = await activeLabels(t, [...q.toPick, ...q.picked].map((x) => x.o.id));
@@ -43,9 +43,6 @@ export default async function Page() {
     return labelsOk ? <LabelDialog orderId={id} label="Gerar etiqueta" /> : <span className="muted small">—</span>;
   };
   const pickedWithLabel = q.picked.filter((x) => labels.has(x.o.id)).map((x) => x.o.id);
-  const toLabel = q.picked.length - pickedWithLabel.length;
-  const missing = demand.rows.filter((r) => Number(r.missing) > 0);
-  const ready = q.toPick.filter((x) => x.ready).length;
   const lineText = (ls: { qty: number; sku: string }[]) => ls.map((l) => `${l.qty}× ${l.sku}`).join(", ");
   const who = (o: (typeof q.picked)[number]["o"]) => (
     <><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link> · {o.customerName}
@@ -59,23 +56,10 @@ export default async function Page() {
           {labelsOk && <TrackingSync hasLabels={labels.size > 0 || q.shipped.length > 0} />}
           <Link className="btn btn-ghost" href="/app/envios/separacao">Lista de separação ({q.picked.length})</Link></div></div>
 
-      <nav className="trilho" aria-label="Do pedido pago ao cliente">
-        <Link className={`trilho-step ${missing.length ? "warn" : "ok"}`} href="/app/producao">
-          <span className="n">1</span><span className="t">Produzir</span>
-          <span className="v">{missing.length ? `faltam ${missing.length} item(ns)` : "estoque cobre"}</span>
-          {missing.length > 0 && <span className="s">{missing.slice(0, 2).map((r) => `${r.sku} ${Number(r.missing)}`).join(" · ")}</span>}</Link>
-        <a className={`trilho-step ${ready ? "warn" : ""}`} href="#separar">
-          <span className="n">2</span><span className="t">Separar</span><span className="v">{q.toPick.length} pedido(s)</span><span className="s">{ready} com estoque</span></a>
-        <Link className={`trilho-step ${toLabel ? "warn" : ""}`} href={toLabel ? "/app/envios/etiquetas" : "#postar"}>
-          <span className="n">3</span><span className="t">Etiquetas</span><span className="v">{toLabel} sem etiqueta</span><span className="s">{labels.size} com etiqueta</span></Link>
-        <a className={`trilho-step ${pickedWithLabel.length ? "warn" : ""}`} href="#postar">
-          <span className="n">4</span><span className="t">Postar</span><span className="v">{pickedWithLabel.length} pronto(s)</span><span className="s">levar à agência</span></a>
-        <a className="trilho-step ok" href="#caminho">
-          <span className="n">5</span><span className="t">A caminho</span><span className="v">{q.shipped.length} pedido(s)</span><span className="s">rastreio automático</span></a>
-      </nav>
+      <Esteira data={esteira} here="envios" />
 
       <section className="card" style={{ marginTop: 16 }} id="separar">
-        <div className="card-head"><h2>1 · A separar</h2><span className="muted small">por ordem de pagamento</span></div>
+        <div className="card-head"><h2>3 · A separar</h2><span className="muted small">por ordem de pagamento</span></div>
         {q.toPick.length === 0 ? <p className="muted">Nada para separar.</p> : (
           <ActionForm action={pickAction} resetOnOk>
             <div className="table-wrap"><table>
@@ -98,7 +82,7 @@ export default async function Page() {
       </section>
 
       <section className="card" style={{ marginTop: 16 }} id="postar">
-        <div className="card-head"><h2>2 · Separados: etiqueta e postagem</h2>
+        <div className="card-head"><h2>4 e 5 · Separados: etiquetar e postar</h2>
           <div className="row" style={{ gap: 8 }}>
             {labelsOk && q.picked.length > pickedWithLabel.length && <Link className="btn btn-primary btn-sm" href="/app/envios/etiquetas">Gerar etiquetas em lote ({q.picked.length - pickedWithLabel.length})</Link>}
             {labelsOk && pickedWithLabel.length > 0 && <PrintLabelsButton orderIds={pickedWithLabel} />}
@@ -122,7 +106,7 @@ export default async function Page() {
       </section>
 
       <section className="card" style={{ marginTop: 16 }} id="caminho">
-        <div className="card-head"><h2>3 · A caminho</h2></div>
+        <div className="card-head"><h2>6 · A caminho</h2></div>
         {q.shipped.length === 0 ? <p className="muted">Nenhum pedido a caminho.</p> : (
           <ActionForm action={deliverAction} resetOnOk>
             <div className="table-wrap"><table>

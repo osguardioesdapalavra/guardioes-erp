@@ -1,129 +1,156 @@
 import Link from "next/link";
-import { createOpAction, recordPackAction } from "@/app/actions/production";
+import { cancelPrintAction, finishPrintAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
+import { Esteira, loadEsteira } from "@/app/ui/esteira";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
-import { ddmm } from "@/server/lib/dates";
 import { formatOp, listProductionOrders } from "@/server/modules/production/op";
-import { getParams, productionFormOptions } from "@/server/modules/production/production";
-import { productionPlan } from "@/server/modules/production/plan";
+import { suggestNextTrays } from "@/server/modules/production/plan";
+import { FAILURE_REASONS, getParams, productionFormOptions } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
-import { OpDialog, PackDialog } from "./forms";
-import { OpTable } from "./op-table";
+import { CancelJobDialog, FinishDialog, PackDialog, PrintDialog } from "./forms";
 import { ProdTabs } from "./tabs";
 
-export const metadata = { title: "Produção · PCP" };
+export const metadata = { title: "Produção · Esteira" };
 const num = (v: string | number, d = 1) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: d });
 const kg = (g: number) => (g >= 1000 ? `${num(g / 1000, 2)} kg` : `${num(g, 0)} g`);
+const short = (name: string) => name.replace(/^Guardião \d+ · /, "");
 
-/** PCP: o que os pedidos pedem, o que já está em OP, o que emitir. */
+/**
+ * Esteira da produção: 1 Imprimir (bandeja entra e sai da máquina) → 2 Embalar (figuras viram pacotes) → Envios.
+ * Cada ação existe num lugar só; OP nasce sozinha ao iniciar a bandeja (ou vem do plano, em Ordens).
+ */
 export default async function Page() {
   const t = await requireTenant();
   if (!can(t, "production.read")) return <NoAccess />;
-  const [opt, params, plan, openOps] = await Promise.all([productionFormOptions(t), getParams(t), productionPlan(t), listProductionOrders(t, { open: true })]);
+  const [esteira, opt, params, openOps] = await Promise.all([loadEsteira(t), productionFormOptions(t), getParams(t), listProductionOrders(t, { open: true })]);
+  const plan = esteira.plan!, running = esteira.running!;
   const exec = can(t, "production.execute"), planP = can(t, "production.plan");
+  const printProps = { printable: opt.printable, filaments: opt.filaments, printers: opt.printers, units: opt.units, profiles: opt.profiles, today: plan.today };
   const packProps = { action: recordPackAction, packs: opt.packs, figures: opt.figures, units: opt.units, today: plan.today, laborSet: Number(params.laborHourCost) > 0 };
-  const withProfile = new Set(opt.profiles.map((p) => p.itemId));
-  const opItems = opt.printable.filter((i) => plan.figureStock.some((f) => f.id === i.id) || withProfile.has(i.id))
-    .map((i) => ({ id: i.id, name: i.name, hasProfile: withProfile.has(i.id) }));
+  const idle = opt.printers.filter((p) => !running.some((r) => r.j.printerId === p.id));
+  const printingNow = new Map<string, number>();
+  for (const r of running) if (r.j.itemId) printingNow.set(r.j.itemId, (printingNow.get(r.j.itemId) ?? 0) + r.j.planned);
+  const suggestions = suggestNextTrays(plan, printingNow, 3);
+  const opFor = (itemId: string) => openOps.find(({ op }) => op.itemId === itemId);
   const tot = plan.totals;
   const toBuy = [...plan.materials.filter((x) => x.missing > 0).map((x) => ({ name: x.name, txt: `${num(x.missing, 0)} ${x.unit}` })),
     ...plan.filament.filter((x) => x.missing > 0).map((x) => ({ name: x.name, txt: kg(x.missing) }))];
-  const queueHours = openOps.reduce((a, { op, done }) => a + Math.ceil(Math.max(0, op.qtyPlanned - done.good) / Math.max(1, op.snapshot.usualGood ?? op.unitsPerTray)) * Number(op.snapshot.trayHours), 0);
+  const packsReady = plan.packStock.reduce((a, p) => a + p.free, 0);
+  const fmt = new Intl.DateTimeFormat("pt-BR", { timeZone: t.timezone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const toShip = esteira.q ? esteira.q.toPick.length : null;
+
   return (
     <>
       <div className="page-head">
-        <div><h1>Produção 3D</h1><p>PCP: o que os pedidos pedem, o que já está em ordem de produção e o que falta emitir.</p></div>
-        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {planP && <OpDialog action={createOpAction} items={opItems} printers={opt.printers} label="Nova OP" triggerClass="btn btn-primary" dueOn={plan.deadline?.on} />}
-          {exec && opt.packs.length > 0 && <PackDialog {...packProps} />}
-        </div>
+        <div><h1>Produção 3D</h1><p>Siga a esteira da esquerda para a direita: imprima, embale e mande para Envios.</p></div>
       </div>
-      <ProdTabs on="pcp" />
+      <ProdTabs on="esteira" />
+      <Esteira data={esteira} here="producao" />
 
-      <section className="tiles cols-4" aria-label="Resumo do PCP">
-        <div className={`tile ${plan.orders ? "warn" : ""}`}><div className="label">Pedidos esperando</div><div className="value">{plan.orders}</div><div className="hint">pagos da pré-venda</div></div>
-        <Link href="/app/producao/ordens" className="tile" style={{ textDecoration: "none" }}><div className="label">OPs abertas</div><div className="value">{openOps.length}</div>
-          <div className="hint">{openOps.reduce((a, { op, done }) => a + Math.max(0, op.trays - done.trays), 0)} bandeja(s) na fila</div></Link>
-        <div className="tile"><div className="label">Fila de máquina</div><div className="value sm">{num(queueHours)} h</div>
-          <div className="hint">{plan.printers ? `≈ ${Math.ceil(queueHours / (plan.printers * plan.hoursPerDay))} dia(s) a ${plan.hoursPerDay} h/dia` : "sem impressora"}</div></div>
-        <div className={`tile ${plan.late ? "danger" : plan.deadline ? "ok" : ""}`}><div className="label">Próximo envio</div>
-          <div className="value sm">{plan.deadline ? ddmm(plan.deadline.on) : "—"}</div><div className="hint">{plan.deadline ? `${plan.deadline.lot} · ${plan.deadline.days} dia(s)` : "defina a data no lote"}</div></div>
+      {/* ---------------------------------------------------------------- 1 · Imprimir */}
+      <section className="card estacao" id="imprimir" style={{ marginTop: 16 }}>
+        <div className="card-head"><h2><span className="n">1</span>Imprimir</h2>
+          <span className="muted small">{running.length} imprimindo · {idle.length} livre(s)</span></div>
+
+        {plan.orders > 0 && (
+          <div className={`alert ${plan.late ? "error" : tot.figuresToPrint ? "warn" : "ok"}`} style={{ marginBottom: 12 }}>
+            {plan.orders} pedido(s) pago(s) da pré-venda: {tot.figuresToPrint ? <>faltam <b>{tot.figuresToPrint} figura(s)</b> ({num(tot.hours)} h de máquina{plan.printers ? `, ≈ ${plan.days} dia(s)` : ""}).</> : "as figuras em estoque bastam."}
+            {plan.deadline && <> Envio do {plan.deadline.lot} em {plan.deadline.on.split("-").reverse().join("/")}.</>}
+            {plan.late && <> No ritmo de {plan.hoursPerDay} h/dia não termina antes do envio.</>}
+            {planP && tot.newTrays > 0 && <> <Link href="/app/producao/ordens">Ver o plano e emitir OPs</Link></>}
+          </div>
+        )}
+        {exec && opt.printers.length === 0 && <div className="alert warn" style={{ marginBottom: 12 }}>Cadastre a impressora em <Link href="/app/producao/fichas">Cadastros</Link>.</div>}
+
+        <div className="machines">
+          {opt.printers.map((pr) => {
+            const r = running.find((x) => x.j.printerId === pr.id);
+            if (!r) {
+              const top = suggestions[0];
+              return (
+                <div key={pr.id} className="machine idle">
+                  <div className="row" style={{ justifyContent: "space-between", gap: 8 }}><b>{pr.name}</b><span className="muted small">livre</span></div>
+                  {exec && <PrintDialog {...printProps} action={startPrintAction} mode="start" label={top ? `Iniciar · ${short(top.name)}` : "Iniciar impressão"}
+                    itemId={top?.id} opId={top ? opFor(top.id)?.op.id : undefined} opLabel={top && opFor(top.id) ? formatOp(opFor(top.id)!.op.number) : undefined}
+                    triggerClass="btn btn-primary btn-sm" />}
+                </div>);
+            }
+            const start = r.j.startedAt ? new Date(r.j.startedAt) : null;
+            const title = r.j.purpose === "teste" ? `Teste · ${r.j.testLabel}` : short(r.name ?? "Peça");
+            return (
+              <div key={pr.id} className={`machine busy ${r.late ? "late" : ""}`}>
+                <div className="row" style={{ justifyContent: "space-between", gap: 8 }}><b>{pr.name}</b>
+                  <span className="badge info">#{r.j.number}{r.opNumber ? ` · ${formatOp(r.opNumber)}` : ""}</span></div>
+                <div><b>{title}</b> · {r.j.planned} peça(s)</div>
+                <progress value={r.pct} max={100} aria-label={`Andamento previsto ${Math.round(r.pct)}%`} />
+                <div className="small muted">{start ? `começou ${fmt.format(start)}` : ""}{r.endsAt ? ` · ${r.late ? "previsto para" : "termina"} ${fmt.format(r.endsAt)}` : ""}</div>
+                {exec && <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                  <FinishDialog action={finishPrintAction} reasons={FAILURE_REASONS} today={plan.today} filaments={opt.filaments}
+                    job={{ id: r.j.id, number: r.j.number, title, planned: r.j.planned, plannedHours: String(Number(r.j.plannedHours ?? r.j.hours)),
+                      elapsedH: r.elapsedH, plan: r.j.plan?.filaments ?? [{ itemId: r.j.filamentItemId, grams: r.j.grams }] }} />
+                  {planP && <details className="row-menu"><summary aria-label={`Mais ações: bandeja ${r.j.number}`}>⋯</summary>
+                    <div className="menu-pop"><CancelJobDialog action={cancelPrintAction} id={r.j.id} what={`bandeja #${r.j.number}`}
+                      warn="Use se a bandeja nem chegou a imprimir (lançada por engano). Se imprimiu e deu errado, use Finalizar → Falhou tudo." /></div></details>}
+                </div>}
+              </div>);
+          })}
+        </div>
+
+        {suggestions.length > 0 && (
+          <div className="proximo">
+            <h3 className="small muted" style={{ margin: "0 0 8px" }}>Próxima bandeja: {plan.orders ? "primeiro o que os pedidos pedem, depois as figuras mais baixas" : "as figuras mais baixas primeiro, para a caixa surpresa ficar equilibrada"}</h3>
+            <ul className="sugestoes">{suggestions.map((s) => {
+              const op = opFor(s.id);
+              return (
+                <li key={s.id}><span><b>{short(s.name)}</b><span className="sub">{s.why}{op ? ` · ${formatOp(op.op.number)} aberta` : ""}</span></span>
+                  {exec && idle.length > 0 ? <PrintDialog {...printProps} action={startPrintAction} mode="start" label="Iniciar" itemId={s.id}
+                    opId={op?.op.id} opLabel={op ? formatOp(op.op.number) : undefined} triggerClass="btn btn-ghost btn-sm" />
+                    : <span className="muted small">{idle.length ? "" : "máquinas ocupadas"}</span>}</li>);
+            })}</ul>
+          </div>
+        )}
+        {openOps.length > 0 && (
+          <p className="small" style={{ marginTop: 12 }}>OPs abertas: {openOps.map(({ op, done }) => (
+            <Link key={op.id} className="op-chip" href={`/app/producao/op/${op.id}`}>{formatOp(op.number)} · {short(op.snapshot.itemName)} {done.good}/{op.qtyPlanned}</Link>))}</p>
+        )}
+        {tot.noProfile.length > 0 && <div className="alert warn" style={{ marginTop: 12 }}>Sem ficha técnica (não entra na sugestão): {tot.noProfile.join(", ")}. <Link href="/app/producao/fichas">Cadastrar fichas</Link></div>}
+        {toBuy.length > 0 && <div className="alert warn" style={{ marginTop: 12 }}>Comprar: {toBuy.map((x) => `${x.name} (${x.txt})`).join(" · ")}.
+          {can(t, "purchasing.manage") && <> <Link href="/app/compras/nova">Lançar compra</Link></>}</div>}
+        {exec && opt.printers.length > 0 && (
+          <div className="secundarias">
+            <PrintDialog {...printProps} action={recordPrintAction} label="Lançar bandeja já terminada" triggerClass="btn btn-ghost btn-sm" />
+            <PrintDialog {...printProps} action={recordPrintAction} purpose="teste" label="Teste / protótipo" triggerClass="btn btn-ghost btn-sm" />
+          </div>
+        )}
       </section>
 
-      <div className="grid-curve" style={{ marginTop: 16 }}>
-        <section className="card" style={{ marginTop: 0 }}>
-          <div className="card-head"><h2>O que produzir</h2><span className="muted small">pedidos pagos da pré-venda</span></div>
-          {plan.orders === 0 ? (
-            <div className="empty" style={{ padding: "18px 0" }}><h3>Nenhum pedido pago esperando produção</h3>
-              <p className="muted">Quando entrar pedido pago da pré-venda, aqui aparece o que imprimir, o que embalar e o que comprar. Enquanto isso, use o estoque de figuras ao lado para manter os Guardiões equilibrados.</p></div>
-          ) : (
-            <>
-              <ol className="steps">
-                <li className={tot.newTrays ? "todo" : tot.figuresToPrint ? "warn" : "done"}><b>Imprimir</b>
-                  <span>{tot.figuresToPrint ? `${tot.figuresToPrint} figura(s) · ${tot.trays} bandeja(s) · ${num(tot.hours)} h · ${kg(tot.grams)}${tot.newTrays ? ` · ${tot.newTrays} sem OP` : " · tudo em OP"}` : "nada: as figuras em estoque bastam"}</span></li>
-                <li className={tot.packsToMake ? "todo" : "done"}><b>Embalar</b>
-                  <span>{tot.packsToMake ? `${tot.packsToMake} pacote(s)` : "nada: os pacotes prontos bastam"}</span></li>
-                <li className={toBuy.length ? "warn" : "done"}><b>Comprar</b>
-                  <span>{toBuy.length ? toBuy.map((x) => `${x.name} (${x.txt})`).join(" · ") : "nada: material e filamento suficientes"}</span></li>
-              </ol>
-              <p className="muted small" style={{ margin: "4px 0 12px" }}>
-                {plan.orders} pedido(s) pago(s) · {plan.packs.reduce((a, p) => a + p.needed, 0)} pacote(s) no total, {plan.packs.reduce((a, p) => a + Math.min(p.free, p.needed), 0)} já pronto(s).
-                {tot.hours > 0 && plan.printers > 0 && <> A impressão leva cerca de <b>{plan.days} dia(s)</b> com {plan.printers} impressora(s) a {plan.hoursPerDay} h/dia.</>}
-                {plan.deadline && <> Envio do {plan.deadline.lot} em <b>{ddmm(plan.deadline.on)}</b> ({plan.deadline.days} dia(s)).</>}
-              </p>
-              {plan.late && <div className="alert error" style={{ marginBottom: 12 }}>No ritmo de {plan.hoursPerDay} h/dia a impressão não termina antes do envio. Aumente as horas por dia ou use mais impressoras.</div>}
-              {tot.noProfile.length > 0 && <div className="alert warn" style={{ marginBottom: 12 }}>Sem ficha técnica (não dá para calcular bandejas): {tot.noProfile.join(", ")}. <Link href="/app/producao/fichas">Cadastrar fichas</Link></div>}
+      {/* ---------------------------------------------------------------- 2 · Embalar */}
+      <section className="card estacao" id="embalar" style={{ marginTop: 16 }}>
+        <div className="card-head"><h2><span className="n">2</span>Embalar</h2>
+          <span className="muted small">{plan.freeFigures} figura(s) livres · {packsReady} pacote(s) pronto(s)</span></div>
+        {tot.packsToMake > 0 && <div className="alert warn" style={{ marginBottom: 12 }}>Os pedidos pagos precisam de mais <b>{tot.packsToMake} pacote(s)</b>
+          {plan.freeFigures >= tot.packsToMake ? ": há figuras para embalar agora." : `: há ${plan.freeFigures} figura(s), imprima o resto no passo 1.`}</div>}
+        {plan.figureStock.length === 0 ? <p className="muted">Nenhuma figura no catálogo.</p> : (
+          <ul className="fig-grid">{plan.figureStock.map((f) => (
+            <li key={f.id} className={f.free === 0 ? "zero" : f.free < 5 ? "low" : ""} title={f.hasProfile ? f.name : `${f.name} · sem ficha técnica`}>
+              <span>{short(f.name)}{!f.hasProfile && <i aria-label="sem ficha técnica">•</i>}</span><b>{f.free}</b>
+            </li>))}</ul>
+        )}
+        <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap" }}>
+          {exec && opt.packs.length > 0 && <PackDialog {...packProps} qty={tot.packsToMake ? Math.min(tot.packsToMake, plan.freeFigures) || undefined : undefined} />}
+          <span className="muted small">Figuras saem do estoque e viram pacotes (com sachê e ficha). {plan.packStock.map((p) => `${p.sku}: ${p.free} pronto(s)`).join(" · ")}
+            {plan.figureStock.some((f) => !f.hasProfile) && <> · • = sem ficha técnica</>}</span>
+        </div>
+      </section>
 
-              {plan.print.length > 0 && (
-                <div className="table-wrap"><table className="plan-table">
-                  <thead><tr><th>Imprimir</th><th className="num">Em estoque</th><th className="num">Faltam</th><th className="num">Em OP</th><th className="num">Bandejas novas</th><th>Tempo · filamentos</th><th>OP</th></tr></thead>
-                  <tbody>{plan.print.map((p) => (
-                    <tr key={p.id}>
-                      <td><b>{p.name}</b><span className="sub">{p.sku}</span></td>
-                      <td className="num">{p.free}</td><td className="num"><b>{p.qty}</b></td><td className="num">{p.covered || "—"}</td>
-                      <td className="num">{p.trays ?? "—"}{p.perTray && <span className="sub">{p.perTray} boas/bandeja</span>}</td>
-                      <td>{p.hours !== null ? `${num(p.hours)} h · ${kg(p.grams ?? 0)}` : <span className="muted">sem ficha</span>}
-                        {p.colors.map((c) => <span key={c.slot} className="sub">{c.slot}. {c.name}{c.color ? ` (${c.color})` : ""}: {kg(c.grams)}</span>)}</td>
-                      <td className="nowrap">
-                        {p.ops.map((o) => <Link key={o.id} className="op-chip" href={`/app/producao/op/${o.id}`}>{formatOp(o.number)}</Link>)}
-                        {planP && p.trays !== null && p.trays > 0 && <OpDialog action={createOpAction} items={opItems} printers={opt.printers} itemId={p.id} pieces={p.toOp}
-                          dueOn={plan.deadline?.on} label="Gerar OP" triggerClass="btn btn-primary btn-sm" />}
-                      </td>
-                    </tr>))}</tbody>
-                </table></div>
-              )}
-              {plan.packs.some((p) => p.missing > 0) && (
-                <div className="table-wrap" style={{ marginTop: 12 }}><table className="plan-table">
-                  <thead><tr><th>Embalar</th><th className="num">Pedidos precisam</th><th className="num">Prontos</th><th className="num">Faltam</th>{exec && <th />}</tr></thead>
-                  <tbody>{plan.packs.filter((p) => p.missing > 0).map((p) => (
-                    <tr key={p.id}><td><b>{p.sku}</b><span className="sub">{p.name}</span></td><td className="num">{p.needed}</td><td className="num">{p.free}</td>
-                      <td className="num"><b>{p.missing}</b></td>
-                      {exec && <td className="nowrap"><PackDialog {...packProps} qty={Math.min(p.missing, plan.freeFigures) || p.missing} label="Embalar" triggerClass="btn btn-ghost btn-sm" /></td>}</tr>))}</tbody>
-                </table></div>
-              )}
-              {toBuy.length > 0 && can(t, "purchasing.manage") && <p style={{ marginTop: 12 }}><Link className="btn btn-ghost btn-sm" href="/app/compras/nova">Lançar compra</Link></p>}
-            </>
-          )}
-        </section>
-
-        <section className="card" style={{ marginTop: 0 }}>
-          <div className="card-head"><h2>Estoque de figuras</h2><span className="muted small">livre para embalar</span></div>
-          {plan.figureStock.length === 0 ? <p className="muted">Nenhuma figura no catálogo.</p> : (
-            <ul className="fig-grid">{plan.figureStock.map((f) => (
-              <li key={f.id} className={f.free === 0 ? "zero" : f.free < 5 ? "low" : ""} title={f.hasProfile ? f.name : `${f.name} · sem ficha técnica`}>
-                <span>{f.name.replace(/^Guardião \d+ · /, "")}{!f.hasProfile && <i aria-label="sem ficha técnica">•</i>}</span><b>{f.free}</b>
-              </li>))}</ul>
-          )}
-          <p className="muted small" style={{ marginTop: 10 }}>Total {plan.freeFigures} figura(s) nas unidades próprias. Imprima primeiro as mais baixas: a caixa surpresa fica equilibrada.
-            {plan.figureStock.some((f) => !f.hasProfile) && <> • = sem ficha técnica.</>}</p>
-        </section>
-      </div>
-
+      {/* ---------------------------------------------------------------- → Envios */}
       <section className="card" style={{ marginTop: 16 }}>
-        <div className="card-head"><h2>Ordens de produção abertas</h2><Link className="muted small" href="/app/producao/ordens">Ver todas</Link></div>
-        {openOps.length === 0 ? <p className="muted">Nenhuma OP aberta. Use “Gerar OP” no plano ou “Nova OP”.</p> : <OpTable rows={openOps} />}
+        <div className="row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div><h2 style={{ margin: 0 }}>3 a 6 · Envios</h2>
+            <p className="muted small" style={{ margin: "4px 0 0" }}>Pacotes prontos seguem para separar, etiquetar e postar{toShip !== null ? `: ${toShip} pedido(s) esperando separação.` : "."}</p></div>
+          <Link className="btn btn-primary" href="/app/envios">Ir para Envios →</Link>
+        </div>
       </section>
     </>
   );
 }
-

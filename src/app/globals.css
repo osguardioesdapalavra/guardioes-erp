@@ -557,3 +557,18 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .trilho-step.warn { background: var(--tile-warn); } .trilho-step.warn .n { color: #9a6200; }
 .trilho-step.ok { background: var(--tile-ok); } .trilho-step.ok .n { color: var(--ok); }
 @media (max-width: 900px) { .trilho { grid-template-columns: 1fr 1fr; } }
+/* Esteira (Produção e Envios): 6 passos; os desta tela em destaque, os da outra apagados com seta */
+.trilho.esteira { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.trilho-step.away { background: transparent; border: 2px dashed var(--line-2); }
+.trilho-step.away .v { font-weight: 700; }
+@media (max-width: 1100px) { .trilho.esteira { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .trilho.esteira { grid-template-columns: 1fr 1fr; } }
+/* Produção: estações da esteira */
+.estacao { scroll-margin-top: 16px; }
+.estacao > .card-head h2 .n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 15px; margin-right: 8px; vertical-align: 2px; }
+.sugestoes { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.sugestoes li { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; background: var(--tile); border-radius: 12px; padding: 10px 12px; }
+.sugestoes li:first-child { background: var(--tile-warn); }
+.sugestoes .sub { display: block; font-size: 12.5px; color: var(--text-2); }
+.proximo { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.secundarias { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

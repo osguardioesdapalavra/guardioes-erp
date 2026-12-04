@@ -262,15 +262,14 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
   await expect(page.getByRole("link", { name: /Falta produzir/ })).toBeVisible();
   await expect(page.getByText("1 de 2 pagos")).toBeVisible();
   await page.getByRole("link", { name: /Falta produzir/ }).click();
-  const plano = page.locator("section", { has: page.getByRole("heading", { name: "O que produzir" }) });
-  await expect(plano.getByRole("row", { name: /PACOTE-ORIGEM/ })).toContainText("3");
+  await expect(page.locator("#embalar")).toContainText("precisam de mais 3 pacote(s)");   // esteira: passo 2 diz quantos pacotes faltam
   await page.goto("/app/pedidos");
 
   // separar sem pacotes falha com mensagem clara; entrada de pacotes e caixa; separa; envia
   await page.getByRole("link", { name: "P00001" }).click();
   const sep = page.locator("section", { has: page.getByRole("heading", { name: "Separar para envio" }) });
   await sep.getByRole("button", { name: "Separar para envio" }).click();
-  await expect(sep.locator(".alert.error")).toContainText("ENVELOPE-ENVIO (precisa 1 un, livre 0 un); PACOTE-ORIGEM (precisa 3 un, livre 0 un)");
+  await expect(sep.locator(".alert.error")).toContainText("Falta estoque nesta unidade: PACOTE-ORIGEM (precisa 3 un, livre 0 un).");   // embalagem de envio não bloqueia
   for (const [label, qty] of [["PACOTE-ORIGEM · Pacote surpresa · Coleção Origem (un)", "5"], ["ENVELOPE-ENVIO · Envelope de envio (un)", "2"]]) {
     await page.goto("/app/estoque");
     await page.getByRole("button", { name: "Movimentar", exact: true }).click();

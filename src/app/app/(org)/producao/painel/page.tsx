@@ -49,7 +49,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           <div className="hint">{k.withPlan ? `filamento ${dev(k.gramsDev)} · ${k.withPlan} bandeja(s) com previsão` : "inicie as bandejas para medir"}</div></div>
       </section>
 
-      {empty ? <div className="card"><p className="muted" style={{ margin: 0 }}>Nenhuma bandeja finalizada neste período. Use <Link href="/app/producao/apontamentos">Apontamentos</Link> → Iniciar impressão.</p></div> : (<>
+      {empty ? <div className="card"><p className="muted" style={{ margin: 0 }}>Nenhuma bandeja finalizada neste período. Use a <Link href="/app/producao">Esteira</Link> → Iniciar.</p></div> : (<>
         <div className="grid grid-2" style={{ alignItems: "start" }}>
           <section className="card"><div className="card-head"><h2>Peças por semana</h2></div>
             <GroupedBars rows={weekRows} series={[{ name: "Boas", color: C1 }, { name: "Perdidas", color: C2 }]} format={(n) => num(n, 0)}

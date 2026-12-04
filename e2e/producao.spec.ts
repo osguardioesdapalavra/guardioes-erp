@@ -64,8 +64,8 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await expect(fichas.getByRole("cell", { name: /R\$ 3,5/ }).first()).toBeVisible();   // estimativa por peça boa
   await expect(fichas.getByText(/azul · corpo/)).toBeVisible();
 
-  // PCP emite a OP; a folha diz o que carregar na máquina
-  await page.getByRole("navigation", { name: "Produção" }).getByRole("link", { name: "PCP" }).click();
+  // o plano emite a OP; a folha diz o que carregar na máquina
+  await page.getByRole("navigation", { name: "Produção" }).getByRole("link", { name: "Plano e OPs" }).click();
   await page.getByRole("button", { name: "Nova OP" }).click();
   const opd = page.locator("dialog[open]");
   await opd.getByLabel("Peça", { exact: true }).selectOption(pecaId);
@@ -85,8 +85,8 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await band.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
   await band.getByRole("button", { name: "Iniciar impressão" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
-  await page.goto("/app/producao/apontamentos");
-  const maq = page.getByRole("region", { name: "Na máquina agora" });
+  await page.goto("/app/producao");   // esteira: passo 1 mostra as máquinas
+  const maq = page.locator("#imprimir");
   await expect(maq).toContainText("A1 #1");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/12b-na-maquina.png`, fullPage: true });
   await maq.getByRole("button", { name: "Finalizar" }).click();
@@ -97,7 +97,8 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/12c-finalizar.png` });
   await fin.getByRole("button", { name: "Finalizar bandeja" }).click();
   await expect(maq).toContainText("livre");
-  // a OP chegou nas 38 boas: concluída
+  // a OP chegou nas 38 boas: concluída (sai da esteira; fica no histórico)
+  await page.getByRole("navigation", { name: "Produção" }).getByRole("link", { name: "Histórico" }).click();
   await page.getByRole("link", { name: "OP-0001" }).first().click();
   await expect(page.locator("h1")).toContainText("Concluída");
   await expect(page.getByRole("row", { name: /38 de 42/ })).toBeVisible();
@@ -121,8 +122,10 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await page.goto("/app/producao/apontamentos");
   await expect(page.getByRole("link", { name: "OP-0001" }).first()).toBeVisible();
 
-  // embala 3 pacotes com 3 dessas peças
-  await page.getByRole("button", { name: "Embalar pacotes" }).click();
+  // embala 3 pacotes com 3 dessas peças (passo 2 da esteira: o único lugar com Embalar)
+  await page.goto("/app/producao");
+  await expect(page.getByRole("button", { name: "Embalar pacotes" })).toHaveCount(1);
+  await page.locator("#embalar").getByRole("button", { name: "Embalar pacotes" }).click();
   const emb = page.locator("dialog[open]");
   await emb.getByLabel("Quantos pacotes").fill("3");
   await emb.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
