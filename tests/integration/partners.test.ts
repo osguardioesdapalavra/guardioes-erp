@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { reopenEntry, saveAccount, settleEntries } from "@/server/modules/finance/finance";
 import {
-  addAdjustment, closeMonth, listPayouts, partnerDetail, partnersOverview, payPayout, refreshPartners, savePartnerSettings, savePartnerTax,
+  addAdjustment, closeMonth, listPayouts, partnerDetail, partnersOverview, payPayout, refreshPartners, savePartnerArk, savePartnerSettings, savePartnerTax,
   type SiteCoupon, type SitePartner,
 } from "@/server/modules/marketing/partners";
 import { getAttachment } from "@/server/modules/files/attachments";
@@ -11,7 +11,7 @@ import { fetchSitePartners, importSiteOrders, type SiteOrder, type SitePayload }
 import { listEntriesForPayout } from "./partners-helpers";
 import { runAs } from "@/server/modules/access/context";
 import { importPartnersTx } from "@/server/modules/marketing/partners";
-import { makeOrg, resetDb } from "../helpers";
+import { adminSql, makeOrg, resetDb } from "../helpers";
 
 beforeEach(resetDb);
 
@@ -24,7 +24,7 @@ const pedido = (id: string, data: string, over: Partial<SiteOrder> = {}): SiteOr
 });
 const maria: SitePartner = {
   id: "p1", nome: "Maria Influ", instagram: "@maria", whatsapp: "47988887777", email: "Maria@Exemplo.com", pix: "maria@pix.com", modelo: "ambos",
-  descontoPct: 10, comissaoPct: 10, cupom: "MARIA10", cuponsAntigos: ["MARIAOLD"], ativo: true, token: "a".repeat(48),
+  descontoPct: 10, comissaoPct: 10, cupom: "MARIA10", cuponsAntigos: ["MARIAOLD"], ativo: true, token: "a".repeat(48), numero: 3, genero: "a",
   eventos: [
     { id: "e1", tipo: "reel", data: "2026-10-05", valor: 150, status: "entregue", entregueEm: "2026-10-06T15:00:00Z", link: "https://instagram.com/p/x" },
     { id: "e2", tipo: "stories", data: "2026-10-07", valor: 50, status: "combinado" },
@@ -50,7 +50,7 @@ async function setup() {
 }
 const pdf = () => ({ name: "nf.pdf", type: "application/pdf", bytes: Buffer.from("%PDF-1.4\n%teste\n") });
 
-describe("influenciadores: importação, comissão e repasse do dia 10", () => {
+describe("Embaixadores: importação, comissão e repasse do dia 10", () => {
   it("importa parceiros (sem token), cupons e conteúdos; liga o pedido pelo cupom.parceiro, pelo código ou por cupom antigo", async () => {
     const { actor } = await setup();
     await importSiteOrders(actor, payload([
@@ -69,7 +69,8 @@ describe("influenciadores: importação, comissão e repasse do dia 10", () => {
     expect(by("GP-00004").partnerId).toBeNull();
     const d = await partnerDetail(actor, m.id);
     expect(JSON.stringify(d)).not.toContain("a".repeat(48));
-    expect(d.partner).toMatchObject({ instagram: "maria", email: "maria@exemplo.com", pixKey: "maria@pix.com", model: "ambos" });
+    expect(d.partner).toMatchObject({ instagram: "maria", email: "maria@exemplo.com", pixKey: "maria@pix.com", model: "ambos", number: 3, gender: "a" });
+    expect((await partnerDetail(actor, j.id)).partner).toMatchObject({ number: null, gender: "o" });   // site antigo sem numero/genero
     expect(d.coupons.map((c) => c.code)).toEqual(["MARIA10"]);
     expect(d.contents.map((c) => [c.kind, c.status, c.paidOnSite])).toEqual([["stories", "combinado", false], ["reel", "entregue", false], ["post", "pago", true]]);
     // pagamento de comissão feito pelo painel do site: ajuste negativo (não paga duas vezes); pagamento de conteúdo não
@@ -173,7 +174,7 @@ describe("influenciadores: importação, comissão e repasse do dia 10", () => {
   });
 });
 
-describe("leitura dos influenciadores no site", () => {
+describe("leitura dos Embaixadores no site", () => {
   it("usa parceiros?erp=1 (lista sem token) e ainda descarta um token, se vier", async () => {
     process.env.SITE_PEDIDOS_SENHA ??= "teste";
     const urls: string[] = [];
@@ -186,5 +187,36 @@ describe("leitura dos influenciadores no site", () => {
     expect(urls.some((u) => /\/parceiros\?erp=1$/.test(u))).toBe(true);
     expect(r.partners[0]).not.toHaveProperty("token");
     expect(r.partners[0].nome).toBe(maria.nome);
+  });
+});
+
+describe("Arca do Embaixador", () => {
+  it("enviada com custo vira despesa de marketing no dia do envio; muda junto; cancelada se não se aplica; paga não muda", async () => {
+    const { actor, accountId } = await setup();
+    const id = (await partnersOverview(actor)).rows.find((r) => r.name === "Maria Influ")!.id;
+    const entries = async () => {
+      const sql = adminSql();
+      const r = await sql<{ id: string; amount: string; dueOn: string; status: string; description: string }[]>`
+        select id, amount::text, due_on::text as "dueOn", status::text, description from erp.fin_entries
+         where category = 'Marketing · Arca do Embaixador' and partner_ark_id = ${id} order by created_at`;
+      await sql.end(); return r;
+    };
+    expect(await savePartnerArk(actor, id, { status: "preparando", cost: "45,90" })).toEqual({ finance: null });   // ainda não saiu: sem despesa
+    expect(await entries()).toHaveLength(0);
+    expect(await savePartnerArk(actor, id, { status: "enviada", sentOn: "2026-11-28", tracking: "ab 123 br", cost: "45,90" })).toEqual({ finance: "criada" });
+    let [e] = await entries();
+    expect(e).toMatchObject({ amount: "45.90", dueOn: "2026-11-28", status: "aberto", description: "Arca do Embaixador · Nº 03 · Maria Influ" });
+    expect((await partnerDetail(actor, id)).partner).toMatchObject({ arkStatus: "enviada", arkTracking: "AB123BR", arkCost: "45.90" });
+    await savePartnerArk(actor, id, { status: "entregue", sentOn: "2026-11-28", tracking: "AB123BR", cost: "52" });
+    [e] = await entries();
+    expect(e).toMatchObject({ amount: "52.00", status: "aberto" });
+    expect(await savePartnerArk(actor, id, { status: "nao_se_aplica" })).toEqual({ finance: "cancelada" });
+    expect((await entries()).map((x) => x.status)).toEqual(["cancelado"]);
+    // de novo enviada, e a despesa paga: mudar o valor é recusado
+    await savePartnerArk(actor, id, { status: "enviada", sentOn: "2026-11-30", cost: "40" });
+    const open = (await entries()).find((x) => x.status === "aberto")!;
+    await settleEntries(actor, { ids: [open.id], settledOn: "2026-11-30", accountId, paymentMethod: "Pix" });
+    await expect(savePartnerArk(actor, id, { status: "enviada", sentOn: "2026-11-30", cost: "41" })).rejects.toThrow("já foi paga");
+    await savePartnerArk(actor, id, { status: "entregue", sentOn: "2026-11-30", cost: "40", notes: "chegou" });   // mesma despesa: ok
   });
 });

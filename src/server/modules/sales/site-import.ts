@@ -198,7 +198,7 @@ export async function fetchSitePartners(fetcher: typeof fetch = fetch): Promise<
   };
   // ?erp=1: o site já devolve a lista sem o token do link do influenciador (01/12)
   const [p, c] = await Promise.all([get("parceiros?erp=1"), get("cupons")]);
-  if (!Array.isArray(p?.lista) || !Array.isArray(c?.cupons)) throw new DomainError("invalid_state", "Resposta de influenciadores/cupons em formato inesperado.");
+  if (!Array.isArray(p?.lista) || !Array.isArray(c?.cupons)) throw new DomainError("invalid_state", "Resposta de Embaixadores/cupons em formato inesperado.");
   // o token nunca entra no ERP (descartado de novo aqui, por garantia)
   const partners = (p.lista as SitePartner[]).map(({ token: _t, ...rest }) => { void _t; return rest as SitePartner; });
   return { partners, coupons: c.cupons as SiteCoupon[] };
@@ -216,7 +216,7 @@ export async function syncFromSite(actor: Actor, fetcher?: typeof fetch): Promis
       partnerInfo = { partners: r.partners, coupons: r.coupons, contents: r.contents, legacyPayments: r.legacyPayments };
       partnerProblems.push(...r.problems);
     } catch (e) {
-      partnerProblems.push(`Influenciadores: ${e instanceof Error ? e.message : "erro"}`);
+      partnerProblems.push(`Embaixadores: ${e instanceof Error ? e.message : "erro"}`);
     }
   }
   // pede ao site para completar os CPFs dos pedidos antigos com o do pagador no Mercado Pago (cada pedido uma vez só)

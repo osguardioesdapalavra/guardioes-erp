@@ -1,15 +1,16 @@
 /**
- * Influenciadores (parceiros): importados do site, comissão por pedido, fechamento do dia 10 e pagamento.
+ * Embaixadores da Palavra (antes "influenciadores"; no código e no banco seguem "partners"): importados do site, comissão por pedido, fechamento do dia 10 e pagamento.
  *
  *   site (somente leitura) → partners, coupons, partner_contents (+ pagamentos já feitos no painel do site viram ajuste negativo)
- *   pedido do site com cupom de influenciador → orders.partner_id → partner_commissions (uma por pedido)
+ *   pedido do site com cupom de Embaixador → orders.partner_id → partner_commissions (uma por pedido)
  *     base = preço − desconto do cupom (sem frete); % = cupom.comissaoPct do pedido ou a % do cadastro; gravada na linha
  *     "a liberar" até releases_on (pagamento + 7 dias), depois "liberada"
  *     cancelado/estornado: fora de fechamento → "cancelada" (zero); já num fechamento → "estornada" + ajuste negativo
  *   fechamento (closeMonth): comissões liberadas até o fim do mês + conteúdos entregues até lá + ajustes;
  *     abaixo do mínimo ou negativo → nada, passa para o mês seguinte; senão repasse + contas a pagar no dia 10
- *     (despesa comercial: "Comissões de influenciadores" e "Marketing · influenciadores"; RPA com retenções configuráveis)
- *   pagamento: baixa das contas (pela tela do influenciador ou pelo Financeiro) + NF/RPA e comprovante anexados.
+ *     (despesa comercial: "Comissões de Embaixadores" e "Marketing · Embaixadores"; RPA com retenções configuráveis)
+ *   pagamento: baixa das contas (pela tela do Embaixador ou pelo Financeiro) + NF/RPA e comprovante anexados.
+ *   Arca do Embaixador (kit enviado): custo vira despesa "Marketing · Arca do Embaixador" no mês do envio (fin_entries.partner_ark_id).
  */
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -27,8 +28,14 @@ import { PAYMENT_FORMS, settleEntries } from "@/server/modules/finance/finance";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { saveAttachmentTx, type UploadedFile } from "@/server/modules/files/attachments";
 
-export const COMMISSION_CATEGORY = "Comissões de influenciadores";
-export const CONTENT_CATEGORY = "Marketing · influenciadores";
+export const COMMISSION_CATEGORY = "Comissões de Embaixadores";
+export const CONTENT_CATEGORY = "Marketing · Embaixadores";
+export const ARK_CATEGORY = "Marketing · Arca do Embaixador";
+export const ARK_STATUS = { preparando: "Preparando", enviada: "Enviada", entregue: "Entregue", nao_se_aplica: "Não se aplica" } as const;
+export type ArkStatus = keyof typeof ARK_STATUS;
+/** "Embaixador nº 03" / "Embaixadora nº 03" (o número sempre com 2 dígitos). */
+export const envoyNo = (n: number | null | undefined) => (n ? `Nº ${String(n).padStart(2, "0")}` : null);
+export const envoyTitle = (gender: string | null | undefined) => (gender === "a" ? "Embaixadora" : "Embaixador");
 export const RETENTION_PREFIX = "Retenções do RPA";
 export const CONTENT_KINDS: Record<string, string> = { reel: "Reel", stories: "Stories", post: "Post", video: "Vídeo", live: "Live", outro: "Outro" };
 export const MODELS: Record<string, string> = { comissao: "Comissão", evento: "Por conteúdo", ambos: "Comissão + conteúdo" };
@@ -89,13 +96,13 @@ export async function savePartnerSettings(actor: Actor, input: z.input<typeof se
 }
 
 // ------------------------------------------------------------------ importação do site
-/** Influenciador como o site devolve em GET /parceiros (o token é descartado e nunca gravado). */
+/** Embaixador como o site devolve em GET /parceiros (o token é descartado e nunca gravado). numero e genero desde 05/12. */
 export type SitePartner = {
   id: string; nome: string; instagram?: string; whatsapp?: string; email?: string; pix?: string; cidade?: string; nota?: string;
   modelo?: string; descontoPct?: number; comissaoPct?: number; cupom?: string; cuponsAntigos?: string[]; ativo?: boolean;
   eventos?: { id: string; tipo: string; data?: string; valor?: number; link?: string; obs?: string; status?: string; entregueEm?: string; pagoEm?: string }[];
   pagamentos?: { id: string; tipo?: string; valor?: number; data?: string; obs?: string; evento?: string }[];
-  criado?: string; alterado?: string; token?: string;
+  criado?: string; alterado?: string; token?: string; numero?: number | null; genero?: string | null;
 };
 export type SiteCoupon = {
   codigo: string; tipo?: string; valor?: number; incluiFrete?: boolean; kits?: string[]; combina?: boolean; limiteTotal?: number | null;
@@ -119,7 +126,7 @@ export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner
   const now = new Date();
   const ids = new Map<string, string>();   // id do site → id no ERP
   for (const p of list) {
-    if (!p?.id || !p.nome) { res.problems.push("Influenciador sem id ou nome no site: ignorado."); continue; }
+    if (!p?.id || !p.nome) { res.problems.push("Embaixador sem id ou nome no site: ignorado."); continue; }
     const v = {
       name: String(p.nome).slice(0, 80).padEnd(2, "."), instagram: cut(String(p.instagram ?? "").replace(/^@+/, ""), 40),
       whatsapp: cut(p.whatsapp, 20), email: cut(p.email, 120)?.toLowerCase() ?? null, pixKey: cut(p.pix, 120), city: cut(p.cidade, 60),
@@ -127,6 +134,8 @@ export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner
       discountPct: pctStr(p.descontoPct, 10), commissionPct: pctStr(p.comissaoPct, 10), couponCode: code(p.cupom),
       oldCoupons: (p.cuponsAntigos ?? []).map(code).filter((x): x is string => !!x), active: p.ativo !== false,
       siteCreatedAt: p.criado && Number.isFinite(Date.parse(p.criado)) ? new Date(p.criado) : null, syncedAt: now, updatedAt: now,
+      number: Number.isInteger(Number(p.numero)) && Number(p.numero) >= 1 && Number(p.numero) <= 9999 ? Number(p.numero) : null,
+      gender: p.genero === "a" ? "a" : "o",   // vazio = "o"
     };
     const [row] = await tx.insert(partners).values({ orgId: ctx.orgId, externalId: String(p.id).slice(0, 60), ...v })
       .onConflictDoUpdate({ target: [partners.orgId, partners.externalId], set: v }).returning({ id: partners.id });
@@ -190,7 +199,7 @@ export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner
   return res;
 }
 
-/** Quem é o influenciador de um pedido: cupom.parceiro (id do site) ou o código do cupom (atual ou antigo). */
+/** Quem é o Embaixador de um pedido: cupom.parceiro (id do site) ou o código do cupom (atual ou antigo). */
 export async function partnerForCouponTx(tx: Tx, cupom: { codigo?: string; parceiro?: string | null } | null | undefined) {
   if (!cupom) return null;
   if (cupom.parceiro) {
@@ -249,7 +258,7 @@ export async function syncCommissionsTx(tx: Tx, ctx: Pick<TenantCtx, "orgId" | "
 // ------------------------------------------------------------------ fechamento (repasse)
 export type CloseResult = { month: string; created: { partner: string; number: number; net: string }[]; carried: { partner: string; total: string }[] };
 
-/** Fecha o mês `month` (AAAA-MM; padrão: o mês passado). Idempotente por influenciador e mês. */
+/** Fecha o mês `month` (AAAA-MM; padrão: o mês passado). Idempotente por Embaixador e mês. */
 export async function closeMonth(actor: Actor, month?: string): Promise<CloseResult> {
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     await reconcilePayoutsTx(tx, ctx);
@@ -306,12 +315,12 @@ async function closeMonthTx(tx: Tx, ctx: TenantCtx, m: string, ip: string | null
     if (commPart < 0n) { contPart += commPart; commPart = 0n; }
     const parts = [{ cat: COMMISSION_CATEGORY, v: commPart, what: "comissões" }, { cat: CONTENT_CATEGORY, v: contPart, what: "conteúdos" }].filter((x) => x.v > 0n);
     let rest = net;
-    const who = p.instagram ? `@${p.instagram}` : p.name;
+    const who = [envoyNo(p.number), p.instagram ? `@${p.instagram}` : p.name].filter(Boolean).join(" ");
     for (const [i, part] of parts.entries()) {
       const amt = i === parts.length - 1 ? rest : (part.v * net) / gross;
       rest -= amt;
       await tx.insert(finEntries).values({
-        orgId: ctx.orgId, direction: "pagar", description: `Influenciador ${who} · ${part.what} ${monthLabel(m)} (repasse #${number})`.slice(0, 200),
+        orgId: ctx.orgId, direction: "pagar", description: `${envoyTitle(p.gender)} ${who} · ${part.what} ${monthLabel(m)} (repasse #${number})`.slice(0, 200),
         category: part.cat, counterparty: p.name.slice(0, 160), amount: dec(amt), dueOn: due, partnerPayoutId: po.id,
         notes: [p.pixKey ? `Pix: ${p.pixKey}` : null, p.taxDoc === "rpa" ? "Documento: RPA" : p.taxDoc === "nf" ? "Documento: NF (MEI)" : null].filter(Boolean).join(" · ") || null,
         createdBy: ctx.userId,
@@ -439,8 +448,62 @@ export async function savePartnerTax(actor: Actor, id: string, input: z.input<ty
   const d = parseOrThrow(taxSchema, input);
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     const r = await tx.update(partners).set({ ...d, updatedAt: new Date() }).where(eq(partners.id, id)).returning({ id: partners.id });
-    if (!r.length) throw new DomainError("not_found", "Influenciador não encontrado.");
+    if (!r.length) throw new DomainError("not_found", "Embaixador não encontrado.");
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "partner.tax", entityType: "partner", entityId: id, data: { taxDoc: d.taxDoc }, ip: actor.ip });
+  });
+}
+
+// ------------------------------------------------------------------ Arca do Embaixador (kit enviado)
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida.");
+export const arkSchema = z.object({
+  status: z.enum(["preparando", "enviada", "entregue", "nao_se_aplica"]),
+  sentOn: z.union([z.literal(""), isoDate]).optional().transform((v) => v || null),
+  tracking: z.string().trim().max(60).optional().transform((v) => v?.toUpperCase().replace(/\s+/g, "") || null),
+  cost: z.union([z.string(), z.number()]).optional().transform((v, c) => {
+    const t = String(v ?? "").trim(); if (!t) return null;
+    try { const x = parseMoney(t); if (x < 0n) throw 0; return x; }
+    catch { c.addIssue({ code: "custom", message: "Valor inválido." }); return z.NEVER; }
+  }),
+  notes: z.string().trim().max(300).optional().transform((v) => v || null),
+});
+
+/**
+ * Salva a Arca. Enviada/entregue com custo → despesa "Marketing · Arca do Embaixador" no dia do envio (a pagar, para dar baixa
+ * na conta certa); sem custo, preparando ou não se aplica → cancela a despesa. Despesa já paga não muda por aqui.
+ */
+export async function savePartnerArk(actor: Actor, id: string, input: z.input<typeof arkSchema>) {
+  const d = parseOrThrow(arkSchema, input);
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const [p] = await tx.select().from(partners).where(eq(partners.id, id));
+    if (!p) throw new DomainError("not_found", "Embaixador não encontrado.");
+    const sent = d.status === "enviada" || d.status === "entregue";
+    const sentOn = sent ? d.sentOn ?? todayIn(ctx.timezone) : d.sentOn;
+    const cost = d.status === "nao_se_aplica" ? null : d.cost;
+    await tx.update(partners).set({ arkStatus: d.status, arkSentOn: sentOn, arkTracking: d.tracking, arkCost: cost === null ? null : dec(cost),
+      arkNotes: d.notes, updatedAt: new Date() }).where(eq(partners.id, id));
+
+    const [entry] = await tx.select().from(finEntries).where(and(eq(finEntries.partnerArkId, id), sql`${finEntries.status} <> 'cancelado'`)).limit(1);
+    const want = sent && cost !== null && cost > 0n;
+    const desc_ = ["Arca do Embaixador", envoyNo(p.number), p.name].filter(Boolean).join(" · ").slice(0, 200);
+    let finance: "criada" | "atualizada" | "cancelada" | null = null;
+    if (entry && entry.status !== "aberto") {
+      const same = want && cents(entry.amount) === cost && entry.dueOn === sentOn;
+      if (!same) throw new DomainError("invalid_state", "A despesa desta Arca já foi paga no Financeiro: para mudar valor ou data, estorne a baixa lá primeiro.");
+    } else if (want && entry) {
+      await tx.update(finEntries).set({ amount: dec(cost!), dueOn: sentOn!, description: desc_, updatedAt: new Date() }).where(eq(finEntries.id, entry.id));
+      finance = "atualizada";
+    } else if (want) {
+      await tx.insert(finEntries).values({ orgId: ctx.orgId, direction: "pagar", description: desc_, category: ARK_CATEGORY, counterparty: "Arca do Embaixador",
+        amount: dec(cost!), dueOn: sentOn!, partnerArkId: id, notes: d.tracking ? `Rastreio: ${d.tracking}` : null, createdBy: ctx.userId });
+      finance = "criada";
+    } else if (entry) {
+      await tx.update(finEntries).set({ status: "cancelado", canceledAt: new Date(), updatedAt: new Date() }).where(eq(finEntries.id, entry.id));
+      finance = "cancelada";
+    }
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "partner.ark", entityType: "partner", entityId: id,
+      data: { status: d.status, sentOn, tracking: d.tracking, cost: cost === null ? null : dec(cost), finance,
+        antes: { status: p.arkStatus, sentOn: p.arkSentOn, tracking: p.arkTracking, cost: p.arkCost } }, ip: actor.ip });
+    return { finance };
   });
 }
 
@@ -483,7 +546,7 @@ export async function partnersOverview(actor: Actor) {
   return runAs(actor, "sales.read", async (tx, ctx) => {
     const today = todayIn(ctx.timezone);
     const rows = await tx.execute(sql`
-      select p.id, p.name, p.instagram, p.coupon_code as "couponCode", p.model, p.discount_pct::text as "discountPct",
+      select p.id, p.name, p.instagram, p.number, p.gender, p.ark_status as "arkStatus", p.coupon_code as "couponCode", p.model, p.discount_pct::text as "discountPct",
              p.commission_pct::text as "commissionPct", p.active, p.tax_doc as "taxDoc",
              (select count(*)::int from erp.partner_commissions c where c.partner_id = p.id and c.status = 'ativa') as orders,
              (select coalesce(sum(${PACKS}), 0)::int from erp.partner_commissions c join erp.orders o on o.id = c.order_id
@@ -498,8 +561,8 @@ export async function partnersOverview(actor: Actor) {
              (select coalesce(sum(a.amount), 0)::text from erp.partner_adjustments a where a.partner_id = p.id and a.payout_id is null) as adjustments,
              (select coalesce(sum(x.net), 0)::text from erp.partner_payouts x where x.partner_id = p.id and x.status = 'aberto') as "toPay",
              (select coalesce(sum(x.net), 0)::text from erp.partner_payouts x where x.partner_id = p.id and x.status = 'pago') as paid
-        from erp.partners p order by p.active desc, p.name`) as unknown as {
-      id: string; name: string; instagram: string | null; couponCode: string | null; model: string; discountPct: string; commissionPct: string;
+        from erp.partners p order by p.active desc, p.number nulls last, p.name`) as unknown as {
+      id: string; name: string; instagram: string | null; number: number | null; gender: string; arkStatus: ArkStatus; couponCode: string | null; model: string; discountPct: string; commissionPct: string;
       active: boolean; taxDoc: string | null; orders: number; packs: number; revenue: string; pending: string; released: string; contents: string;
       adjustments: string; toPay: string; paid: string }[];
     const sum = (k: keyof (typeof rows)[number]) => rows.reduce((a, r) => a + cents(r[k] as string), 0n);
@@ -516,7 +579,7 @@ export async function partnerDetail(actor: Actor, id: string) {
   return runAs(actor, "sales.read", async (tx, ctx) => {
     const today = todayIn(ctx.timezone);
     const [p] = await tx.select().from(partners).where(eq(partners.id, id));
-    if (!p) throw new DomainError("not_found", "Influenciador não encontrado.");
+    if (!p) throw new DomainError("not_found", "Embaixador não encontrado.");
     const finance = ctx.permissions.has("finance.read");
     const comms = await tx.execute(sql`
       select c.id, c.order_id as "orderId", o.number::int as number, c.coupon_code as "couponCode", c.base::text, c.pct::text, c.amount::text,
@@ -547,7 +610,7 @@ export async function partnerDetail(actor: Actor, id: string) {
 
 export async function listPayouts(actor: Actor, f: { status?: "aberto" | "pago" | "todos" } = {}) {
   return runAs(actor, "finance.read", async (tx) => {
-    const rows = await tx.select({ x: partnerPayouts, name: partners.name, instagram: partners.instagram, pix: partners.pixKey })
+    const rows = await tx.select({ x: partnerPayouts, name: partners.name, instagram: partners.instagram, pix: partners.pixKey, number: partners.number })
       .from(partnerPayouts).innerJoin(partners, eq(partners.id, partnerPayouts.partnerId))
       .where(f.status && f.status !== "todos" ? eq(partnerPayouts.status, f.status) : sql`${partnerPayouts.status} <> 'cancelado'`)
       .orderBy(desc(partnerPayouts.dueOn), asc(partners.name)).limit(300);

@@ -1,10 +1,13 @@
 "use client";
 
 import {
-  adjustmentAction, attachAction, cancelPayoutAction, closeMonthAction, deleteAdjustmentAction, payPayoutAction, settingsAction, syncPartnersAction, taxAction,
+  adjustmentAction, arkAction, attachAction, cancelPayoutAction, closeMonthAction, deleteAdjustmentAction, payPayoutAction, settingsAction, syncPartnersAction, taxAction,
 } from "@/app/actions/partners";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
+import { toast } from "@/app/ui/toast";
+import { useState } from "react";
+import { envoyMessages, waLink, type EnvoyMsgData } from "./mensagens";
 
 type Settings = { minPayout: string; releaseDays: number; payDay: number; rpaInssPct: string; rpaIrrfPct: string; rpaIssPct: string; roiDaysFeed: number; roiDaysStories: number };
 const br = (v: string) => v.replace(".", ",");
@@ -45,10 +48,10 @@ export function SettingsDialog({ s }: { s: Settings }) {
 
 export function CloseMonthDialog({ months }: { months: { value: string; label: string }[] }) {
   return (
-    <Modal trigger="Fechar mês" triggerClass="btn btn-primary" title="Fechar o mês dos influenciadores">
+    <Modal trigger="Fechar mês" triggerClass="btn btn-primary" title="Fechar o mês dos Embaixadores">
       {(close) => (
         <ActionForm action={closeMonthAction} onOk={close}>
-          <p className="muted small">Junta, por influenciador, as comissões liberadas até o fim do mês, os conteúdos entregues e os ajustes, e cria o Contas a pagar com vencimento no dia do pagamento.
+          <p className="muted small">Junta, por Embaixador, as comissões liberadas até o fim do mês, os conteúdos entregues e os ajustes, e cria o Contas a pagar com vencimento no dia do pagamento.
             O sistema já faz isso sozinho no começo de cada mês; use aqui para conferir ou refazer. Rodar de novo não duplica.</p>
           <SelectField name="month" label="Mês" options={months} />
           <div className="row"><Submit pendingText="Fechando…">Fechar o mês</Submit></div>
@@ -163,5 +166,64 @@ export function DeleteAdjustmentButton({ id, partnerId }: { id: string; partnerI
       <input type="hidden" name="id" value={id} /><input type="hidden" name="partnerId" value={partnerId} />
       <Submit className="btn btn-ghost btn-sm" pendingText="…">Excluir</Submit>
     </ActionForm>
+  );
+}
+
+/** Arca do Embaixador: situação, envio, rastreio, custo (vira despesa de marketing do mês do envio) e observação. */
+export function ArkForm({ partnerId, a, today }: { partnerId: string; today: string;
+  a: { status: string; sentOn: string | null; tracking: string | null; cost: string | null; notes: string | null } }) {
+  const [status, setStatus] = useState(a.status);
+  const sent = status === "enviada" || status === "entregue";
+  return (
+    <ActionForm action={arkAction} stayOpen>
+      <input type="hidden" name="partnerId" value={partnerId} />
+      <div className="grid grid-2">
+        <div className="field">
+          <label htmlFor="ark-status">Situação</label>
+          <select id="ark-status" name="status" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="preparando">Preparando</option><option value="enviada">Enviada</option>
+            <option value="entregue">Entregue</option><option value="nao_se_aplica">Não se aplica</option>
+          </select>
+        </div>
+        <Field name="sentOn" label="Data de envio" type="date" defaultValue={a.sentOn ?? (sent ? today : "")} key={sent ? "s" : "n"}
+          help={sent ? "Mês do envio = mês da despesa." : undefined} />
+        <Field name="tracking" label="Código de rastreio" defaultValue={a.tracking ?? ""} maxLength={60} />
+        <Field name="cost" label="Custo da Arca (R$)" defaultValue={a.cost ? a.cost.replace(".", ",") : ""} inputMode="decimal"
+          help="Despesa de marketing; não é custo de produto nem entra na comissão." />
+      </div>
+      <Field name="notes" label="Observação" defaultValue={a.notes ?? ""} maxLength={300} />
+      <div className="row"><Submit className="btn btn-ghost">Salvar Arca</Submit></div>
+    </ActionForm>
+  );
+}
+
+/** Modelos de WhatsApp flexionados pelo gênero: copiar ou abrir já endereçado ao Embaixador. */
+export function EnvoyMessages({ data, phone }: { data: EnvoyMsgData; phone: string | null }) {
+  const [link, setLink] = useState("");
+  const [open, setOpen] = useState("convocacao");
+  const msgs = envoyMessages(data, link);
+  const m = msgs.find((x) => x.key === open) ?? msgs[0];
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(m.text); toast(`Mensagem “${m.title}” copiada.`); }
+    catch { toast("Não consegui copiar: selecione o texto e copie à mão.", "error"); }
+  };
+  return (
+    <div className="msgs">
+      <div className="field">
+        <label htmlFor="painel-link">Link do Painel {data.gender === "a" ? "da Embaixadora" : "do Embaixador"}</label>
+        <input id="painel-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://osguardioesdapalavra.com.br/embaixador/#…" inputMode="url" />
+        <p className="help">Copie do admin do site (o ERP não guarda o token, por segurança). Entra na Convocação e no Resumo do mês.</p>
+      </div>
+      <nav className="msg-tabs" aria-label="Modelos de mensagem">
+        {msgs.map((x) => <button key={x.key} type="button" className={x.key === m.key ? "on" : ""} aria-pressed={x.key === m.key} onClick={() => setOpen(x.key)}>{x.title}</button>)}
+      </nav>
+      {m.hint && <p className="small muted" style={{ margin: "8px 0 4px" }}>{m.hint}</p>}
+      <textarea className="msg-text" readOnly value={m.text} rows={Math.min(22, m.text.split("\n").length + 1)} aria-label={`Texto da mensagem ${m.title}`} />
+      <div className="row" style={{ gap: 8, marginTop: 8 }}>
+        <button type="button" className="btn btn-ghost" onClick={copy}>Copiar</button>
+        <a className="btn btn-primary" href={waLink(phone, m.text)} target="_blank" rel="noopener noreferrer">Abrir no WhatsApp</a>
+        {!phone && <span className="small muted">sem WhatsApp no cadastro do site: o WhatsApp abre para você escolher o contato</span>}
+      </div>
+    </div>
   );
 }

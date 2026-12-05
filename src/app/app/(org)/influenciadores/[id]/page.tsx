@@ -3,11 +3,11 @@ import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
-import { COMMISSION_STATE, CONTENT_KINDS, MODELS, monthLabel, partnerDetail, payAccounts } from "@/server/modules/marketing/partners";
+import { ARK_STATUS, COMMISSION_STATE, CONTENT_KINDS, envoyNo, envoyTitle, MODELS, monthLabel, partnerDetail, payAccounts } from "@/server/modules/marketing/partners";
 import { requireTenant } from "@/server/web/session";
-import { AdjustmentDialog, AttachDialog, CancelPayoutButton, DeleteAdjustmentButton, PayDialog, TaxForm } from "../forms";
+import { AdjustmentDialog, ArkForm, AttachDialog, CancelPayoutButton, DeleteAdjustmentButton, EnvoyMessages, PayDialog, TaxForm } from "../forms";
 
-export const metadata = { title: "Influenciador" };
+export const metadata = { title: "Embaixador da Palavra" };
 const brl = (v: string) => formatBRL(parseMoney(v));
 const day = (d: string | Date) => (typeof d === "string" ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }));
 const STATE_BADGE: Record<string, string> = { a_liberar: "info", liberada: "ok", em_pagamento: "warn", paga: "ok", cancelada: "danger", estornada: "danger" };
@@ -27,21 +27,54 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const who = p.instagram ? `@${p.instagram}` : p.name;
   const sum = (rows: { amount: string }[]) => rows.reduce((a, r) => a + parseMoney(r.amount), 0n);
   const by = (s: string) => d.commissions.filter((c) => c.state === s);
+  const T = envoyTitle(p.gender), no = envoyNo(p.number);
+  // dados dos modelos de mensagem: o mês que fecha no próximo dia 10 é o anterior
+  const prev = (() => { const [y, m] = d.today.split("-").map(Number); return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); })();
+  const prevComms = d.commissions.filter((c) => c.state !== "cancelada" && c.state !== "estornada"
+    && new Intl.DateTimeFormat("en-CA", { timeZone: t.timezone }).format(new Date(c.paidAt)).slice(0, 7) === prev);
+  const openPayout = d.payouts.find((x) => x.status === "aberto");
+  const lastPaid = d.payouts.find((x) => x.status === "pago");
+  const nextContent = d.contents.find((c) => c.status === "combinado");
+  const msgData = { name: p.name, gender: p.gender, number: p.number, coupon: p.couponCode, discountPct: p.discountPct, commissionPct: p.commissionPct,
+    tracking: p.arkTracking,
+    month: { label: monthLabel(prev), orders: prevComms.length, packs: prevComms.reduce((a, c) => a + c.packs, 0),
+      released: openPayout ? brl(openPayout.net) : formatBRL(sum(by("liberada"))) },
+    paid: lastPaid ? { amount: brl(lastPaid.net), month: monthLabel(lastPaid.refMonth.slice(0, 7)) } : null,
+    content: nextContent ? { kind: CONTENT_KINDS[nextContent.kind] ?? nextContent.kind, date: ddmm(nextContent.contentDate), value: brl(nextContent.value) } : null };
   return (
     <>
-      <div className="crumbs"><Link href="/app/influenciadores">Influenciadores</Link> / {p.name}</div>
+      <div className="crumbs"><Link href="/app/influenciadores">Embaixadores</Link> / {no ? `${no} · ` : ""}{p.name}</div>
       <div className="page-head">
-        <div><h1>{p.name} {!p.active && <span className="badge">pausado</span>}</h1>
-          <p>{p.instagram && <>@{p.instagram} · </>}cupom <b className="mono">{p.couponCode ?? "—"}</b> · {MODELS[p.model]} · {Number(p.discountPct)}% de desconto e {Number(p.commissionPct)}% de comissão{p.city ? ` · ${p.city}` : ""}</p></div>
+        <div className="envoy-head">
+          {p.number && <span className="envoy-no" aria-label={`${T} ${no}`}><small>Nº</small>{String(p.number).padStart(2, "0")}</span>}
+          <div><span className="selo-emb">{T} da Palavra</span>
+            <h1 style={{ marginTop: 4 }}>{p.name} {!p.active && <span className="badge">missão pausada</span>}</h1>
+            <p>{p.instagram && <>@{p.instagram} · </>}cupom <b className="mono">{p.couponCode ?? "—"}</b> · {MODELS[p.model]} · as famílias ganham {Number(p.discountPct)}% de desconto e {p.gender === "a" ? "ela" : "ele"} recebe {Number(p.commissionPct)}% de comissão{p.city ? ` · ${p.city}` : ""}</p>
+            <p className="versiculo">“Somos embaixadores de Cristo.”<cite>2 Coríntios 5:20</cite></p></div>
+        </div>
         {fin && <AdjustmentDialog partnerId={p.id} today={d.today} />}
       </div>
 
       <section className="tiles cols-4" aria-label="Resumo">
         <div className="tile"><div className="label">A liberar</div><div className="value sm">{formatBRL(sum(by("a_liberar")))}</div><div className="hint">{by("a_liberar").length} venda(s)</div></div>
-        <div className="tile ok"><div className="label">Liberada</div><div className="value sm">{formatBRL(sum(by("liberada")))}</div><div className="hint">entra no próximo fechamento</div></div>
+        <div className="tile ok"><div className="label">Liberada</div><div className="value sm a-receber">{formatBRL(sum(by("liberada")))}</div><div className="hint">entra no próximo fechamento</div></div>
         <div className="tile warn"><div className="label">Em pagamento</div><div className="value sm">{formatBRL(d.payouts.filter((x) => x.status === "aberto").reduce((a, x) => a + parseMoney(x.net), 0n))}</div><div className="hint">repasse aberto</div></div>
         <div className="tile"><div className="label">Já pago</div><div className="value sm">{formatBRL(d.payouts.filter((x) => x.status === "pago").reduce((a, x) => a + parseMoney(x.net), 0n))}</div><div className="hint">{d.payouts.filter((x) => x.status === "pago").length} repasse(s)</div></div>
       </section>
+
+      <div className="grid-2-even" style={{ marginTop: 16 }}>
+        <section className="card" aria-labelledby="arca-h">
+          <div className="card-head"><h2 id="arca-h">📦 Arca do Embaixador</h2>
+            <span className={`badge ${p.arkStatus === "entregue" ? "ok" : p.arkStatus === "enviada" ? "info" : p.arkStatus === "preparando" ? "warn" : ""}`}>{ARK_STATUS[p.arkStatus as keyof typeof ARK_STATUS]}</span></div>
+          {can(t, "sales.manage")
+            ? <ArkForm partnerId={p.id} today={d.today} a={{ status: p.arkStatus, sentOn: p.arkSentOn, tracking: p.arkTracking, cost: p.arkCost, notes: p.arkNotes }} />
+            : <p className="small">{p.arkSentOn ? `Enviada em ${ddmm(p.arkSentOn)}` : "Ainda não enviada"}{p.arkTracking ? ` · rastreio ${p.arkTracking}` : ""}</p>}
+        </section>
+        <section className="card" aria-labelledby="msg-h">
+          <div className="card-head"><h2 id="msg-h">Mensagens para {p.gender === "a" ? "a" : "o"} {T}</h2><span className="muted small">WhatsApp, já no tom da missão</span></div>
+          <EnvoyMessages data={msgData} phone={p.whatsapp} />
+        </section>
+      </div>
 
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>Repasses</h2><span className="muted small">vencimento todo dia 10 · o Pix sai pela tela ou pelo Financeiro</span></div>
@@ -72,8 +105,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       </section>
 
       <section className="card" style={{ marginTop: 16 }}>
-        <div className="card-head"><h2>Vendas com o cupom</h2><span className="muted small">comissão = {Number(p.commissionPct)}% sobre o produto com desconto, sem frete</span></div>
-        {d.commissions.length === 0 ? <p className="muted">Nenhuma venda com o cupom ainda.</p> : (
+        <div className="card-head"><h2>Frutos da missão</h2><span className="muted small">comissão = {Number(p.commissionPct)}% sobre o produto com desconto, sem frete</span></div>
+        {d.commissions.length === 0 ? <p className="muted">Nenhuma família alcançada com o cupom ainda.</p> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Pedido</th><th>Pago em</th><th>Kit</th><th className="num">Base</th><th className="num">%</th><th className="num">Comissão</th><th>Situação</th></tr></thead>
             <tbody>{d.commissions.map((c) => (

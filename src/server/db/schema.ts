@@ -687,6 +687,8 @@ export const finEntries = erp.table("fin_entries", {
   partnerPayoutId: uuid("partner_payout_id"),
   /** etiqueta de envio que gerou a despesa de frete (0026) */
   shipmentId: uuid("shipment_id"),
+  /** Arca do Embaixador que gerou a despesa de marketing (0027) */
+  partnerArkId: uuid("partner_ark_id"),
 });
 
 export const consignmentPoints = erp.table("consignment_points", {
@@ -777,6 +779,15 @@ export const partners = erp.table("partners", {
   syncedAt: ts("synced_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
+  /** Embaixador da Palavra (0027): número sequencial e gênero vêm do site */
+  number: integer("number"),
+  gender: text("gender").notNull().default("o"),
+  /** Arca do Embaixador: kit enviado; custo vira despesa de marketing do mês do envio */
+  arkStatus: text("ark_status").notNull().default("preparando"),
+  arkSentOn: date("ark_sent_on"),
+  arkTracking: text("ark_tracking"),
+  arkCost: numeric("ark_cost", { precision: 10, scale: 2 }),
+  arkNotes: text("ark_notes"),
 });
 
 export const coupons = erp.table("coupons", {

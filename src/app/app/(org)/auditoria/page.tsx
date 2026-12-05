@@ -14,7 +14,7 @@ const AREAS: Record<string, { label: string; types: string[] }> = {
   pedidos: { label: "Pedidos e envios", types: ["order", "presale_lot", "shipping_settings", "site_sync", "shipment"] },
   compras: { label: "Compras", types: ["purchase", "supplier"] },
   financeiro: { label: "Financeiro", types: ["fin_entry", "fin_account", "partner_payout"] },
-  influenciadores: { label: "Influenciadores", types: ["partner", "partner_settings", "partner_payout"] },
+  influenciadores: { label: "Embaixadores", types: ["partner", "partner_settings", "partner_payout"] },
   consignado: { label: "Consignado", types: ["consignment_point"] },
   acesso: { label: "Equipe e acesso", types: ["session", "user", "membership", "invitation", "role", "organization", "company", "unit"] },
 };
@@ -41,7 +41,7 @@ const LABELS: Record<string, string> = {
   "purchase.created": "Lançou compra", "purchase.imported": "Importou nota de compra", "purchase.posted": "Deu entrada na compra",
   "purchase.updated": "Alterou compra", "purchase.canceled": "Cancelou compra", "purchase.discarded": "Descartou compra",
   "supplier.created": "Cadastrou fornecedor", "supplier.updated": "Alterou fornecedor",
-  "partner.adjustment": "Ajuste de influenciador", "partner.settings": "Alterou regras dos repasses", "partner.tax": "Alterou dados fiscais do influenciador",
+  "partner.adjustment": "Ajuste de Embaixador", "partner.ark": "Arca do Embaixador", "partner.settings": "Alterou regras dos repasses", "partner.tax": "Alterou dados fiscais do Embaixador",
   "consignment.shipped": "Enviou consignado", "consignment.settled": "Acertou consignado",
 };
 

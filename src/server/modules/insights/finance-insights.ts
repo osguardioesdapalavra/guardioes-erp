@@ -175,7 +175,7 @@ export async function financeInsights(actor: Actor, opts: { weeks?: number; mont
 /** Para onde cada categoria de "a pagar" vai no resultado. "Compras de material" e lançamentos de compra viram estoque (entram no custo do vendido). */
 export const RESULT_GROUP: Record<string, "deducao" | "variavel" | "fixa" | "investimento" | "retirada" | "estoque"> = {
   "Tarifas de venda": "deducao", "Impostos": "deducao",
-  "Embalagem": "variavel", "Frete e envio": "variavel", "Frete de entrega (etiquetas)": "variavel", "Comissões de influenciadores": "variavel",
+  "Embalagem": "variavel", "Frete e envio": "variavel", "Frete de entrega (etiquetas)": "variavel", "Comissões de Embaixadores": "variavel",
   "Equipamentos": "investimento", "Retirada do sócio": "retirada",
   "Compras de material": "estoque",
 };

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import {
-  addAdjustment, attachToPayout, cancelPayout, closeMonth, deleteAdjustment, payPayout, savePartnerSettings, savePartnerTax,
+  addAdjustment, attachToPayout, cancelPayout, closeMonth, deleteAdjustment, payPayout, savePartnerArk, savePartnerSettings, savePartnerTax,
 } from "@/server/modules/marketing/partners";
 import { fileFrom } from "@/server/modules/files/attachments";
 import { syncFromSite } from "@/server/modules/sales/site-import";
@@ -22,8 +22,8 @@ export async function syncPartnersAction(): Promise<FormState> {
   try {
     const r = await syncFromSite(await actorOf());
     done(); revalidatePath("/app/pedidos");
-    if (!r.partners) return { error: r.problems.find((p) => p.startsWith("Influenciadores")) ?? r.problems[0] ?? "Não consegui importar.", at: Date.now() };
-    const parts = [`${r.partners.partners} influenciador(es)`, `${r.partners.coupons} cupom(ns)`, `${r.created.length} pedido(s) novo(s)`,
+    if (!r.partners) return { error: r.problems.find((p) => p.startsWith("Embaixadores")) ?? r.problems[0] ?? "Não consegui importar.", at: Date.now() };
+    const parts = [`${r.partners.partners} Embaixador(es)`, `${r.partners.coupons} cupom(ns)`, `${r.created.length} pedido(s) novo(s)`,
       r.commissions ? `${r.commissions} comissão(ões) nova(s)` : null, r.problems.length ? `${r.problems.length} aviso(s)` : null].filter(Boolean);
     return { ok: true, message: `Importado do site: ${parts.join(" · ")}.`, at: Date.now() };
   } catch (e) { return toFormState(e); }
@@ -104,5 +104,17 @@ export async function deleteAdjustmentAction(_: FormState, f: FormData): Promise
     await deleteAdjustment(await actorOf(), str(f, "id"));
     done(str(f, "partnerId") || undefined);
     return { ok: true, message: "Ajuste excluído.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function arkAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const id = str(f, "partnerId");
+    const r = await savePartnerArk(await actorOf(), id, { status: str(f, "status") as "preparando", sentOn: str(f, "sentOn"), tracking: str(f, "tracking"),
+      cost: str(f, "cost"), notes: str(f, "notes") });
+    done(id);
+    const fin = r.finance === "criada" ? " O custo entrou no Financeiro como despesa de marketing." : r.finance === "atualizada" ? " Despesa de marketing atualizada no Financeiro."
+      : r.finance === "cancelada" ? " A despesa de marketing foi cancelada no Financeiro." : "";
+    return { ok: true, message: `Arca do Embaixador salva.${fin}`, at: Date.now() };
   } catch (e) { return toFormState(e); }
 }

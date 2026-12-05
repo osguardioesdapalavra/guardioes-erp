@@ -3,12 +3,12 @@ import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { ddmm, todayIn } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
-import { housekeeping, listPayouts, monthLabel } from "@/server/modules/marketing/partners";
+import { envoyNo, housekeeping, listPayouts, monthLabel } from "@/server/modules/marketing/partners";
 import { requireTenant } from "@/server/web/session";
 import { AttachDialog, PayDialog } from "../forms";
 import { PartnerTabs } from "../tabs";
 
-export const metadata = { title: "Repasses dos influenciadores" };
+export const metadata = { title: "Repasses dos Embaixadores" };
 const brl = (v: string) => formatBRL(parseMoney(v));
 const KIND: Record<string, string> = { nf: "NF", rpa: "RPA", comprovante: "Comprovante", outro: "Arquivo" };
 
@@ -24,7 +24,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const total = rows.reduce((a, r) => a + parseMoney(r.x.net), 0n);
   return (
     <>
-      <div className="page-head"><div><h1>Influenciadores</h1>
+      <div className="page-head"><div><h1><span aria-hidden>👑</span> Embaixadores da Palavra</h1>
         <p>Repasses gerados no fechamento do mês: cada um já está no Contas a pagar (despesa comercial, não custo do produto). Pague o Pix e anexe a NF ou o RPA.</p></div></div>
       <PartnerTabs on="repasses" />
       <section className="card">
@@ -35,14 +35,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             <Link className={s === "todos" ? "on" : ""} href="/app/influenciadores/repasses?s=todos">Todos</Link></nav></div>
         {rows.length === 0 ? <p className="muted">{s === "aberto" ? "Nada a pagar agora." : "Nenhum repasse."}</p> : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Repasse</th><th>Influenciador</th><th className="num">Bruto</th><th className="num">Retenções</th><th className="num">Pix</th><th>Vence</th><th>Documentos</th><th /></tr></thead>
-            <tbody>{rows.map(({ x, name, instagram, pix, files }) => {
+            <thead><tr><th>Repasse</th><th>Embaixador</th><th className="num">Bruto</th><th className="num">Retenções</th><th className="num">Pix</th><th>Vence</th><th>Documentos</th><th /></tr></thead>
+            <tbody>{rows.map(({ x, name, instagram, pix, files, number }) => {
               const ret = parseMoney(x.inss) + parseMoney(x.irrf) + parseMoney(x.iss);
               const late = x.status === "aberto" && x.dueOn < today;
               return (
                 <tr key={x.id}>
                   <td><b>#{x.number}</b><span className="sub">{monthLabel(x.refMonth.slice(0, 7))}</span></td>
-                  <td><Link href={`/app/influenciadores/${x.partnerId}`}>{name}</Link>{instagram && <span className="sub">@{instagram}</span>}</td>
+                  <td><Link href={`/app/influenciadores/${x.partnerId}`}>{envoyNo(number) ? `${envoyNo(number)} · ` : ""}{name}</Link>{instagram && <span className="sub">@{instagram}</span>}</td>
                   <td className="num">{brl(x.gross)}</td><td className="num">{ret ? `−${formatBRL(ret)}` : "—"}</td><td className="num"><b>{brl(x.net)}</b></td>
                   <td className={late ? "warn-text" : ""}>{ddmm(x.dueOn)}{x.paidOn ? <span className="sub">pago {ddmm(x.paidOn)}</span> : late ? <span className="sub">atrasado</span> : null}</td>
                   <td className="small">{files.length ? files.map((f) => <a key={f.id} href={`/api/v1/anexos/${f.id}`} target="_blank" rel="noopener" style={{ display: "block" }}>{KIND[f.kind]}</a>)

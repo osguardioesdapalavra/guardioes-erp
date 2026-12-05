@@ -5,8 +5,8 @@ export function PartnerTabs({ on }: { on: "lista" | "repasses" }) {
     <Link href={href} className={on === key ? "on" : ""} aria-current={on === key ? "page" : undefined}>{label}</Link>
   );
   return (
-    <nav className="tabs" aria-label="Influenciadores">
-      {tab("lista", "/app/influenciadores", "Influenciadores")}
+    <nav className="tabs" aria-label="Embaixadores">
+      {tab("lista", "/app/influenciadores", "Embaixadores")}
       {tab("repasses", "/app/influenciadores/repasses", "Repasses (dia 10)")}
     </nav>
   );

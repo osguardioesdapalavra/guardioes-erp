@@ -3,13 +3,13 @@ import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
-import { housekeeping, MODELS, partnersOverview } from "@/server/modules/marketing/partners";
+import { ARK_STATUS, envoyNo, envoyTitle, housekeeping, MODELS, partnersOverview } from "@/server/modules/marketing/partners";
 import { getSiteSync } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
 import { CloseMonthDialog, SettingsDialog, SyncPartnersButton } from "./forms";
 import { PartnerTabs } from "./tabs";
 
-export const metadata = { title: "Influenciadores" };
+export const metadata = { title: "Embaixadores da Palavra" };
 const brl = (v: string | bigint) => formatBRL(typeof v === "bigint" ? v : parseMoney(v));
 const pct = (v: string) => `${Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%`;
 
@@ -29,8 +29,9 @@ export default async function Page() {
   return (
     <>
       <div className="page-head">
-        <div><h1>Influenciadores</h1>
-          <p>Cada venda com o cupom do influenciador gera comissão. Ela fica a liberar por {ov.settings.releaseDays} dias depois do pagamento e é paga todo dia {ov.settings.payDay}, com conteúdos entregues e ajustes.</p></div>
+        <div><h1><span aria-hidden>👑</span> Embaixadores da Palavra</h1>
+          <p className="versiculo">“Somos embaixadores de Cristo.”<cite>2 Coríntios 5:20</cite></p>
+          <p>Cada família alcançada com o cupom do Embaixador gera comissão. Ela fica a liberar por {ov.settings.releaseDays} dias depois do pagamento e é paga todo dia {ov.settings.payDay}, com conteúdos entregues e ajustes.</p></div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {can(t, "sales.manage") && sync.configured && <SyncPartnersButton />}
           {fin && <SettingsDialog s={ov.settings} />}
@@ -41,31 +42,34 @@ export default async function Page() {
 
       <section className="tiles cols-4" aria-label="Resumo">
         <div className="tile"><div className="label">A liberar</div><div className="value sm">{brl(tt.pending)}</div><div className="hint">dentro dos {ov.settings.releaseDays} dias do arrependimento</div></div>
-        <div className="tile ok"><div className="label">Liberado para o próximo repasse</div><div className="value sm">{brl(tt.released)}</div>
+        <div className="tile ok"><div className="label">Liberado para o próximo repasse</div><div className="value sm a-receber">{brl(tt.released)}</div>
           <div className="hint">comissões + conteúdos + ajustes · pagamento {ddmm(ov.nextPay)}</div></div>
         <Link href="/app/influenciadores/repasses" className={`tile ${tt.toPay > 0n ? "warn" : ""}`} style={{ textDecoration: "none" }}>
           <div className="label">Repasses a pagar</div><div className="value sm">{brl(tt.toPay)}</div><div className="hint">já no Contas a pagar</div></Link>
-        <div className="tile"><div className="label">Vendas com cupom</div><div className="value sm">{tt.orders}</div><div className="hint">{tt.packs} pacotinho(s) · {brl(tt.paid)} já pagos</div></div>
+        <div className="tile"><div className="label">Frutos da missão</div><div className="value sm">{tt.orders}</div><div className="hint">venda(s) · {tt.packs} pacotinho(s) · {brl(tt.paid)} já pagos</div></div>
       </section>
 
       <section className="card" style={{ marginTop: 16 }}>
-        <div className="card-head"><h2>Influenciadores</h2><span className="muted small">cadastro e cupons vêm do painel do site</span></div>
+        <div className="card-head"><h2>Embaixadores</h2><span className="muted small">a convocação, o cadastro e os cupons vêm do painel do site</span></div>
         {ov.rows.length === 0 ? (
-          <p className="muted">Nenhum influenciador ainda. Cadastre no painel do site (/parceiros/admin.html) e clique em “Importar do site”.</p>
+          <p className="muted">Nenhum Embaixador ainda. Convoque no painel do site (/parceiros/admin.html) e clique em “Importar do site”.</p>
         ) : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Influenciador</th><th>Cupom</th><th>Contrato</th><th className="num">Vendas</th><th className="num">Pacotinhos</th>
+            <thead><tr><th>Embaixador</th><th>Cupom</th><th>Missão</th><th>Arca</th><th className="num">Frutos <span className="sub">vendas</span></th><th className="num">Pacotinhos</th>
               <th className="num">Faturado <span className="sub">sem frete</span></th><th className="num">A liberar</th><th className="num">Liberado</th><th className="num">A pagar</th></tr></thead>
             <tbody>{ov.rows.map((r) => {
               const lib = parseMoney(r.released) + parseMoney(r.contents) + parseMoney(r.adjustments);
               return (
                 <tr key={r.id} className={r.active ? "" : "struck"}>
-                  <td><Link href={`/app/influenciadores/${r.id}`}><b>{r.name}</b></Link>{r.instagram && <span className="sub">@{r.instagram}</span>}
-                    {!r.active && <span className="badge">pausado</span>}</td>
+                  <td><div className="envoy-name">{r.number && <span className="envoy-no sm" aria-hidden>{String(r.number).padStart(2, "0")}</span>}
+                    <span className="who"><Link href={`/app/influenciadores/${r.id}`}><b>{envoyNo(r.number) ? `${envoyNo(r.number)} · ` : ""}{r.name}</b></Link>
+                      <span className="small"><span className="selo-emb">{envoyTitle(r.gender)} da Palavra</span>{r.instagram && <span className="muted"> @{r.instagram}</span>}</span>
+                      {!r.active && <span className="badge">missão pausada</span>}</span></div></td>
                   <td className="mono">{r.couponCode ?? "—"}<span className="sub">{pct(r.discountPct)} desc. · {pct(r.commissionPct)} com.</span></td>
                   <td>{MODELS[r.model] ?? r.model}<span className="sub">{r.taxDoc === "rpa" ? "RPA" : r.taxDoc === "nf" ? "NF (MEI)" : "documento a definir"}</span></td>
+                  <td><span className={`badge ${r.arkStatus === "entregue" ? "ok" : r.arkStatus === "enviada" ? "info" : r.arkStatus === "preparando" ? "warn" : ""}`}>{ARK_STATUS[r.arkStatus]}</span></td>
                   <td className="num">{r.orders}</td><td className="num">{r.packs}</td><td className="num">{brl(r.revenue)}</td>
-                  <td className="num">{brl(r.pending)}</td><td className="num">{brl(lib)}</td><td className="num"><b>{brl(r.toPay)}</b></td>
+                  <td className="num">{brl(r.pending)}</td><td className="num a-receber">{brl(lib)}</td><td className="num"><b>{brl(r.toPay)}</b></td>
                 </tr>);
             })}</tbody>
           </table></div>
