@@ -6,7 +6,7 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { ARK_STATUS, envoyNo, envoyTitle, housekeeping, MODELS, partnersOverview } from "@/server/modules/marketing/partners";
 import { getSiteSync } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
-import { CloseMonthDialog, EnvoyDialog, SettingsDialog, SyncPartnersButton } from "./forms";
+import { EnvoyDialog, SettingsDialog, SyncPartnersButton } from "./forms";
 import { PartnerTabs } from "./tabs";
 
 export const metadata = { title: "Embaixadores da Palavra" };
@@ -20,11 +20,6 @@ export default async function Page() {
   try { await housekeeping(actor); } catch { /* a tela abre mesmo assim */ }
   const [ov, sync] = await Promise.all([partnersOverview(actor), getSiteSync(actor)]);
   const fin = can(t, "finance.manage");
-  const months = Array.from({ length: 6 }, (_, i) => {
-    const d = new Date(Date.UTC(Number(ov.today.slice(0, 4)), Number(ov.today.slice(5, 7)) - 2 - i, 1));
-    const v = d.toISOString().slice(0, 7);
-    return { value: v, label: d.toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }) };
-  });
   const tt = ov.totals;
   return (
     <>
@@ -36,7 +31,6 @@ export default async function Page() {
           {can(t, "sales.manage") && sync.configured && <EnvoyDialog nextNumber={Math.max(0, ...ov.rows.map((r) => r.number ?? 0)) + 1} />}
           {can(t, "sales.manage") && sync.configured && <SyncPartnersButton />}
           {fin && <SettingsDialog s={ov.settings} />}
-          {fin && <CloseMonthDialog months={months} />}
         </div>
       </div>
       <PartnerTabs on="lista" />

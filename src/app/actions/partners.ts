@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   addAdjustment, attachToPayout, cancelPayout, closeMonth, deleteAdjustment, payPayout, savePartnerArk, savePartnerSettings, savePartnerTax,
 } from "@/server/modules/marketing/partners";
-import { addEnvoyContent, newPanelLink, saveEnvoy, setEnvoyActive, setEnvoyContentStatus } from "@/server/modules/marketing/partner-site";
+import { addEnvoyContent, newPanelLink, saveEnvoy, setEnvoyActive, setEnvoyContentStatus, syncPayoutsToSite } from "@/server/modules/marketing/partner-site";
 import { fileFrom } from "@/server/modules/files/attachments";
 import { syncFromSite } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
@@ -46,8 +46,11 @@ export async function payPayoutAction(_: FormState, f: FormData): Promise<FormSt
     await payPayout(await actorOf(), { payoutId: id, settledOn: str(f, "settledOn"), accountId: str(f, "accountId"),
       paymentMethod: (str(f, "paymentMethod") || "Pix") as "Pix", paymentDetail: str(f, "paymentDetail"), docNumber: str(f, "docNumber") },
       { doc: await fileFrom(f, "doc"), receipt: await fileFrom(f, "receipt") });
+    // o Pix aparece em "Recebimentos" no Painel do Embaixador; se o site não responder, a rotina diária tenta de novo
+    let site = "";
+    try { const r = await syncPayoutsToSite(await actorOf()); if (r.sent) site = " Já aparece no Painel do Embaixador."; else if (r.failed) site = " O site não respondeu: o painel do Embaixador atualiza na próxima tentativa."; } catch { /* idem */ }
     done(str(f, "partnerId") || undefined);
-    return { ok: true, message: "Repasse pago. As contas foram baixadas no Financeiro.", at: Date.now() };
+    return { ok: true, message: `Repasse pago. As contas foram baixadas no Financeiro.${site}`, at: Date.now() };
   } catch (e) { return toFormState(e); }
 }
 

@@ -4,8 +4,9 @@ import { can } from "@/server/modules/access/context";
 import { ddmm, todayIn } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { envoyNo, housekeeping, listPayouts, monthLabel } from "@/server/modules/marketing/partners";
+import { syncPayoutsToSite } from "@/server/modules/marketing/partner-site";
 import { requireTenant } from "@/server/web/session";
-import { AttachDialog, PayDialog } from "../forms";
+import { AttachDialog, CloseMonthDialog, PayDialog } from "../forms";
 import { PartnerTabs } from "../tabs";
 
 export const metadata = { title: "Repasses dos Embaixadores" };
@@ -17,15 +18,22 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   if (!can(t, "finance.read")) return <NoAccess />;
   const actor = { userId: t.userId, orgId: t.orgId, ip: t.ip };
   try { await housekeeping(actor); } catch { /* segue */ }
+  // repasse pago pelo Financeiro (ou que o site não recebeu na hora) vai agora para o Painel do Embaixador
+  if (can(t, "finance.manage")) try { await syncPayoutsToSite(actor); } catch { /* a rotina diária tenta de novo */ }
   const s = (await searchParams).s === "pago" ? "pago" : (await searchParams).s === "todos" ? "todos" : "aberto";
   const { rows, accounts } = await listPayouts(actor, { status: s });
   const fin = can(t, "finance.manage");
   const today = todayIn(t.timezone);
+  const months = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 2 - i, 1));
+    return { value: d.toISOString().slice(0, 7), label: d.toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" }) };
+  });
   const total = rows.reduce((a, r) => a + parseMoney(r.x.net), 0n);
   return (
     <>
       <div className="page-head"><div><h1><span aria-hidden>👑</span> Embaixadores da Palavra</h1>
-        <p>Repasses gerados no fechamento do mês: cada um já está no Contas a pagar (despesa comercial, não custo do produto). Pague o Pix e anexe a NF ou o RPA.</p></div></div>
+        <p>O sistema fecha o mês sozinho no começo de cada mês e gera os repasses do dia 10. Cada um já está no Contas a pagar (despesa comercial, não custo do produto): pague o Pix e anexe a NF ou o RPA.</p></div>
+        {fin && <CloseMonthDialog months={months} />}</div>
       <PartnerTabs on="repasses" />
       <section className="card">
         <div className="card-head"><h2>{s === "aberto" ? `A pagar · ${formatBRL(total)}` : s === "pago" ? "Pagos" : "Todos"}</h2>

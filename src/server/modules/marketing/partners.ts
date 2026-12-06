@@ -182,6 +182,8 @@ export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner
     // pagamentos de comissão registrados no painel do site antes do ERP: ajuste negativo (não paga duas vezes)
     for (const pg of p.pagamentos ?? []) {
       if (!pg?.id || (pg.tipo ?? "comissao") !== "comissao" || !(Number(pg.valor) > 0)) continue;
+      if (String(pg.obs ?? "").startsWith("[ERP]")) continue;   // repasse que o próprio ERP pagou e mandou para o painel
+
       const r = await tx.insert(partnerAdjustments).values({ orgId: ctx.orgId, partnerId: row.id, kind: "pago_site", amount: dec(-cents(pg.valor)),
         adjDate: dateIn(pg.data, ctx.timezone) ?? todayIn(ctx.timezone), description: `Pago pelo painel do site${pg.obs ? ` (${String(pg.obs).slice(0, 120)})` : ""}`,
         externalId: String(pg.id).slice(0, 60) }).onConflictDoNothing().returning({ id: partnerAdjustments.id });
@@ -296,7 +298,9 @@ async function closeMonthTx(tx: Tx, ctx: TenantCtx, m: string, ip: string | null
     if (done) continue;
     const comms = await tx.select({ id: partnerCommissions.id, amount: partnerCommissions.amount }).from(partnerCommissions)
       .where(and(eq(partnerCommissions.partnerId, p.id), eq(partnerCommissions.status, "ativa"), isNull(partnerCommissions.payoutId),
-        sql`${partnerCommissions.releasesOn} <= ${cutoff}::date`));
+        // regra do Daniel (05/12): o dia 10 paga TODAS as vendas do mês anterior (pelo dia do pagamento do pedido),
+        // mesmo as dos últimos dias que ainda estavam a liberar no dia 1; estorno depois disso vira ajuste no mês seguinte
+        sql`(${partnerCommissions.paidAt} at time zone ${ctx.timezone})::date <= ${cutoff}::date`));
     const conts = await tx.select({ id: partnerContents.id, value: partnerContents.value }).from(partnerContents)
       .where(and(eq(partnerContents.partnerId, p.id), eq(partnerContents.status, "entregue"), eq(partnerContents.paidOnSite, false),
         isNull(partnerContents.payoutId), sql`coalesce(${partnerContents.deliveredOn}, ${partnerContents.contentDate}) <= ${cutoff}::date`));

@@ -49,11 +49,11 @@ export function SettingsDialog({ s }: { s: Settings }) {
 
 export function CloseMonthDialog({ months }: { months: { value: string; label: string }[] }) {
   return (
-    <Modal trigger="Fechar mês" triggerClass="btn btn-primary" title="Fechar o mês dos Embaixadores">
+    <Modal trigger="Refazer fechamento" triggerClass="btn btn-ghost btn-sm" title="Refazer o fechamento de um mês">
       {(close) => (
         <ActionForm action={closeMonthAction} onOk={close}>
           <p className="muted small">Junta, por Embaixador, as comissões liberadas até o fim do mês, os conteúdos entregues e os ajustes, e cria o Contas a pagar com vencimento no dia do pagamento.
-            O sistema já faz isso sozinho no começo de cada mês; use aqui para conferir ou refazer. Rodar de novo não duplica.</p>
+            O sistema já faz isso sozinho no começo de cada mês. Só use se lançou um ajuste ou conteúdo de um mês que já fechou. Rodar de novo não duplica.</p>
           <SelectField name="month" label="Mês" options={months} />
           <div className="row"><Submit pendingText="Fechando…">Fechar o mês</Submit></div>
         </ActionForm>

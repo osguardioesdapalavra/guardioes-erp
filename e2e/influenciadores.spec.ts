@@ -31,14 +31,14 @@ test("comissão do Embaixador vira repasse no dia 10 e é paga com NF; Arca e me
   await expect(page.getByRole("row", { name: /Nº 04 · João Pedro/ })).toContainText("Embaixador da Palavra");
   if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/20-embaixadores-lista.png`, fullPage: true });
 
-  // o fechamento de outubro pode já ter rodado sozinho ao abrir a tela; rodar de novo não duplica
-  await page.getByRole("button", { name: "Fechar mês" }).click();
+  // o fechamento roda sozinho ao abrir a tela; refazer (na aba Repasses) não duplica
+  await expect(page.getByRole("button", { name: "Fechar mês" })).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Embaixadores" }).getByRole("link", { name: /Repasses/ }).click();
+  await page.getByRole("button", { name: "Refazer fechamento" }).click();
   const dlg = page.locator("dialog[open]");
   await dlg.getByLabel("Mês").selectOption("2026-10");
   await dlg.getByRole("button", { name: "Fechar o mês" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
-
-  await page.getByRole("navigation", { name: "Embaixadores" }).getByRole("link", { name: /Repasses/ }).click();
   const rep = page.getByRole("row", { name: /Ana Ferreira/ });
   // 3 × 9,87 (comissão) + 100 (Reel) = 129,61
   await expect(rep).toContainText("129,61");

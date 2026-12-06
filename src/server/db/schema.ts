@@ -848,6 +848,9 @@ export const partnerPayouts = erp.table("partner_payouts", {
   status: text("status").notNull().default("aberto"),
   paidOn: date("paid_on"),
   notes: text("notes"),
+  /** pagamento lançado no site (Recebimentos do Painel do Embaixador) — 0029 */
+  sitePaymentId: text("site_payment_id"),
+  siteSyncedAt: ts("site_synced_at"),
   createdBy: uuid("created_by"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),

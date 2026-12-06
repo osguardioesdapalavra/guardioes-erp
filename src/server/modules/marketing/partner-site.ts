@@ -8,13 +8,13 @@
  */
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { partnerContents, partners } from "@/server/db/schema";
+import { partnerContents, partnerPayouts, partners } from "@/server/db/schema";
 import { DomainError } from "@/server/lib/errors";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { siteUrl } from "@/server/modules/sales/site-import";
-import { CONTENT_KINDS, importPartnersTx, type SiteCoupon, type SitePartner } from "./partners";
+import { CONTENT_KINDS, importPartnersTx, monthLabel, type SiteCoupon, type SitePartner } from "./partners";
 
 const opt = (n: number) => z.string().trim().max(n).optional().transform((v) => v || "");
 const pct = z.union([z.string(), z.number()]).transform((v, c) => {
@@ -145,4 +145,45 @@ export async function setEnvoyContentStatus(actor: Actor, contentId: string, sta
   });
   const p = await siteAdmin({ acao: "evento-status", id: c.ext, evento: c.c.externalId, status, ...(link !== undefined ? { link: link.trim().slice(0, 300) } : {}) }, fetcher);
   await store(actor, p, "partner.content_status", { conteudo: contentId, status });
+}
+
+/**
+ * Repasses pagos no ERP aparecem em "Recebimentos" no Painel do Embaixador: a comissão vira um "pagamento" no site
+ * (obs "[ERP] repasse #N", que o importador ignora para não descontar duas vezes) e cada conteúdo do repasse vira "pago".
+ * Repasse que voltou a aberto/cancelado tira o pagamento do site. Melhor esforço: o que falhar tenta de novo no próximo
+ * acesso à tela e na tarefa diária. Devolve quantos foram enviados, retirados e falharam.
+ */
+export async function syncPayoutsToSite(actor: Actor, fetcher: typeof fetch = fetch) {
+  const out = { sent: 0, removed: 0, failed: 0 };
+  if (!process.env.SITE_PEDIDOS_SENHA) return out;
+  const todo = await runAs(actor, "finance.manage", (tx) => tx.select({ po: partnerPayouts, ext: partners.externalId })
+    .from(partnerPayouts).innerJoin(partners, eq(partners.id, partnerPayouts.partnerId))
+    .where(sql`${partners.externalId} is not null and (
+      (${partnerPayouts.status} = 'pago' and ${partnerPayouts.siteSyncedAt} is null)
+      or (${partnerPayouts.status} <> 'pago' and ${partnerPayouts.sitePaymentId} is not null))`));
+  for (const { po, ext } of todo) {
+    try {
+      if (po.status !== "pago") {
+        await siteAdmin({ acao: "pagamento-excluir", id: ext, pagamento: po.sitePaymentId }, fetcher);
+        await runAs(actor, "finance.manage", (tx) => tx.update(partnerPayouts).set({ sitePaymentId: null, siteSyncedAt: null }).where(eq(partnerPayouts.id, po.id)));
+        out.removed++; continue;
+      }
+      const conts = await runAs(actor, "finance.manage", (tx) => tx.select({ ext: partnerContents.externalId }).from(partnerContents)
+        .where(and(eq(partnerContents.payoutId, po.id), sql`${partnerContents.externalId} is not null`, eq(partnerContents.status, "entregue"))));
+      for (const c of conts) await siteAdmin({ acao: "evento-status", id: ext, evento: c.ext, status: "pago" }, fetcher);
+      let paymentId: string | null = null;
+      if (Number(po.commissionAmount) > 0) {
+        const obs = `[ERP] repasse #${po.number} · comissões de ${monthLabel(po.refMonth.slice(0, 7))} · Pix R$ ${Number(po.net).toFixed(2).replace(".", ",")}`;
+        const p = await siteAdmin({ acao: "pagamento", id: ext, valor: Number(po.commissionAmount), data: po.paidOn, obs }, fetcher);
+        paymentId = [...(p.pagamentos ?? [])].reverse().find((x) => x.obs === obs)?.id ?? null;
+      }
+      await runAs(actor, "finance.manage", async (tx, ctx) => {
+        await tx.update(partnerPayouts).set({ sitePaymentId: paymentId, siteSyncedAt: new Date() }).where(eq(partnerPayouts.id, po.id));
+        await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "partner.payout.site", entityType: "partner_payout", entityId: po.id,
+          data: { number: po.number, comissao: po.commissionAmount, conteudos: conts.length }, ip: actor.ip });
+      });
+      out.sent++;
+    } catch { out.failed++; }
+  }
+  return out;
 }

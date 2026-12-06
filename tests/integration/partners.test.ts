@@ -8,6 +8,9 @@ import {
 import { getAttachment } from "@/server/modules/files/attachments";
 import { createLot, listOrders } from "@/server/modules/sales/orders";
 import { fetchSitePartners, importSiteOrders, type SiteOrder, type SitePayload } from "@/server/modules/sales/site-import";
+import { syncPayoutsToSite } from "@/server/modules/marketing/partner-site";
+import { dailyRoutine } from "@/server/modules/marketing/monthly";
+import { mailOutbox } from "@/server/modules/identity/mailer";
 import { listEntriesForPayout } from "./partners-helpers";
 import { runAs } from "@/server/modules/access/context";
 import { importPartnersTx } from "@/server/modules/marketing/partners";
@@ -103,12 +106,13 @@ describe("Embaixadores: importação, comissão e repasse do dia 10", () => {
     expect(c(1).cancelReason).toBe("Pedido estornado");
   });
 
-  it("fechamento: liberadas até o fim do mês + conteúdos entregues + ajustes; mínimo de R$ 20 acumula; contas no dia 10", async () => {
+  it("fechamento: todas as vendas do mês (mesmo a liberar) + conteúdos entregues + ajustes; mínimo de R$ 20 acumula; contas no dia 10", async () => {
     const { actor, accountId } = await setup();
     await savePartnerSettings(actor, { minPayout: "20", releaseDays: 7, payDay: 10, rpaInssPct: "11", rpaIrrfPct: "0", rpaIssPct: "5", roiDaysFeed: 7, roiDaysStories: 2 });
     await importSiteOrders(actor, payload([
       pedido("GP-00001", "2026-10-10T12:00:00-03:00"),
-      pedido("GP-00002", "2026-10-28T12:00:00-03:00"),                                                  // libera 04/11: fica para o fechamento de novembro
+      pedido("GP-00002", "2026-10-28T12:00:00-03:00"),                                                  // libera 04/11, mas é venda de outubro: entra
+      pedido("GP-00005", "2026-11-01T01:00:00-03:00"),                                                  // 1º de novembro: fica para dezembro
       pedido("GP-00003", "2026-10-11T12:00:00-03:00", { cupom: { codigo: "JOAO10", descProduto: 10.97, descFrete: 0 } }),   // João: 9,87 < 20
     ]));
     const r = await closeMonth(actor, "2026-10");
@@ -116,8 +120,8 @@ describe("Embaixadores: importação, comissão e repasse do dia 10", () => {
     expect(r.created).toHaveLength(1);
     const { rows } = await listPayouts(actor, { status: "aberto" });
     expect(rows).toHaveLength(1);
-    // Maria: 9,87 (comissão) + 150 (Reel entregue) − 5 (pago pelo site) = 154,87; MEI/sem documento: sem retenção
-    expect(rows[0].x).toMatchObject({ commissionAmount: "9.87", contentsAmount: "150.00", adjustmentsAmount: "-5.00", gross: "154.87", net: "154.87", dueOn: "2026-11-10" });
+    // Maria: 2 × 9,87 (comissões de outubro) + 150 (Reel entregue) − 5 (pago pelo site) = 164,74; MEI/sem documento: sem retenção
+    expect(rows[0].x).toMatchObject({ commissionAmount: "19.74", contentsAmount: "150.00", adjustmentsAmount: "-5.00", gross: "164.74", net: "164.74", dueOn: "2026-11-10" });
     // rodar de novo não duplica
     expect((await closeMonth(actor, "2026-10")).created).toEqual([]);
 
@@ -224,5 +228,64 @@ describe("Arca do Embaixador", () => {
     await settleEntries(actor, { ids: [open.id], settledOn: "2026-11-30", accountId, paymentMethod: "Pix" });
     await expect(savePartnerArk(actor, id, { status: "enviada", sentOn: "2026-11-30", cost: "41" })).rejects.toThrow("já foi paga");
     await savePartnerArk(actor, id, { status: "entregue", sentOn: "2026-11-30", cost: "40", notes: "chegou" });   // mesma despesa: ok
+  });
+});
+
+describe("repasse pago no ERP aparece no Painel do Embaixador; rotina diária fecha o mês", () => {
+  const siteFake = () => {
+    const calls: Record<string, any>[] = [];
+    const f = (async (u: string, init?: RequestInit) => {
+      const url = String(u);
+      if (init?.method === "POST") {
+        const d = JSON.parse(String(init.body)); calls.push(d);
+        const pagamentos = d.acao === "pagamento" ? [...(maria.pagamentos ?? []), { id: "pg-erp-1", tipo: "comissao", valor: d.valor, data: d.data, obs: d.obs }] : maria.pagamentos;
+        return new Response(JSON.stringify({ ok: true, parceiro: { ...maria, pagamentos } }), { status: 200 });
+      }
+      if (url.includes("parceiros")) return new Response(JSON.stringify({ regras: {}, lista: [maria, joao] }), { status: 200 });
+      if (url.includes("cupons")) return new Response(JSON.stringify({ cupons }), { status: 200 });
+      return new Response(JSON.stringify(payload([pedido("GP-00001", "2026-10-10T12:00:00-03:00"), pedido("GP-00002", "2026-10-28T12:00:00-03:00")])), { status: 200 });
+    }) as unknown as typeof fetch;
+    return { f, calls };
+  };
+
+  it("Pix vira pagamento [ERP] no site (o importador não desconta de novo); conteúdo vira pago; reabrir tira do site", async () => {
+    process.env.SITE_PEDIDOS_SENHA = "teste";
+    const { actor, accountId } = await setup();
+    await importSiteOrders(actor, payload([pedido("GP-00001", "2026-10-10T12:00:00-03:00")]));
+    await closeMonth(actor, "2026-10");
+    const po = (await listPayouts(actor, { status: "aberto" })).rows[0].x;
+    await payPayout(actor, { payoutId: po.id, settledOn: "2026-11-10", accountId, paymentMethod: "Pix" });
+    const site = siteFake();
+    expect(await syncPayoutsToSite(actor, site.f)).toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(site.calls).toEqual([
+      { acao: "evento-status", id: "p1", evento: "e1", status: "pago" },
+      { acao: "pagamento", id: "p1", valor: 9.87, data: "2026-11-10", obs: `[ERP] repasse #${po.number} · comissões de 10/2026 · Pix R$ 154,87` },
+    ]);
+    expect(await syncPayoutsToSite(actor, site.f)).toEqual({ sent: 0, removed: 0, failed: 0 });   // já foi
+    // a próxima importação traz o pagamento [ERP] de volta: não vira ajuste negativo
+    await runAs(actor, "sales.manage", (tx, ctx) => importPartnersTx(tx, ctx, [{ ...maria, pagamentos: [...(maria.pagamentos ?? []),
+      { id: "pg-erp-1", tipo: "comissao", valor: 9.87, data: "2026-11-10", obs: "[ERP] repasse #1" }] }], cupons));
+    const m = (await partnersOverview(actor)).rows.find((r) => r.name === "Maria Influ")!;
+    expect((await partnerDetail(actor, m.id)).adjustments.filter((a) => a.kind === "pago_site")).toHaveLength(1);   // só o antigo do site
+    // desfazer a baixa: o pagamento sai do site
+    for (const e of await listEntriesForPayout(po.id)) await reopenEntry(actor, e.id);
+    await refreshPartners(actor);
+    expect(await syncPayoutsToSite(actor, site.f)).toEqual({ sent: 0, removed: 1, failed: 0 });
+    expect(site.calls.at(-1)).toEqual({ acao: "pagamento-excluir", id: "p1", pagamento: "pg-erp-1" });
+  });
+
+  it("rotina diária: traz o site, fecha o mês anterior sozinha (com o resumo por e-mail) e não duplica", async () => {
+    process.env.SITE_PEDIDOS_SENHA = "teste";
+    const { actor } = await setup();
+    const site = siteFake();
+    const r1 = await dailyRoutine(site.f);
+    expect(r1).toHaveLength(1);
+    expect(r1[0], JSON.stringify(r1)).toMatchObject({ site: "ok" });
+    expect((r1[0].closed as { payouts: number }).payouts, JSON.stringify(r1)).toBeGreaterThan(0);
+    const created = (await listPayouts(actor, { status: "todos" })).rows;
+    expect(created.length).toBeGreaterThan(0);   // outubro (e novembro, se a data de hoje permitir) fechados sem ninguém abrir a tela
+    expect(mailOutbox.all().some((m) => m.subject.startsWith("Repasses dos Embaixadores"))).toBe(true);
+    await dailyRoutine(site.f);
+    expect((await listPayouts(actor, { status: "todos" })).rows).toHaveLength(created.length);
   });
 });
