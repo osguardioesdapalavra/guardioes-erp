@@ -64,7 +64,7 @@ async function counter(tx: Tx, orgId: string, key: string) {
 
 // ------------------------------------------------------------------ configurações
 export const DEFAULT_SETTINGS = { minPayout: "20.00", releaseDays: 7, payDay: 10, rpaInssPct: "0.00", rpaIrrfPct: "0.00", rpaIssPct: "0.00",
-  roiDaysFeed: 7, roiDaysStories: 2 };
+  roiDaysFeed: 7, roiDaysStories: 2, reportEmails: [] as string[] };
 export async function settingsTx(tx: Tx, orgId: string) {
   const [s] = await tx.select().from(partnerSettings).where(eq(partnerSettings.orgId, orgId));
   return s ?? { orgId, ...DEFAULT_SETTINGS, updatedAt: new Date(0) };
@@ -86,6 +86,14 @@ export const settingsSchema = z.object({
   payDay: z.coerce.number().int().min(1, "Dia de 1 a 28.").max(28, "Dia de 1 a 28."),
   rpaInssPct: pct("INSS"), rpaIrrfPct: pct("IRRF"), rpaIssPct: pct("ISS"),
   roiDaysFeed: z.coerce.number().int().min(1).max(60), roiDaysStories: z.coerce.number().int().min(1).max(60),
+  // um por linha, ou separados por vírgula
+  reportEmails: z.string().optional().transform((v, c) => {
+    const list = [...new Set(String(v ?? "").split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+    const bad = list.find((x) => !z.string().email().safeParse(x).success);
+    if (bad) { c.addIssue({ code: "custom", message: `E-mail inválido: ${bad}` }); return z.NEVER; }
+    if (list.length > 10) { c.addIssue({ code: "custom", message: "No máximo 10 e-mails." }); return z.NEVER; }
+    return list;
+  }),
 });
 export async function savePartnerSettings(actor: Actor, input: z.input<typeof settingsSchema>) {
   const d = parseOrThrow(settingsSchema, input);

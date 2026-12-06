@@ -277,14 +277,21 @@ describe("repasse pago no ERP aparece no Painel do Embaixador; rotina diária fe
   it("rotina diária: traz o site, fecha o mês anterior sozinha (com o resumo por e-mail) e não duplica", async () => {
     process.env.SITE_PEDIDOS_SENHA = "teste";
     const { actor } = await setup();
+    await savePartnerSettings(actor, { minPayout: "20", releaseDays: 7, payDay: 10, rpaInssPct: "0", rpaIrrfPct: "0", rpaIssPct: "0", roiDaysFeed: 7, roiDaysStories: 2,
+      reportEmails: "peixe.rony@gmail.com\nVandooo@gmail.com, peixe.rony@gmail.com" });
     const site = siteFake();
+    mailOutbox.clear();
     const r1 = await dailyRoutine(site.f);
     expect(r1).toHaveLength(1);
     expect(r1[0], JSON.stringify(r1)).toMatchObject({ site: "ok" });
     expect((r1[0].closed as { payouts: number }).payouts, JSON.stringify(r1)).toBeGreaterThan(0);
     const created = (await listPayouts(actor, { status: "todos" })).rows;
     expect(created.length).toBeGreaterThan(0);   // outubro (e novembro, se a data de hoje permitir) fechados sem ninguém abrir a tela
-    expect(mailOutbox.all().some((m) => m.subject.startsWith("Repasses dos Embaixadores"))).toBe(true);
+    const to = mailOutbox.all().filter((m) => m.subject.startsWith("Repasses dos Embaixadores")).map((m) => m.to);
+    expect(to).toHaveLength(3);   // quem fechou + os dois sócios, sem repetir
+    expect(to).toEqual(expect.arrayContaining(["peixe.rony@gmail.com", "vandooo@gmail.com"]));
+    await expect(savePartnerSettings(actor, { minPayout: "20", releaseDays: 7, payDay: 10, rpaInssPct: "0", rpaIrrfPct: "0", rpaIssPct: "0", roiDaysFeed: 7, roiDaysStories: 2,
+      reportEmails: "nao-e-email" })).rejects.toThrow("E-mail inválido: nao-e-email");
     await dailyRoutine(site.f);
     expect((await listPayouts(actor, { status: "todos" })).rows).toHaveLength(created.length);
   });

@@ -15,7 +15,7 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import { sendMail } from "@/server/modules/identity/mailer";
 import { syncFromSite } from "@/server/modules/sales/site-import";
-import { closeMonth, monthLabel } from "./partners";
+import { closeMonth, monthLabel, settingsTx } from "./partners";
 import { syncPayoutsToSite } from "./partner-site";
 
 /** Senha da tarefa agendada: derivada de um segredo que só o ambiente do ERP tem (nada novo para configurar). */
@@ -65,8 +65,13 @@ async function monthPayouts(actor: Actor) {
 }
 
 async function mailSummary(actor: Actor, month: string, created: { number: number; net: string; partner: string }[], carried: { partner: string; total: string }[]) {
-  const to = await runAs(actor, null, async (tx) => (await tx.select({ e: users.email }).from(users).where(eq(users.id, actor.userId)))[0]?.e);
-  if (!to) return;
+  // quem fechou (o administrador) + os e-mails dos relatórios (sócios), sem repetir
+  const to = await runAs(actor, null, async (tx, ctx) => {
+    const me = (await tx.select({ e: users.email }).from(users).where(eq(users.id, actor.userId)))[0]?.e;
+    const s = await settingsTx(tx, ctx.orgId);
+    return [...new Set([me, ...s.reportEmails].filter((x): x is string => !!x).map((x) => x.toLowerCase()))];
+  });
+  if (!to.length) return;
   const c = { month, created, carried };
   const total = c.created.reduce((a, x) => a + parseMoney(x.net), 0n);
   const [y, m] = c.month.split("-").map(Number);
@@ -79,5 +84,5 @@ async function mailSummary(actor: Actor, month: string, created: { number: numbe
     ...(c.carried.length ? ["", "Abaixo do mínimo (passa para o mês seguinte):", ...c.carried.map((x) => `  • ${x.partner}: ${formatBRL(parseMoney(x.total))}`)] : []),
     "", `Já estão no Contas a pagar. Pague o Pix e anexe a NF ou o RPA: ${app}/app/influenciadores/repasses`,
   ].join("\n");
-  try { await sendMail({ to, subject: `Repasses dos Embaixadores · ${monthLabel(c.month)} · pagar até ${due}`, text }); } catch { /* o fechamento já está feito */ }
+  for (const addr of to) try { await sendMail({ to: addr, subject: `Repasses dos Embaixadores · ${monthLabel(c.month)} · pagar até ${due}`, text }); } catch { /* o fechamento já está feito */ }
 }

@@ -76,7 +76,7 @@ export async function settingsAction(_: FormState, f: FormData): Promise<FormSta
   try {
     await savePartnerSettings(await actorOf(), { minPayout: str(f, "minPayout"), releaseDays: str(f, "releaseDays"), payDay: str(f, "payDay"),
       rpaInssPct: str(f, "rpaInssPct"), rpaIrrfPct: str(f, "rpaIrrfPct"), rpaIssPct: str(f, "rpaIssPct"),
-      roiDaysFeed: str(f, "roiDaysFeed"), roiDaysStories: str(f, "roiDaysStories") } as never);
+      roiDaysFeed: str(f, "roiDaysFeed"), roiDaysStories: str(f, "roiDaysStories"), reportEmails: str(f, "reportEmails") } as never);
     done();
     return { ok: true, message: "Regras salvas. Valem para os próximos fechamentos.", at: Date.now() };
   } catch (e) { return toFormState(e); }

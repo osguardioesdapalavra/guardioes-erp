@@ -10,7 +10,7 @@ import { toast } from "@/app/ui/toast";
 import { useState } from "react";
 import { envoyMessages, waLink, type EnvoyMsgData } from "./mensagens";
 
-type Settings = { minPayout: string; releaseDays: number; payDay: number; rpaInssPct: string; rpaIrrfPct: string; rpaIssPct: string; roiDaysFeed: number; roiDaysStories: number };
+type Settings = { minPayout: string; releaseDays: number; payDay: number; rpaInssPct: string; rpaIrrfPct: string; rpaIssPct: string; roiDaysFeed: number; roiDaysStories: number; reportEmails: string[] };
 const br = (v: string) => v.replace(".", ",");
 
 export function SyncPartnersButton() {
@@ -39,6 +39,11 @@ export function SettingsDialog({ s }: { s: Settings }) {
           <div className="grid grid-3">
             <Field name="roiDaysFeed" label="Reel, Post, Vídeo e Live (dias)" type="number" min={1} max={60} defaultValue={s.roiDaysFeed} />
             <Field name="roiDaysStories" label="Stories (dias)" type="number" min={1} max={60} defaultValue={s.roiDaysStories} />
+          </div>
+          <div className="field">
+            <label htmlFor="report-emails">E-mails que recebem o resumo do fechamento</label>
+            <textarea id="report-emails" name="reportEmails" rows={3} defaultValue={s.reportEmails.join("\n")} placeholder="um por linha" />
+            <p className="help">Além de você. Todo dia 1 sai o resumo do mês anterior, com os repasses do dia 10.</p>
           </div>
           <div className="row"><Submit>Salvar regras</Submit></div>
         </ActionForm>

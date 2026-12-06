@@ -826,6 +826,8 @@ export const partnerSettings = erp.table("partner_settings", {
   roiDaysFeed: smallint("roi_days_feed").notNull().default(7),
   roiDaysStories: smallint("roi_days_stories").notNull().default(2),
   updatedAt: ts("updated_at").notNull().defaultNow(),
+  /** também recebem o resumo do fechamento (0030) */
+  reportEmails: text("report_emails").array().notNull().default(sql`'{}'`),
 });
 
 export const partnerPayouts = erp.table("partner_payouts", {
