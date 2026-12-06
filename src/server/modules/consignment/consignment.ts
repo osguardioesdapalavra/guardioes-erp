@@ -1,20 +1,21 @@
 /**
- * Consignado: pontos de venda (igrejas, livrarias, postos…) que ficam com pacotes e acertam depois.
+ * Consignação dentro do Pedido (06/12: o menu Consignado deixou de existir).
  *
- * - Cada ponto tem uma unidade de estoque própria (tipo "consignacao"): o que está lá continua sendo seu
- *   e aparece no Estoque e no valor em estoque.
- * - Remessa = transferência do ateliê para o ponto.
- * - Acerto (visita/fechamento): para cada item, conta o que sobrou. vendido = estava − contado.
- *   O vendido vira um pedido (canal "ponto_venda", entregue) pelo preço NEGOCIADO do ponto e um a receber
- *   com o prazo do ponto (ou pago na hora). Na mesma visita dá para recolher (devolver ao ateliê) e repor.
- * - Preço, regra de acerto e prazo de pagamento são por ponto (a tabela de atacado só sugere).
+ * - O pedido consignado (modalidade "consignacao") é a remessa: a mercadoria vai para o local de estoque
+ *   "Em consignação · Cliente" e CONTINUA SUA (aparece no Estoque, não no disponível para venda).
+ *   Não é venda: não gera a receber nem entra no faturamento.
+ * - Um consignado aberto por cliente. Levar mais = "Repor" no mesmo pedido.
+ * - Acerto (dentro do pedido): conta o que sobrou. vendido = estava − contado. O vendido vira um pedido de venda
+ *   (filho do consignado, canal "Consignado (ponto de venda)") pelo preço negociado por pacotinho, com a receber no
+ *   prazo do cliente — ou pago na hora. Na mesma visita dá para recolher e repor.
+ * - Encerrar: no acerto, recolhendo tudo o que sobrou. O pedido fica "Encerrado".
  */
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
 import {
-  companies, consignmentPoints, consignmentSettlementLines, consignmentSettlements, items, orderItems, orders, stockBalances, units,
+  companies, consignmentSettlementLines, consignmentSettlements, customers, items, orderItems, orders, stockBalances, units,
 } from "@/server/db/schema";
 import { addDays, todayIn } from "@/server/lib/dates";
 import { DomainError } from "@/server/lib/errors";
@@ -23,76 +24,17 @@ import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { applyBalance, insertMovement } from "@/server/modules/inventory/inventory";
-import { logEvent, nextNumber } from "@/server/modules/sales/orders";
+import { expandToStock, logEvent, nextNumber } from "@/server/modules/sales/orders";
+import { SETTLE_DAYS, SETTLE_RULES } from "@/server/modules/sales/format";
 
-/** Tabela de atacado dos Guardiões (18/11): sugestão de preço por quantidade. */
-export const WHOLESALE_TABLE = [
-  { minQty: 100, price: "24.90" }, { minQty: 60, price: "27.90" }, { minQty: 30, price: "29.90" },
-] as const;
-export const SETTLE_RULES = { mensal: "Fechamento mensal", quinzenal: "A cada 15 dias", visita: "A cada visita", outro: "Combinado caso a caso" } as const;
+export { SETTLE_RULES };
 
+const opt = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
+const qtyInt = (label: string) => z.coerce.number().int(`${label}: número inteiro.`).min(0, `${label}: não pode ser negativo.`).max(100000);
 const moneyStr = (label: string) => z.union([z.string(), z.number()]).transform((v, c) => {
   try { const x = parseMoney(v); if (x < 0n) throw new Error(); return toDecimalString(x); }
   catch { c.addIssue({ code: "custom", message: `${label} inválido.` }); return z.NEVER; }
 });
-const opt = (max: number) => z.string().trim().max(max).optional().transform((v) => v || null);
-
-export const pointSchema = z.object({
-  name: z.string().trim().min(2, "Dê o nome do ponto (ex.: Igreja Batista Central).").max(120),
-  contactName: opt(120), phone: opt(30), email: z.union([z.literal(""), z.email("E-mail inválido.")]).optional().transform((v) => v || null),
-  doc: z.string().trim().optional().transform((v) => (v ? v.replace(/[^0-9A-Za-z]/g, "").toUpperCase() : null))
-    .refine((v) => v === null || /^([0-9]{11}|[0-9A-Z]{14})$/.test(v), "CPF ou CNPJ inválido."),
-  city: opt(80), uf: z.string().trim().optional().transform((v) => (v ? v.toUpperCase() : null)).refine((v) => v === null || /^[A-Z]{2}$/.test(v), "UF inválida."),
-  address: opt(200),
-  cep: z.string().optional().transform((v) => (v ?? "").replace(/\D/g, "") || null).refine((v) => v === null || v.length === 8, "CEP com 8 números."),
-  street: opt(200), number: opt(20), complement: opt(100), district: opt(100),
-  unitPrice: moneyStr("Preço negociado"),
-  suggestedPrice: z.union([z.string(), z.number()]).optional().transform((v, c) => {
-    if (v === undefined || String(v).trim() === "") return null;
-    try { return toDecimalString(parseMoney(v)); } catch { c.addIssue({ code: "custom", message: "Preço sugerido inválido." }); return z.NEVER; }
-  }),
-  settleRule: z.enum(["mensal", "quinzenal", "visita", "outro"]).default("mensal"),
-  paymentDays: z.coerce.number().int("Dias inteiros.").min(0).max(180).default(0),
-  notes: opt(1000),
-});
-
-export async function createPoint(actor: Actor, input: z.input<typeof pointSchema>) {
-  const d = parseOrThrow(pointSchema, input);
-  return runAs(actor, "sales.manage", async (tx, ctx) => {
-    const [co] = await tx.select({ id: companies.id }).from(companies).where(isNull(companies.archivedAt)).orderBy(asc(companies.createdAt)).limit(1);
-    if (!co) throw new DomainError("invalid_state", "Cadastre a empresa antes (Configurações › Empresas).");
-    const [u] = await tx.insert(units).values({ orgId: ctx.orgId, companyId: co.id, name: `Consignado · ${d.name}`.slice(0, 120), kind: "consignacao",
-      city: d.city, uf: d.uf }).returning();
-    try {
-      const [p] = await tx.transaction(async (sp) => sp.insert(consignmentPoints).values({ orgId: ctx.orgId, ...d, unitId: u.id }).returning());
-      await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "consignment.point.created", entityType: "consignment_point", entityId: p.id,
-        data: { name: d.name, unitPrice: d.unitPrice, paymentDays: d.paymentDays }, ip: actor.ip });
-      return p;
-    } catch (e) {
-      if ((e as { code?: string }).code === "23505" || String(e).includes("23505")) throw new DomainError("conflict", "Já existe um ponto com esse nome.");
-      throw e;
-    }
-  });
-}
-
-export async function updatePoint(actor: Actor, id: string, input: z.input<typeof pointSchema>) {
-  const d = parseOrThrow(pointSchema, input);
-  return runAs(actor, "sales.manage", async (tx, ctx) => {
-    const [p] = await tx.update(consignmentPoints).set(d).where(eq(consignmentPoints.id, id)).returning();
-    if (!p) throw new DomainError("not_found", "Ponto não encontrado.");
-    await tx.update(units).set({ name: `Consignado · ${d.name}`.slice(0, 120), city: d.city, uf: d.uf }).where(eq(units.id, p.unitId));
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "consignment.point.updated", entityType: "consignment_point", entityId: id,
-      data: { unitPrice: d.unitPrice, paymentDays: d.paymentDays, settleRule: d.settleRule }, ip: actor.ip });
-    return p;
-  });
-}
-
-async function loadPoint(tx: Tx, id: string) {
-  const [p] = await tx.select().from(consignmentPoints).where(eq(consignmentPoints.id, id)).limit(1);
-  if (!p) throw new DomainError("not_found", "Ponto não encontrado.");
-  if (p.archivedAt) throw new DomainError("invalid_state", "Ponto arquivado.");
-  return p;
-}
 
 async function move(tx: Tx, ctx: Pick<TenantCtx, "orgId" | "userId">, itemId: string, from: string, to: string, qty: string, reason: string, refId: string) {
   const [it] = await tx.select({ unit: items.unit, sku: items.sku }).from(items).where(eq(items.id, itemId)).limit(1);
@@ -102,26 +44,131 @@ async function move(tx: Tx, ctx: Pick<TenantCtx, "orgId" | "userId">, itemId: st
   try { out = await applyBalance(tx, ctx.orgId, itemId, from, { onHand: `-${qty}` }, it.unit); }
   catch (e) { if (e instanceof DomainError) throw new DomainError(e.code, `${it.sku}: ${e.message}`); throw e; }
   const inn = await applyBalance(tx, ctx.orgId, itemId, to, { onHand: qty }, it.unit);
-  await insertMovement(tx, ctx, { itemId, unitId: from, kind: "transferencia", qty: `-${qty}`, balanceAfter: out.on_hand, reason, transferId, refType: "consignado", refId });
-  await insertMovement(tx, ctx, { itemId, unitId: to, kind: "transferencia", qty, balanceAfter: inn.on_hand, reason, transferId, refType: "consignado", refId });
+  await insertMovement(tx, ctx, { itemId, unitId: from, kind: "transferencia", qty: `-${qty}`, balanceAfter: out.on_hand, reason, transferId, refType: "pedido", refId });
+  await insertMovement(tx, ctx, { itemId, unitId: to, kind: "transferencia", qty, balanceAfter: inn.on_hand, reason, transferId, refType: "pedido", refId });
 }
 
-const qtyInt = (label: string) => z.coerce.number().int(`${label}: número inteiro.`).min(0, `${label}: não pode ser negativo.`).max(100000);
+/** Local "Em consignação · Cliente" (criado na primeira remessa). */
+async function consignUnit(tx: Tx, ctx: TenantCtx, c: typeof customers.$inferSelect) {
+  if (c.consignUnitId) {
+    await tx.update(units).set({ name: `Em consignação · ${c.name}`.slice(0, 120), city: c.city, uf: c.uf, archivedAt: null }).where(eq(units.id, c.consignUnitId));
+    return c.consignUnitId;
+  }
+  const [co] = await tx.select({ id: companies.id }).from(companies).where(isNull(companies.archivedAt)).orderBy(asc(companies.createdAt)).limit(1);
+  if (!co) throw new DomainError("invalid_state", "Cadastre a empresa antes (Configurações › Empresas).");
+  const [u] = await tx.insert(units).values({ orgId: ctx.orgId, companyId: co.id, name: `Em consignação · ${c.name}`.slice(0, 120), kind: "consignacao",
+    city: c.city, uf: c.uf }).returning();
+  await tx.update(customers).set({ consignUnitId: u.id }).where(eq(customers.id, c.id));
+  return u.id;
+}
 
-export const shipSchema = z.object({
+/** Linhas vendáveis (kits) → itens com estoque (pacotinhos), com o preço negociado por pacotinho. */
+async function stockLines(tx: Tx, lines: { itemId: string; qty: number }[]) {
+  const needs = await expandToStock(tx, lines.filter((l) => l.qty > 0));
+  if (!needs.length) throw new DomainError("validation", "Informe quantos pacotinhos vão.");
+  const info = await tx.select({ id: items.id, sku: items.sku, name: items.name, kind: items.kind }).from(items).where(inArray(items.id, needs.map((n) => n.itemId)));
+  return needs.map((n) => {
+    const it = info.find((i) => i.id === n.itemId)!;
+    const qty = Number(n.qty);
+    if (!Number.isInteger(qty)) throw new DomainError("validation", `${it.sku}: quantidade quebrada (${n.qty}). Use unidades inteiras.`);
+    return { itemId: it.id, sku: it.sku, name: it.name, qty };
+  });
+}
+
+async function loadConsignment(tx: Tx, orderId: string) {
+  const [o] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
+  if (!o || o.modality !== "consignacao") throw new DomainError("not_found", "Pedido consignado não encontrado.");
+  if (o.status === "entregue" || o.status === "cancelado") throw new DomainError("invalid_state", "Este consignado já foi encerrado.");
+  const [c] = await tx.select().from(customers).where(eq(customers.id, o.customerId!));
+  return { o, c };
+}
+
+/** Soma quantidades às linhas do pedido consignado (o que já foi levado ao cliente, no total) e recalcula o total. */
+async function addToLines(tx: Tx, ctx: TenantCtx, o: typeof orders.$inferSelect, lines: { itemId: string; sku: string; name: string; qty: number }[], packPrice: string) {
+  const cur = await tx.select().from(orderItems).where(eq(orderItems.orderId, o.id));
+  for (const l of lines) {
+    const ex = cur.find((x) => x.itemId === l.itemId);
+    const qty = (ex?.qty ?? 0) + l.qty;
+    const total = toDecimalString(parseMoney(packPrice) * BigInt(qty));
+    if (ex) await tx.update(orderItems).set({ qty, unitPrice: packPrice, total }).where(eq(orderItems.id, ex.id));
+    else await tx.insert(orderItems).values({ orgId: ctx.orgId, orderId: o.id, itemId: l.itemId, description: `${l.sku} · ${l.name}`, qty, unitPrice: packPrice, total });
+  }
+  const [s] = await tx.select({ t: sql<string>`coalesce(sum(${orderItems.total}), 0)::text` }).from(orderItems).where(eq(orderItems.orderId, o.id));
+  await tx.update(orders).set({ subtotal: s.t, total: s.t }).where(eq(orders.id, o.id));
+}
+
+export const consignSchema = z.object({
+  customerId: z.uuid("Escolha o cliente."),
   fromUnitId: z.uuid("Escolha de onde sai."),
-  lines: z.array(z.object({ itemId: z.uuid(), qty: qtyInt("Quantidade") })).min(1).transform((ls) => ls.filter((l) => l.qty > 0)),
+  lines: z.array(z.object({ itemId: z.uuid(), qty: qtyInt("Quantidade") })).min(1, "Inclua pelo menos um item."),
+  packPrice: moneyStr("Preço por pacotinho"),
+  suggestedPrice: z.union([z.string(), z.number()]).nullish().transform((v, c) => {
+    if (v === null || v === undefined || String(v).trim() === "") return null;
+    try { return toDecimalString(parseMoney(v)); } catch { c.addIssue({ code: "custom", message: "Preço sugerido inválido." }); return z.NEVER; }
+  }),
+  paymentDays: z.coerce.number().int().min(0).max(180).optional(),
+  settleRule: z.enum(["mensal", "quinzenal", "visita", "outro"]).optional(),
+  soldOn: z.string().trim().nullish().transform((v) => v || null).refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data inválida."),
+  notes: opt(1000),
+});
+
+/** Novo pedido consignado: leva a mercadoria ao cliente (remessa). */
+export async function createConsignment(actor: Actor, input: z.input<typeof consignSchema>) {
+  const d = parseOrThrow(consignSchema, input);
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const [c] = await tx.select().from(customers).where(eq(customers.id, d.customerId)).for("update");
+    if (!c) throw new DomainError("not_found", "Cliente não encontrado.");
+    const [open] = await tx.select({ id: orders.id, number: orders.number }).from(orders)
+      .where(and(eq(orders.customerId, c.id), eq(orders.modality, "consignacao"), sql`${orders.status} not in ('entregue','cancelado')`)).limit(1);
+    if (open) throw new DomainError("conflict", `${c.name} já tem um consignado aberto (P${String(open.number).padStart(5, "0")}). Use "Repor" nele.`);
+    const today = todayIn(ctx.timezone);
+    if (d.soldOn && d.soldOn > today) throw new DomainError("validation", "A data não pode ser no futuro.");
+    const unitId = await consignUnit(tx, ctx, c);
+    // as condições combinadas ficam no cliente (próximo pedido já vem com elas)
+    await tx.update(customers).set({ consignPrice: d.packPrice, suggestedPrice: d.suggestedPrice ?? c.suggestedPrice,
+      paymentDays: d.paymentDays ?? c.paymentDays, settleRule: d.settleRule ?? c.settleRule, defaultModality: "consignacao" }).where(eq(customers.id, c.id));
+    const lines = await stockLines(tx, d.lines);
+    const number = await nextNumber(tx, ctx.orgId);
+    const when = d.soldOn && d.soldOn !== today ? new Date(`${d.soldOn}T15:00:00Z`) : new Date();
+    const [o] = await tx.insert(orders).values({
+      orgId: ctx.orgId, number, kind: "pronta_entrega", channel: "ponto_venda", modality: "consignacao", status: "aberto", unitId,
+      customerId: c.id, customerName: c.name, customerEmail: c.email, customerPhone: c.phone ?? c.whatsapp, customerDoc: c.doc,
+      shippingAddress: { cep: c.cep ?? undefined, logradouro: c.street ?? undefined, numero: c.number ?? undefined, complemento: c.complement ?? undefined,
+        bairro: c.district ?? undefined, cidade: c.city ?? undefined, uf: c.uf ?? undefined },
+      subtotal: "0.00", discount: "0.00", shipping: "0.00", total: "0.00", notes: d.notes, createdBy: ctx.userId, createdAt: when,
+      priceDetail: { origem: "consignado", modalidade: "consignacao", precoPacotinho: d.packPrice, precoSugerido: d.suggestedPrice,
+        prazoDias: d.paymentDays ?? c.paymentDays, acerto: d.settleRule ?? c.settleRule },
+    }).returning();
+    for (const l of lines) await move(tx, ctx, l.itemId, d.fromUnitId, unitId, l.qty.toFixed(3), `Remessa consignada ${c.name} (P${String(number).padStart(5, "0")})`, o.id);
+    await addToLines(tx, ctx, o, lines, d.packPrice);
+    const [done] = await tx.update(orders).set({ status: "enviado", shippedAt: when }).where(eq(orders.id, o.id)).returning();
+    const qty = lines.reduce((a, l) => a + l.qty, 0);
+    await logEvent(tx, ctx, o.id, null, "aberto", "Consignação criada.");
+    await logEvent(tx, ctx, o.id, "aberto", "enviado", `Remessa: ${qty} pacotinho(s) a ${d.packPrice.replace(".", ",")} cada.`);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "consignment.created", entityType: "order", entityId: o.id,
+      data: { number, customerId: c.id, qty, packPrice: d.packPrice }, ip: actor.ip });
+    return done;
+  });
+}
+
+export const restockSchema = z.object({
+  fromUnitId: z.uuid("Escolha de onde sai."),
+  lines: z.array(z.object({ itemId: z.uuid(), qty: qtyInt("Quantidade") })).min(1),
   note: opt(300),
 });
 
-/** Remessa: leva estoque do ateliê para o ponto. */
-export async function shipToPoint(actor: Actor, pointId: string, input: z.input<typeof shipSchema>) {
-  const d = parseOrThrow(shipSchema, input);
-  if (!d.lines.length) throw new DomainError("validation", "Informe quantos pacotes vão.");
+/** Repor: leva mais mercadoria ao cliente no mesmo consignado. */
+export async function restockConsignment(actor: Actor, orderId: string, input: z.input<typeof restockSchema>) {
+  const d = parseOrThrow(restockSchema, input);
   return runAs(actor, "sales.manage", async (tx, ctx) => {
-    const p = await loadPoint(tx, pointId);
-    for (const l of d.lines) await move(tx, ctx, l.itemId, d.fromUnitId, p.unitId, l.qty.toFixed(3), `Remessa para ${p.name}${d.note ? ` · ${d.note}` : ""}`, p.id);
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "consignment.shipped", entityType: "consignment_point", entityId: p.id,
+    const { o, c } = await loadConsignment(tx, orderId);
+    const lines = await stockLines(tx, d.lines);
+    const price = String((o.priceDetail as { precoPacotinho?: string } | null)?.precoPacotinho ?? c.consignPrice ?? "0.00");
+    for (const l of lines) await move(tx, ctx, l.itemId, d.fromUnitId, o.unitId, l.qty.toFixed(3), `Reposição consignada ${c.name}${d.note ? ` · ${d.note}` : ""}`, o.id);
+    await addToLines(tx, ctx, o, lines, price);
+    const qty = lines.reduce((a, l) => a + l.qty, 0);
+    await logEvent(tx, ctx, o.id, "enviado", "enviado", `Reposição: ${qty} pacotinho(s).${d.note ? ` ${d.note}` : ""}`);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "consignment.restocked", entityType: "order", entityId: o.id,
       data: { lines: d.lines }, ip: actor.ip });
   });
 }
@@ -131,127 +178,161 @@ export const settleSchema = z.object({
   homeUnitId: z.uuid("Escolha a unidade do ateliê."),
   lines: z.array(z.object({ itemId: z.uuid(), counted: qtyInt("Contado"), returned: qtyInt("Recolhido").default(0), restock: qtyInt("Reposição").default(0) })).min(1),
   paidNow: z.object({ paymentMethod: z.string().trim().min(2).max(40) }).nullish().transform((v) => v ?? null),
+  close: z.boolean().default(false),   // encerrar: recolhe tudo o que sobrou
   notes: opt(500),
 });
 
-/** Acerto: o que sumiu do ponto foi vendido; gera pedido + a receber; recolhe e repõe. */
-export async function settlePoint(actor: Actor, pointId: string, input: z.input<typeof settleSchema>) {
+/** Acerto: o que sumiu do cliente foi vendido; vira pedido de venda (filho) + a receber; recolhe, repõe, encerra. */
+export async function settleConsignment(actor: Actor, orderId: string, input: z.input<typeof settleSchema>) {
   const d = parseOrThrow(settleSchema, input);
   return runAs(actor, "sales.manage", async (tx, ctx) => {
-    const p = await loadPoint(tx, pointId);
+    const { o, c } = await loadConsignment(tx, orderId);
     const today = todayIn(ctx.timezone);
     if (d.settledOn > today) throw new DomainError("validation", "A data do acerto não pode ser no futuro.");
-    const ids = d.lines.map((l) => l.itemId);
-    const bal = await tx.select({ itemId: stockBalances.itemId, onHand: stockBalances.onHand, reserved: stockBalances.reserved })
-      .from(stockBalances).where(and(eq(stockBalances.unitId, p.unitId), inArray(stockBalances.itemId, ids))).for("update");
+    const price = String((o.priceDetail as { precoPacotinho?: string } | null)?.precoPacotinho ?? c.consignPrice ?? "0.00");
+    const days = Number((o.priceDetail as { prazoDias?: number } | null)?.prazoDias ?? c.paymentDays ?? 0);
+    const bal = await tx.select({ itemId: stockBalances.itemId, onHand: stockBalances.onHand })
+      .from(stockBalances).where(eq(stockBalances.unitId, o.unitId)).for("update");
+    const ids = [...new Set([...d.lines.map((l) => l.itemId), ...bal.filter((b) => Number(b.onHand) > 0).map((b) => b.itemId)])];
     const info = await tx.select({ id: items.id, sku: items.sku, name: items.name }).from(items).where(inArray(items.id, ids));
-    const lines = d.lines.map((l) => {
-      const before = Math.round(Number(bal.find((b) => b.itemId === l.itemId)?.onHand ?? 0));
-      const it = info.find((i) => i.id === l.itemId)!;
-      if (l.counted > before) throw new DomainError("validation", `${it.sku}: contou ${l.counted}, mas só havia ${before} no ponto. Registre uma remessa antes, se levou mais.`);
+    const lines = ids.map((itemId) => {
+      const before = Math.round(Number(bal.find((b) => b.itemId === itemId)?.onHand ?? 0));
+      const it = info.find((i) => i.id === itemId)!;
+      const l = d.lines.find((x) => x.itemId === itemId) ?? { itemId, counted: before, returned: 0, restock: 0 };
+      if (l.counted > before) throw new DomainError("validation", `${it.sku}: contou ${l.counted}, mas só havia ${before} no cliente. Use "Repor" se levou mais.`);
       if (l.returned > l.counted) throw new DomainError("validation", `${it.sku}: não dá para recolher mais do que sobrou (${l.counted}).`);
+      const returned = d.close ? l.counted : l.returned;
       const sold = before - l.counted;
-      return { ...l, it, before, sold, total: parseMoney(p.unitPrice) * BigInt(sold) };
+      return { ...l, returned, restock: d.close ? 0 : l.restock, it, before, sold, total: parseMoney(price) * BigInt(sold) };
     });
     const total = lines.reduce((s, l) => s + l.total, 0n);
-    const [settlement] = await tx.insert(consignmentSettlements).values({ orgId: ctx.orgId, pointId: p.id, settledOn: d.settledOn,
+    const [settlement] = await tx.insert(consignmentSettlements).values({ orgId: ctx.orgId, consignmentOrderId: o.id, settledOn: d.settledOn,
       total: toDecimalString(total), notes: d.notes, createdBy: ctx.userId }).returning();
 
-    let orderId: string | null = null;
+    let saleId: string | null = null;
     if (total > 0n) {
       const number = await nextNumber(tx, ctx.orgId);
       const when = new Date(`${d.settledOn}T15:00:00Z`);
-      const due = addDays(d.settledOn, p.paymentDays);
-      const [o] = await tx.insert(orders).values({
-        orgId: ctx.orgId, number, kind: "pronta_entrega", channel: "ponto_venda", status: "entregue", unitId: p.unitId,
-        customerName: p.name, customerEmail: p.email, customerPhone: p.phone, customerDoc: p.doc,
-        shippingAddress: { cep: p.cep ?? undefined, logradouro: p.street ?? p.address ?? undefined, numero: p.number ?? undefined, complemento: p.complement ?? undefined,
-          bairro: p.district ?? undefined, cidade: p.city ?? undefined, uf: p.uf ?? undefined },
+      const due = addDays(d.settledOn, days);
+      const [s] = await tx.insert(orders).values({
+        orgId: ctx.orgId, number, kind: "pronta_entrega", channel: "ponto_venda", modality: d.paidNow ? "venda" : "faturada", status: "entregue",
+        unitId: o.unitId, customerId: c.id, parentOrderId: o.id,
+        customerName: c.name, customerEmail: c.email, customerPhone: c.phone ?? c.whatsapp, customerDoc: c.doc, shippingAddress: o.shippingAddress,
         subtotal: toDecimalString(total), discount: "0.00", shipping: "0.00", total: toDecimalString(total),
         paymentDueOn: d.paidNow ? null : due, paidAt: d.paidNow ? when : null, paymentMethod: d.paidNow?.paymentMethod ?? null,
         shippedAt: when, deliveredAt: when, externalRef: `ACERTO-${settlement.id.slice(0, 8).toUpperCase()}`,
-        notes: `Acerto de consignado em ${d.settledOn.split("-").reverse().join("/")}.`, createdBy: ctx.userId, createdAt: when,
-        priceDetail: { origem: "consignado", ponto: p.name, precoNegociado: p.unitPrice, prazoDias: p.paymentDays },
+        notes: `Acerto do consignado P${String(o.number).padStart(5, "0")} em ${d.settledOn.split("-").reverse().join("/")}.`, createdBy: ctx.userId, createdAt: when,
+        priceDetail: { origem: "consignado", consignado: o.id, precoPacotinho: price, prazoDias: days },
       }).returning();
-      orderId = o.id;
+      saleId = s.id;
       for (const l of lines.filter((x) => x.sold > 0)) {
-        await tx.insert(orderItems).values({ orgId: ctx.orgId, orderId: o.id, itemId: l.itemId, description: `${l.it.sku} · ${l.it.name}`,
-          qty: l.sold, unitPrice: p.unitPrice, total: toDecimalString(l.total) });
-        // a venda sai do estoque do ponto
+        await tx.insert(orderItems).values({ orgId: ctx.orgId, orderId: s.id, itemId: l.itemId, description: `${l.it.sku} · ${l.it.name}`,
+          qty: l.sold, unitPrice: price, total: toDecimalString(l.total) });
         const [it] = await tx.select({ unit: items.unit }).from(items).where(eq(items.id, l.itemId));
-        const out = await applyBalance(tx, ctx.orgId, l.itemId, p.unitId, { onHand: `-${l.sold}` }, it.unit);
-        await insertMovement(tx, ctx, { itemId: l.itemId, unitId: p.unitId, kind: "saida", qty: `-${l.sold}`, balanceAfter: out.on_hand,
-          reason: `Vendido no ponto ${p.name} (acerto)`, refType: "pedido", refId: o.id });
+        const out = await applyBalance(tx, ctx.orgId, l.itemId, o.unitId, { onHand: `-${l.sold}` }, it.unit);
+        await insertMovement(tx, ctx, { itemId: l.itemId, unitId: o.unitId, kind: "saida", qty: `-${l.sold}`, balanceAfter: out.on_hand,
+          reason: `Vendido por ${c.name} (acerto)`, refType: "pedido", refId: s.id });
       }
-      await logEvent(tx, ctx, o.id, null, "aberto", `Acerto do consignado (${p.name}).`);
-      await logEvent(tx, ctx, o.id, "aberto", "entregue", d.paidNow ? `Pago no acerto (${d.paidNow.paymentMethod}).` : `A receber em ${due.split("-").reverse().join("/")}.`);
-      await tx.update(consignmentSettlements).set({ orderId: o.id }).where(eq(consignmentSettlements.id, settlement.id));
+      await logEvent(tx, ctx, s.id, null, "aberto", `Acerto do consignado P${String(o.number).padStart(5, "0")}.`);
+      await logEvent(tx, ctx, s.id, "aberto", "entregue", d.paidNow ? `Pago no acerto (${d.paidNow.paymentMethod}).` : `A receber em ${due.split("-").reverse().join("/")}.`);
+      await tx.update(consignmentSettlements).set({ orderId: s.id }).where(eq(consignmentSettlements.id, settlement.id));
     }
     for (const l of lines) {
-      if (l.returned > 0) await move(tx, ctx, l.itemId, p.unitId, d.homeUnitId, l.returned.toFixed(3), `Recolhido de ${p.name} (acerto)`, p.id);
-      if (l.restock > 0) await move(tx, ctx, l.itemId, d.homeUnitId, p.unitId, l.restock.toFixed(3), `Reposição em ${p.name} (acerto)`, p.id);
+      if (l.returned > 0) await move(tx, ctx, l.itemId, o.unitId, d.homeUnitId, l.returned.toFixed(3), `Recolhido de ${c.name} (acerto)`, o.id);
+      if (l.restock > 0) await move(tx, ctx, l.itemId, d.homeUnitId, o.unitId, l.restock.toFixed(3), `Reposição em ${c.name} (acerto)`, o.id);
     }
+    const restocked = lines.filter((l) => l.restock > 0);
+    if (restocked.length) await addToLines(tx, ctx, o, restocked.map((l) => ({ itemId: l.itemId, sku: l.it.sku, name: l.it.name, qty: l.restock })), price);
     await tx.insert(consignmentSettlementLines).values(lines.map((l) => ({
       orgId: ctx.orgId, settlementId: settlement.id, itemId: l.itemId, beforeQty: l.before.toFixed(3), countedQty: l.counted.toFixed(3),
-      returnedQty: l.returned.toFixed(3), soldQty: l.sold.toFixed(3), restockQty: l.restock.toFixed(3), unitPrice: p.unitPrice, total: toDecimalString(l.total),
+      returnedQty: l.returned.toFixed(3), soldQty: l.sold.toFixed(3), restockQty: l.restock.toFixed(3), unitPrice: price, total: toDecimalString(l.total),
     })));
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "consignment.settled", entityType: "consignment_point", entityId: p.id,
-      data: { settlementId: settlement.id, total: toDecimalString(total), orderId }, ip: actor.ip });
-    return { settlementId: settlement.id, orderId, total, sold: lines.reduce((s, l) => s + l.sold, 0) };
+    const left = lines.reduce((a, l) => a + l.counted - l.returned + l.restock, 0);
+    const sold = lines.reduce((s, l) => s + l.sold, 0);
+    const summary = `Acerto: vendeu ${sold}${total > 0n ? ` (${toDecimalString(total).replace(".", ",")})` : ""}, ficou ${left} no cliente.`;
+    if (d.close || left === 0) {
+      await tx.update(orders).set({ status: "entregue", deliveredAt: new Date() }).where(eq(orders.id, o.id));
+      await logEvent(tx, ctx, o.id, "enviado", "entregue", `${summary} Consignação encerrada.`);
+    } else await logEvent(tx, ctx, o.id, "enviado", "enviado", summary);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "consignment.settled", entityType: "order", entityId: o.id,
+      data: { settlementId: settlement.id, total: toDecimalString(total), saleId, closed: d.close || left === 0 }, ip: actor.ip });
+    return { settlementId: settlement.id, orderId: saleId, total, sold, left, closed: d.close || left === 0 };
   });
 }
 
 // ---------------------------------------------------------------- consultas
 
-export async function listPoints(actor: Actor) {
-  return runAs(actor, "sales.read", async (tx) => {
-    const ps = await tx.select().from(consignmentPoints).where(isNull(consignmentPoints.archivedAt)).orderBy(asc(consignmentPoints.name));
-    if (!ps.length) return [];
-    const stock = await tx.execute(sql`
-      select b.unit_id, coalesce(sum(b.on_hand), 0)::text as qty from erp.stock_balances b
-       where b.unit_id in (${sql.join(ps.map((p) => sql`${p.unitId}`), sql`, `)}) group by b.unit_id`) as unknown as { unit_id: string; qty: string }[];
-    const fin = await tx.execute(sql`
-      select o.unit_id, coalesce(sum(e.amount) filter (where e.status = 'aberto'), 0)::text as open,
-             coalesce(sum(e.amount) filter (where e.status = 'aberto' and e.due_on < current_date), 0)::text as late,
-             coalesce(sum(o.total) filter (where o.created_at >= date_trunc('month', now())), 0)::text as month
-        from erp.orders o left join erp.fin_entries e on e.order_id = o.id
-       where o.channel = 'ponto_venda' and o.status <> 'cancelado' and o.unit_id in (${sql.join(ps.map((p) => sql`${p.unitId}`), sql`, `)})
-       group by o.unit_id`) as unknown as { unit_id: string; open: string; late: string; month: string }[];
-    const last = await tx.execute(sql`
-      select point_id, max(settled_on)::text as last from erp.consignment_settlements group by point_id`) as unknown as { point_id: string; last: string }[];
-    return ps.map((p) => {
-      const qty = Number(stock.find((s) => s.unit_id === p.unitId)?.qty ?? 0);
-      const f = fin.find((x) => x.unit_id === p.unitId);
-      return { p, qty, atPrice: parseMoney(p.unitPrice) * BigInt(Math.round(qty)), open: parseMoney(f?.open ?? "0"), late: parseMoney(f?.late ?? "0"),
-        month: parseMoney(f?.month ?? "0"), lastSettledOn: last.find((l) => l.point_id === p.id)?.last ?? null };
-    });
-  });
-}
-
-export async function getPoint(actor: Actor, id: string) {
-  return runAs(actor, "sales.read", async (tx) => {
-    const [p] = await tx.select().from(consignmentPoints).where(eq(consignmentPoints.id, id)).limit(1);
-    if (!p) throw new DomainError("not_found", "Ponto não encontrado.");
+/** Tudo do consignado para a tela do pedido: saldo no cliente, acertos, vendas geradas, atraso. */
+export async function consignmentDetail(actor: Actor, orderId: string) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    if (!o || o.modality !== "consignacao") throw new DomainError("not_found", "Pedido consignado não encontrado.");
+    const [c] = await tx.select().from(customers).where(eq(customers.id, o.customerId!));
     const stock = await tx.select({ itemId: items.id, sku: items.sku, name: items.name, onHand: stockBalances.onHand })
       .from(stockBalances).innerJoin(items, eq(items.id, stockBalances.itemId))
-      .where(and(eq(stockBalances.unitId, p.unitId), sql`${stockBalances.onHand} > 0`)).orderBy(asc(items.sku));
-    const history = await tx.select({ s: consignmentSettlements, orderNumber: orders.number, orderPaid: orders.paidAt, due: orders.paymentDueOn })
+      .where(and(eq(stockBalances.unitId, o.unitId), sql`${stockBalances.onHand} > 0`)).orderBy(asc(items.sku));
+    const history = await tx.select({ s: consignmentSettlements, saleNumber: orders.number, salePaid: orders.paidAt, due: orders.paymentDueOn })
       .from(consignmentSettlements).leftJoin(orders, eq(orders.id, consignmentSettlements.orderId))
-      .where(eq(consignmentSettlements.pointId, p.id)).orderBy(desc(consignmentSettlements.settledOn), desc(consignmentSettlements.createdAt)).limit(50);
+      .where(eq(consignmentSettlements.consignmentOrderId, o.id)).orderBy(desc(consignmentSettlements.settledOn), desc(consignmentSettlements.createdAt)).limit(100);
     const lines = history.length ? await tx.select({ l: consignmentSettlementLines, sku: items.sku }).from(consignmentSettlementLines)
       .innerJoin(items, eq(items.id, consignmentSettlementLines.itemId))
       .where(inArray(consignmentSettlementLines.settlementId, history.map((h) => h.s.id))) : [];
-    return { p, stock, history: history.map((h) => ({ ...h, lines: lines.filter((l) => l.l.settlementId === h.s.id) })) };
+    // direto dos pedidos de venda do acerto (o Financeiro sincroniza quando é aberto; aqui não pode esperar)
+    const fin = await tx.execute(sql`
+      select coalesce(sum(s.total) filter (where s.paid_at is null), 0)::text as open,
+             coalesce(sum(s.total) filter (where s.paid_at is null and s.payment_due_on < ${todayIn(ctx.timezone)}::date), 0)::text as late,
+             coalesce(sum(s.total) filter (where s.paid_at is not null), 0)::text as received
+        from erp.orders s where s.parent_order_id = ${o.id} and s.status <> 'cancelado'`) as unknown as [{ open: string; late: string; received: string }];
+
+    const pd = (o.priceDetail ?? {}) as { precoPacotinho?: string; prazoDias?: number; acerto?: keyof typeof SETTLE_RULES; precoSugerido?: string | null };
+    const rule = (pd.acerto ?? c?.settleRule ?? "mensal") as keyof typeof SETTLE_RULES;
+    const last = history[0]?.s.settledOn ?? (o.shippedAt ? todayIn(ctx.timezone, o.shippedAt) : null);
+    const every = SETTLE_DAYS[rule];
+    const nextOn = every && last ? addDays(last, every) : null;
+    const today = todayIn(ctx.timezone);
+    const hist = history.map((h) => ({ ...h, lines: lines.filter((l) => l.l.settlementId === h.s.id) }));
+    return {
+      o, customer: c ?? null, stock, history: hist,
+      packPrice: pd.precoPacotinho ?? c?.consignPrice ?? "0.00", paymentDays: Number(pd.prazoDias ?? c?.paymentDays ?? 0), rule,
+      suggested: pd.precoSugerido ?? c?.suggestedPrice ?? null,
+      inCustomer: stock.reduce((a, x) => a + Math.round(Number(x.onHand)), 0),
+      sold: hist.reduce((a, h) => a + h.lines.reduce((b, l) => b + Math.round(Number(l.l.soldQty)), 0), 0),
+      open: parseMoney(fin[0].open), late: parseMoney(fin[0].late), received: parseMoney(fin[0].received),
+      lastSettledOn: history[0]?.s.settledOn ?? null, nextOn, overdue: !!nextOn && nextOn < today && o.status === "enviado",
+    };
   });
 }
 
-/** Opções de tela: itens que vão para o ponto (com estoque) e unidades do ateliê. */
+/** Opções de tela: unidades do ateliê (de onde sai / para onde volta). */
 export async function consignmentOptions(actor: Actor) {
   return runAs(actor, "sales.read", async (tx) => {
-    const its = await tx.select({ id: items.id, sku: items.sku, name: items.name }).from(items)
-      .where(and(eq(items.stockTracked, true), isNull(items.archivedAt), eq(items.kind, "produto"))).orderBy(asc(items.sku));
     const us = await tx.select({ id: units.id, name: units.name }).from(units)
       .where(and(isNull(units.archivedAt), sql`${units.kind} <> 'consignacao'`)).orderBy(asc(units.name));
-    return { items: its, units: us };
+    return { units: us };
+  });
+}
+
+/** Consignados abertos com acerto atrasado (para a lista de pedidos e o painel). */
+export async function overdueConsignments(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const rows = await tx.execute(sql`
+      select o.id, o.number, o.customer_name, coalesce(o.price_detail->>'acerto', c.settle_rule) as rule,
+             coalesce((select max(s.settled_on) from erp.consignment_settlements s where s.consignment_order_id = o.id), (o.shipped_at at time zone ${ctx.timezone})::date)::text as last
+        from erp.orders o join erp.customers c on c.id = o.customer_id
+       where o.modality = 'consignacao' and o.status = 'enviado'`) as unknown as { id: string; number: number; customer_name: string; rule: keyof typeof SETTLE_RULES; last: string }[];
+    const today = todayIn(ctx.timezone);
+    return rows.map((r) => ({ ...r, nextOn: SETTLE_DAYS[r.rule] ? addDays(r.last, SETTLE_DAYS[r.rule]!) : null }))
+      .filter((r) => r.nextOn && r.nextOn < today);
+  });
+}
+
+/** Itens que podem ir em consignação: produtos com estoque que já foram levados a algum cliente, ou os pacotinhos. */
+export async function consignmentStockItems(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx) => {
+    const rows = await tx.select({ id: items.id, sku: items.sku, name: items.name }).from(items)
+      .where(and(eq(items.stockTracked, true), isNull(items.archivedAt), eq(items.kind, "produto"),
+        sql`exists (select 1 from erp.item_components ic join erp.items p on p.id = ic.parent_id where ic.component_id = items.id and p.sellable)`))
+      .orderBy(asc(items.sku));
+    return { stockItems: rows };
   });
 }

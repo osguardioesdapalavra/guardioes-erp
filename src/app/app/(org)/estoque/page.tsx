@@ -15,7 +15,7 @@ export const metadata = { title: "Estoque" };
 /** Movimento com origem conhecida vira link (no lugar do código longo da origem). */
 const refLink = (type: string | null, id: string | null) => {
   if (!type || !id || !/^[0-9a-f-]{36}$/.test(id)) return null;
-  return ({ pedido: `/app/pedidos/${id}`, compra: `/app/compras/${id}`, consignado: `/app/consignado/${id}` } as Record<string, string>)[type] ?? null;
+  return ({ pedido: `/app/pedidos/${id}`, compra: `/app/compras/${id}`, consignado: `/app/pedidos` } as Record<string, string>)[type] ?? null;
 };
 
 const MOV: Record<string, string> = {

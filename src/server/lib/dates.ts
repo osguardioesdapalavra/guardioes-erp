@@ -1,6 +1,6 @@
 /** Datas de calendário como texto AAAA-MM-DD (sem fuso: o fuso entra só em todayIn). */
-export const todayIn = (tz: string) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+export const todayIn = (tz: string, at: Date = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
 
 const dayMs = 86_400_000;
 const toUtc = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));

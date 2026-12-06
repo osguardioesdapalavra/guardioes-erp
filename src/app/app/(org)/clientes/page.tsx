@@ -1,0 +1,60 @@
+import Link from "next/link";
+import { NoAccess } from "@/app/ui/no-access";
+import { can } from "@/server/modules/access/context";
+import { formatBRL, parseMoney } from "@/server/lib/money";
+import { customerSegments, listCustomers, priceTableNames } from "@/server/modules/customers/customers";
+import { CHANNEL_LABEL, type OrderChannel } from "@/server/modules/sales/format";
+import { requireTenant } from "@/server/web/session";
+
+export const metadata = { title: "Clientes" };
+const MOD = { venda: "Venda", faturada: "Faturada", consignacao: "Consignação" } as const;
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; segmento?: string; modalidade?: string }> }) {
+  const t = await requireTenant();
+  if (!can(t, "sales.read")) return <NoAccess />;
+  const sp = await searchParams;
+  const q = sp.q?.trim() || undefined;
+  const [rows, segments, tables] = await Promise.all([
+    listCustomers(t, { q, segment: sp.segmento || undefined, modality: sp.modalidade || undefined }), customerSegments(t), priceTableNames(t)]);
+  const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: t.timezone });
+  const doc = (d: string | null) => !d ? null : d.length === 14 ? d.replace(/^(\w{2})(\w{3})(\w{3})(\w{4})(\w{2})$/, "$1.$2.$3/$4-$5") : d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
+  return (
+    <>
+      <div className="page-head">
+        <div><h1>Clientes</h1><p>Um cadastro para todos: quem compra no site e no Mercado Livre entra sozinho; revendedores e pontos de consignado você cadastra aqui.</p></div>
+        {can(t, "sales.manage") && <Link className="btn btn-accent" href="/app/clientes/novo">Novo cliente</Link>}
+      </div>
+      <section className="card">
+        <form className="row filters" action="/app/clientes" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 10, marginBottom: 10 }}>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="q">Buscar</label>
+            <input id="q" name="q" defaultValue={q} placeholder="Nome, CPF/CNPJ, e-mail, cidade" style={{ width: 240 }} /></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="segmento">Segmento</label>
+            <select id="segmento" name="segmento" defaultValue={sp.segmento ?? ""}><option value="">Todos</option>{segments.map((s) => <option key={s}>{s}</option>)}</select></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="modalidade">Compra</label>
+            <select id="modalidade" name="modalidade" defaultValue={sp.modalidade ?? ""}><option value="">Todas</option>
+              {Object.entries(MOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+          <button className="btn btn-primary btn-sm">Filtrar</button>
+          {(q || sp.segmento || sp.modalidade) && <Link className="btn btn-ghost btn-sm" href="/app/clientes">Limpar</Link>}
+        </form>
+        {rows.length === 0 ? <div className="empty"><h3>Nenhum cliente {q ? "com essa busca" : "ainda"}</h3></div> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Cliente</th><th>Segmento</th><th>Cidade</th><th>Compra</th><th>Pedidos</th><th>Total comprado</th><th>Último pedido</th></tr></thead>
+            <tbody>{rows.map(({ c, orders, spent, lastAt }) => (
+              <tr key={c.id}>
+                <td><Link href={`/app/clientes/${c.id}`}><b>{c.tradeName || c.name}</b></Link>
+                  <div className="muted small">{[c.tradeName ? c.name : null, doc(c.doc)].filter(Boolean).join(" · ") || c.email}</div></td>
+                <td>{c.segment ?? <span className="muted">—</span>}</td>
+                <td>{c.city ? `${c.city}${c.uf ? `/${c.uf}` : ""}` : <span className="muted">—</span>}</td>
+                <td>{MOD[c.defaultModality]}{c.priceTableId && <div className="muted small">{tables.get(c.priceTableId)}</div>}
+                  {c.originChannel && <div className="muted small">veio de {CHANNEL_LABEL[c.originChannel as OrderChannel] ?? c.originChannel}</div>}</td>
+                <td>{orders}</td>
+                <td className="money">{formatBRL(parseMoney(spent))}</td>
+                <td>{lastAt ? fmt.format(new Date(lastAt)) : "—"}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </section>
+    </>
+  );
+}

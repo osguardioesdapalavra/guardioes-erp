@@ -4,7 +4,11 @@ import { Modal } from "@/app/ui/modal";
 import { can } from "@/server/modules/access/context";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { listLots, listOrders, orderSummary, productionDemand } from "@/server/modules/sales/orders";
-import { formatOrderNumber, KIND_LABEL, ORDER_STATUSES, STATUS_LABEL, STATUS_TONE, type OrderStatus } from "@/server/modules/sales/format";
+import {
+  CHANNEL_FILTER_LABEL, CHANNEL_GROUPS, channelLabel, formatOrderNumber, KIND_LABEL, MODALITY_LABEL, ORDER_MODALITIES, ORDER_STATUSES, statusLabel,
+  STATUS_LABEL, STATUS_TONE, type ChannelFilter, type OrderModality, type OrderStatus,
+} from "@/server/modules/sales/format";
+import { overdueConsignments } from "@/server/modules/consignment/consignment";
 import { getSiteSync } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
 import { SiteSync } from "./site-sync";
@@ -15,7 +19,9 @@ import { listItems } from "@/server/modules/catalog/catalog";
 
 export const metadata = { title: "Pedidos" };
 
-type SP = { status?: string; tipo?: string; lote?: string; q?: string; pagos?: string; de?: string; ate?: string; por?: string };
+type SP = { status?: string; tipo?: string; lote?: string; q?: string; pagos?: string; de?: string; ate?: string; por?: string;
+  aba?: string; modalidade?: string; canal?: string; cliente?: string };
+const CHANNEL_KEYS = CHANNEL_GROUPS.flatMap((g) => g.channels) as readonly string[];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export default async function Page({ searchParams }: { searchParams: Promise<SP> }) {
@@ -33,21 +39,27 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     de = `${sp.pagos}-01`; ate = `${sp.pagos}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`; por = "pagamento";
   }
   const q = sp.q?.trim() || undefined;
-  const filter = { kind, lotId: lote, q, from: de, to: ate, dateBy: por };
+  const aba = sp.aba === "varejo" || sp.aba === "atacado" ? (sp.aba as "varejo" | "atacado") : undefined;
+  const modality = (ORDER_MODALITIES as readonly string[]).includes(sp.modalidade ?? "") ? sp.modalidade as OrderModality : undefined;
+  const canal = CHANNEL_KEYS.includes(sp.canal ?? "") ? sp.canal as ChannelFilter : undefined;
+  const cliente = /^[0-9a-f-]{36}$/.test(sp.cliente ?? "") ? sp.cliente : undefined;
+  const filter = { kind, lotId: lote, q, from: de, to: ate, dateBy: por, view: aba, modality, channel: canal, customerId: cliente };
   const lotDemand = lote && lote !== "sem" ? lote : undefined;
   const [lots, rows, summary, demand, site, skus, sellable] = await Promise.all([   // tudo em paralelo: cada ida ao banco conta
     listLots(t), listOrders(t, { ...filter, status }), orderSummary(t, filter), productionDemand(t, { lotId: lotDemand }), getSiteSync(t),
     listChannelSkus(t), can(t, "catalog.read") ? listItems(t) : Promise.resolve([]),
   ]);
+  const late = await overdueConsignments(t);
   const count = (s: OrderStatus) => summary.find((x) => x.status === s)?.n ?? 0;
   const all = summary.reduce((a, x) => a + x.n, 0);
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: t.timezone });
   const qs = (p: Record<string, string | undefined>) => {
-    const u = new URLSearchParams(Object.entries({ status, tipo: kind, lote, q, de, ate, por: de || ate ? por : undefined, ...p })
+    const u = new URLSearchParams(Object.entries({ aba, status, tipo: kind, lote, q, de, ate, por: de || ate ? por : undefined,
+      modalidade: modality, canal, cliente, ...p })
       .filter(([, v]) => v) as [string, string][]);
     return `/app/pedidos${u.size ? `?${u}` : ""}`;
   };
-  const filtered = !!(kind || lote || q || de || ate);
+  const filtered = !!(kind || lote || q || de || ate || modality || canal || cliente);
   const total = rows.reduce((a, r) => a + parseMoney(r.order.total), 0n);
   const br = (d: string) => d.split("-").reverse().join("/");
   const manage = can(t, "sales.manage");
@@ -56,10 +68,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       <div className="page-head">
         <div>
           <h1>Pedidos</h1>
-          <p>Pré-venda vira demanda de produção; pronta entrega reserva estoque na hora. Tudo com histórico.</p>
+          <p>Varejo (site, marketplaces, amigos), revenda faturada, consignação e cortesia num lugar só.</p>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {manage && <Link className="btn btn-accent" href="/app/pedidos/novo">Novo pedido</Link>}
+          <Link className="btn btn-ghost" href="/app/clientes">Clientes</Link>
           <Modal trigger="Importar vendas" triggerClass="btn btn-ghost" title="Importar vendas" size="md">
             <div className="import-box">
               <SiteSync s={site} manage={manage} tz={t.timezone} />
@@ -71,6 +84,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <Link className="btn btn-ghost" href="/app/pedidos/lotes">Lotes</Link>
         </div>
       </div>
+
+      <nav className="tabs" aria-label="Visão dos pedidos" style={{ marginBottom: 12 }}>
+        {([[undefined, "Todos"], ["varejo", "Varejo"], ["atacado", "Atacado e PDV"]] as const).map(([k, label]) => (
+          <Link key={label} href={qs({ aba: k, status: undefined, modalidade: undefined, canal: undefined })} className={aba === k ? "on" : ""} aria-current={aba === k ? "page" : undefined}>{label}</Link>
+        ))}
+      </nav>
+
+      {late.length > 0 && (
+        <div className="alert warn" style={{ marginBottom: 12 }}>
+          Acerto atrasado: {late.map((l, i) => <span key={l.id}>{i ? ", " : ""}<Link href={`/app/pedidos/${l.id}`}>{l.customer_name} ({formatOrderNumber(l.number)})</Link></span>)}.
+        </div>
+      )}
 
       <div className="grid grid-4" style={{ marginBottom: 16 }}>
         <div className="stat"><div className="label">Aguardando pagamento</div><div className="value">{count("aberto")}</div></div>
@@ -111,7 +136,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <div className="field" style={{ margin: 0 }}><label htmlFor="lote">Lote</label>
             <select id="lote" name="lote" defaultValue={lote ?? ""}><option value="">Todos</option>
               {lots.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}<option value="sem">Sem lote</option></select></div>
-          <div className="field" style={{ margin: 0 }}><label htmlFor="tipo">Tipo</label>
+          {aba && <input type="hidden" name="aba" value={aba} />}
+          {cliente && <input type="hidden" name="cliente" value={cliente} />}
+          <div className="field" style={{ margin: 0 }}><label htmlFor="modalidade">Modalidade</label>
+            <select id="modalidade" name="modalidade" defaultValue={modality ?? ""}><option value="">Todas</option>
+              {ORDER_MODALITIES.map((m) => <option key={m} value={m}>{MODALITY_LABEL[m]}</option>)}</select></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="canal">Canal</label>
+            <select id="canal" name="canal" defaultValue={canal ?? ""}><option value="">Todos</option>
+              {CHANNEL_GROUPS.map((g) => <optgroup key={g.label} label={g.label}>
+                {g.channels.map((c) => <option key={c} value={c}>{CHANNEL_FILTER_LABEL[c]}</option>)}</optgroup>)}</select></div>
+          <div className="field" style={{ margin: 0 }}><label htmlFor="tipo">Entrega</label>
             <select id="tipo" name="tipo" defaultValue={kind ?? ""}><option value="">Todos</option>
               <option value="pre_venda">Pré-venda</option><option value="pronta_entrega">Pronta entrega</option></select></div>
           <button className="btn btn-primary btn-sm">Filtrar</button>
@@ -132,15 +166,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
             {manage && !status && !filtered && <p><Link className="btn btn-accent" href="/app/pedidos/novo">Criar o primeiro pedido</Link></p>}</div>
         ) : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Nº</th><th>Cliente</th><th>Tipo</th><th>Itens</th><th>Total</th><th>Status</th><th>Data</th></tr></thead>
+            <thead><tr><th>Nº</th><th>Cliente</th><th>Canal</th><th>Tipo</th><th>Itens</th><th>Total</th><th>Status</th><th>Data</th></tr></thead>
             <tbody>{rows.map(({ order: o, lotName, itemsCount }) => (
               <tr key={o.id}>
                 <td><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link>{o.externalRef && <div className="muted small">{o.externalRef}</div>}</td>
-                <td>{o.customerName}{o.customerEmail && <div className="muted small">{o.customerEmail}</div>}</td>
-                <td>{KIND_LABEL[o.kind]}{lotName && <div className="muted small">{lotName}</div>}</td>
+                <td>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{o.customerName}</Link> : o.customerName}
+                  {o.customerEmail && <div className="muted small">{o.customerEmail}</div>}</td>
+                <td>{channelLabel(o)}</td>
+                <td>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{lotName && <div className="muted small">{lotName}</div>}</td>
                 <td>{itemsCount}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
-                <td><span className={`badge ${STATUS_TONE[o.status]}`}>{STATUS_LABEL[o.status]}</span></td>
+                <td><span className={`badge ${STATUS_TONE[o.status]}`}>{statusLabel(o.status, o.modality)}</span></td>
                 <td>{fmt.format(o.createdAt)}{o.paidAt && <div className="muted small">pago {fmt.format(o.paidAt)}</div>}</td>
               </tr>
             ))}</tbody>

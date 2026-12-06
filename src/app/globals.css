@@ -623,3 +623,16 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .ss-list li.sel { font-weight: 800; color: var(--navy); }
 .ss-list .ss-hint { color: var(--text-2); font-size: 13px; white-space: nowrap; }
 .ss-list .ss-none { color: var(--text-2); cursor: default; }
+
+/* Novo pedido: modalidade em cartões (0032) */
+.modality-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 860px) { .modality-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.modality-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 2px solid var(--line); border-radius: 12px; cursor: pointer; background: var(--card, #fff); }
+.modality-card input { position: absolute; opacity: 0; pointer-events: none; }
+.modality-card b { font-size: 16px; }
+.modality-card span { font-size: 13px; color: var(--text-2); line-height: 1.35; }
+.modality-card:hover { border-color: var(--navy); }
+.modality-card.on { border-color: var(--navy); background: color-mix(in srgb, var(--yellow) 18%, transparent); box-shadow: 0 0 0 1px var(--navy) inset; }
+.modality-card:has(input:focus-visible) { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.linklike { background: none; border: 0; padding: 0; color: var(--navy); text-decoration: underline; cursor: pointer; font: inherit; }
+.stat.warn { border-color: var(--warn, #c77700); }

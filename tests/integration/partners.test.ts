@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- dublês de teste do site, com JSON livre */
 import { beforeEach, describe, expect, it } from "vitest";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { reopenEntry, saveAccount, settleEntries } from "@/server/modules/finance/finance";

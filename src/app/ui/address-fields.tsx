@@ -13,7 +13,11 @@ type Names = Record<keyof Address, string>;
 const ORDER_NAMES: Names = { cep: "cep", street: "logradouro", number: "numero", complement: "complemento", district: "bairro", city: "cidade", uf: "uf" };
 const maskCep = (v: string) => { const d = v.replace(/\D/g, "").slice(0, 8); return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d; };
 
-export function AddressFields({ initial = {}, names = ORDER_NAMES, idPrefix = "end" }: { initial?: Address; names?: Names; idPrefix?: string }) {
+/** `ibgeName`: guarda num campo escondido o código IBGE da cidade que o ViaCEP devolve (a nota fiscal exige). */
+export function AddressFields({ initial = {}, names = ORDER_NAMES, idPrefix = "end", ibgeName, initialIbge }: {
+  initial?: Address; names?: Names; idPrefix?: string; ibgeName?: string; initialIbge?: string | null;
+}) {
+  const [ibge, setIbge] = useState(initialIbge ?? "");
   const [a, setA] = useState<Required<{ [K in keyof Address]: string }>>({
     cep: maskCep(initial.cep ?? ""), street: initial.street ?? "", number: initial.number ?? "", complement: initial.complement ?? "",
     district: initial.district ?? "", city: initial.city ?? "", uf: (initial.uf ?? "").toUpperCase(),
@@ -29,9 +33,10 @@ export function AddressFields({ initial = {}, names = ORDER_NAMES, idPrefix = "e
     setStatus("buscando");
     try {
       const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(6000) });
-      const j = (await r.json()) as { erro?: boolean; logradouro?: string; bairro?: string; localidade?: string; uf?: string };
+      const j = (await r.json()) as { erro?: boolean; logradouro?: string; bairro?: string; localidade?: string; uf?: string; ibge?: string };
       if (j.erro) { setStatus("nao"); return; }
       setA((x) => ({ ...x, street: j.logradouro || x.street, district: j.bairro || x.district, city: j.localidade || x.city, uf: j.uf || x.uf }));
+      setIbge(j.ibge ?? "");
       setStatus("ok");
       setTimeout(() => num.current?.focus(), 0);
     } catch { setStatus("erro"); }
@@ -46,6 +51,7 @@ export function AddressFields({ initial = {}, names = ORDER_NAMES, idPrefix = "e
   );
   return (
     <div className="address">
+      {ibgeName && <input type="hidden" name={ibgeName} value={ibge} />}
       <div className="grid grid-3" style={{ gap: 12 }}>
         <div className="field">
           <label htmlFor={id("cep")}>CEP</label>
@@ -68,11 +74,11 @@ export function AddressFields({ initial = {}, names = ORDER_NAMES, idPrefix = "e
       <div className="grid grid-3" style={{ gap: 12 }}>
         <div className="field" style={{ gridColumn: "span 2" }}>
           <label htmlFor={id("city")}>Cidade</label>
-          <input id={id("city")} name={names.city} value={a.city} onChange={(e) => set("city", e.target.value)} autoComplete="address-level2" />
+          <input id={id("city")} name={names.city} value={a.city} onChange={(e) => { set("city", e.target.value); setIbge(""); }} autoComplete="address-level2" />
         </div>
         <div className="field">
           <label htmlFor={id("uf")}>UF</label>
-          <select id={id("uf")} name={names.uf} value={a.uf} onChange={(e) => set("uf", e.target.value)}>
+          <select id={id("uf")} name={names.uf} value={a.uf} onChange={(e) => { set("uf", e.target.value); setIbge(""); }}>
             <option value="">—</option>{UFS.map((u) => <option key={u} value={u}>{u}</option>)}</select>
         </div>
       </div>

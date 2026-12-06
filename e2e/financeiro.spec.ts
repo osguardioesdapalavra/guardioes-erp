@@ -1,5 +1,7 @@
-/** Consignado (ponto, remessa, acerto) → a receber no financeiro → baixa. */
+/** Cliente → pedido consignado (remessa, acerto) → a receber no financeiro → baixa. */
 import { expect, test } from "@playwright/test";
+
+const SHOTS = process.env.E2E_SHOTS;
 
 test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) => {
   await page.goto("/entrar");
@@ -20,25 +22,56 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(page.locator(".toast-tx").last()).toBeVisible();
 
   await page.keyboard.press("Escape");
-  await page.locator(".side").getByRole("link", { name: "Consignado" }).click();
-  await page.getByRole("link", { name: "Novo ponto" }).click();
-  await page.getByLabel("Nome do ponto").fill("Livraria Shalom");
+  // cliente novo (ponto de consignado) e as telas do novo pedido nas modalidades
+  await page.locator(".side").getByRole("link", { name: "Clientes" }).click();
+  await page.getByRole("link", { name: "Novo cliente" }).click();
+  await page.getByRole("radio", { name: "Jurídica (CNPJ)" }).check();
+  await page.getByLabel("Razão social").fill("Livraria Shalom");
+  await page.getByLabel("Segmento").fill("Livraria");
+  await page.getByLabel("Compra normalmente").selectOption("consignacao");
   await page.getByLabel("Paga quantos dias depois do acerto").fill("15");
-  await page.getByRole("button", { name: "Cadastrar ponto" }).click();
+  await page.getByRole("button", { name: "Cadastrar cliente" }).click();
   await expect(page.getByRole("heading", { name: "Livraria Shalom" })).toBeVisible();
 
-  const ship = page.locator("section", { has: page.getByRole("heading", { name: "Remessa (levar pacotes)" }) });
-  await ship.getByLabel("Sai de").selectOption({ label: "Unidade principal" });
-  await ship.getByLabel("PACOTE-ORIGEM · Pacote surpresa · Coleção Origem", { exact: true }).fill("30");
-  await ship.getByRole("button", { name: "Registrar remessa" }).click();
-  await expect(page.locator(".toast-tx").last()).toContainText("Remessa registrada");
+  if (SHOTS) {
+    await page.goto("/app/pedidos/novo");
+    for (const [i, m] of (["Venda", "Faturada", "Consignação", "Cortesia"] as const).entries()) {
+      await page.locator(".modality-card").filter({ has: page.locator("b", { hasText: new RegExp(`^${m}$`) }) }).click();
+      if (m !== "Venda") {
+        await page.getByRole("combobox", { name: "Buscar cliente" }).fill("Shalom");
+        await page.getByRole("listbox").getByRole("option").first().click();
+      }
+      await page.getByLabel("Item 1").selectOption({ label: "KIT-1 · 1 Blind Box" });
+      await page.getByLabel("Quantidade 1").fill(m === "Cortesia" ? "2" : "30");
+      await page.screenshot({ path: `${SHOTS}/3${i}-novo-pedido-${m.toLowerCase()}.png`, fullPage: true });
+    }
+    await page.goto("/app/configuracoes/precos");
+    await page.screenshot({ path: `${SHOTS}/34-tabelas-de-preco.png`, fullPage: true });
+    await page.goto("/app/clientes");
+  }
 
-  await page.reload();
-  const acerto = page.locator("section", { has: page.getByRole("heading", { name: "Acerto / visita" }) });
+  await page.goto("/app/clientes");
+  await page.getByRole("link", { name: "Livraria Shalom" }).click();
+  await page.getByRole("link", { name: "Consignar" }).click();
+  await expect(page.locator(".modality-card.on")).toContainText("Consignação");
+  await page.getByLabel("Item 1").selectOption({ label: "KIT-1 · 1 Blind Box" });
+  await page.getByLabel("Quantidade 1").fill("30");
+  await expect(page.getByLabel("Preço por pacotinho (R$)")).toHaveValue("29,90");
+  await page.getByLabel("Sai de qual unidade").selectOption({ label: "Unidade principal" });
+  await page.getByRole("button", { name: "Criar consignação e registrar remessa" }).click();
+  await expect(page.getByRole("heading", { name: /Consignado P0000\d/ })).toContainText("Em consignação");
+
+  await page.getByRole("button", { name: "Acertar" }).click();
+  const acerto = page.locator("dialog[open]");
   await acerto.getByLabel("Sobrou de PACOTE-ORIGEM").fill("10");
   await acerto.getByLabel("Recolhido volta para / reposição sai de").selectOption({ label: "Unidade principal" });
   await acerto.getByRole("button", { name: "Registrar acerto" }).click();
   await expect(page.locator(".toast-tx").last()).toContainText("20 vendido(s), R$ 598,00 a receber");
+  if (SHOTS) { await page.reload(); await page.screenshot({ path: `${SHOTS}/35-consignado-no-pedido.png`, fullPage: true }); }
+  await page.goto("/app/pedidos?aba=atacado");
+  await expect(page.getByRole("row", { name: /Livraria Shalom/ }).first()).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/36-pedidos-atacado.png`, fullPage: true });
+  await page.goto("/app");
 
   await page.locator(".side").getByRole("link", { name: "Financeiro" }).click();
   await expect(page.getByRole("heading", { name: "Caixa projetado" })).toBeVisible();

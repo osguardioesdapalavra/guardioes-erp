@@ -15,7 +15,7 @@ import { z } from "zod";
 import { addDays } from "@/server/lib/dates";
 import type { Tx } from "@/server/db/client";
 import {
-  itemComponents, items, orderEvents, orderItems, orders, presaleLots, shippingSettings, stockReservations, units, users,
+  customers, itemComponents, items, orderEvents, orderItems, orders, presaleLots, priceTables, shippingSettings, stockReservations, units, users,
   type ShippingAddress,
 } from "@/server/db/schema";
 import { isValidCnpj, isValidCpf, normalizeCnpj, UFS } from "@/server/lib/documentos";
@@ -30,8 +30,10 @@ import { parseOrThrow } from "@/server/modules/identity/identity";
 import { sendMail } from "@/server/modules/identity/mailer";
 import { closeReservationInTx, reserveInTx } from "@/server/modules/inventory/inventory";
 import {
-  formatOrderNumber, nextStatuses, ORDER_CHANNELS, ORDER_KINDS, PAID_STATUSES, STATUS_LABEL, type OrderStatus,
+  formatOrderNumber, nextStatuses, ORDER_CHANNELS, ORDER_KINDS, PAID_STATUSES, STATUS_LABEL, statusLabel,
+  type ChannelFilter, type OrderModality, type OrderStatus,
 } from "./format";
+import { ensurePriceTablesTx, tierPrice } from "./pricing";
 
 const REF_TYPE = "pedido";
 const DISCOUNT_FREE_PERCENT = 10n;   // até 10% do subtotal sem permissão especial
@@ -99,6 +101,11 @@ const dayField = z.string().trim().nullish().transform((v) => (v ? v : null))
 
 export const orderSchema = customerSchema.extend({
   kind: z.enum(ORDER_KINDS),
+  // consignação tem fluxo próprio (consignment.ts); aqui: venda paga, faturada (a prazo) e cortesia
+  modality: z.enum(["venda", "faturada", "cortesia"]).default("venda"),
+  customerId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
+  priceTableId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
+  courtesyReason: optText(300),
   channel: z.enum(ORDER_CHANNELS).default("manual"),
   lotId: z.uuid().nullish().transform((v) => v ?? null),
   unitId: z.uuid("Escolha de qual unidade o pedido sai."),
@@ -120,7 +127,7 @@ export const orderSchema = customerSchema.extend({
 });
 export type OrderInput = z.input<typeof orderSchema>;
 
-export const orderUpdateSchema = orderSchema.omit({ kind: true, channel: true, lotId: true, externalRef: true, soldOn: true, payment: true, alreadyDelivered: true, paymentDueOn: true, takeStock: true });
+export const orderUpdateSchema = orderSchema.omit({ kind: true, modality: true, courtesyReason: true, channel: true, lotId: true, externalRef: true, soldOn: true, payment: true, alreadyDelivered: true, paymentDueOn: true, takeStock: true });
 export type OrderUpdateInput = z.input<typeof orderUpdateSchema>;
 
 // ---------------------------------------------------------------- apoio
@@ -167,26 +174,65 @@ export async function nextNumber(tx: Tx, orgId: string) {
   return r.value;
 }
 
-async function priceLines(tx: Tx, lines: { itemId: string; qty: number; unitPrice?: Cents | null }[]) {
+/** Quantos pacotinhos cada item vendável vale (kit de 3 = 3). Conta os produtos com estoque depois de abrir os kits. */
+export async function packsOf(tx: Tx, itemIds: string[]) {
+  const out = new Map<string, number>();
+  for (const id of [...new Set(itemIds)]) {
+    const needs = await expandToStock(tx, [{ itemId: id, qty: 1 }]);
+    const kinds = needs.length ? await tx.select({ id: items.id, kind: items.kind }).from(items).where(inArray(items.id, needs.map((n) => n.itemId))) : [];
+    out.set(id, Math.round(needs.filter((n) => kinds.find((k) => k.id === n.itemId)?.kind === "produto").reduce((a, n) => a + Number(n.qty), 0)));
+  }
+  return out;
+}
+
+type PriceTable = typeof priceTables.$inferSelect;
+
+/**
+ * Preço das linhas. Referência de cada linha: a faixa da tabela de preço (por pacotinho × pacotinhos do item) quando a
+ * tabela é por faixas e o pedido alcança uma faixa; senão o catálogo. Preço digitado na linha vale (marketplace, negociação);
+ * o que ficar abaixo da referência conta como desconto. Cortesia: tudo a R$ 0.
+ */
+async function priceLines(tx: Tx, lines: { itemId: string; qty: number; unitPrice?: Cents | null }[],
+  opts: { table?: PriceTable | null; courtesy?: boolean } = {}) {
   const rows = await tx.select().from(items).where(inArray(items.id, lines.map((l) => l.itemId)));
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const packs = opts.table?.mode === "faixas" ? await packsOf(tx, lines.map((l) => l.itemId)) : new Map<string, number>();
+  const totalPacks = lines.reduce((a, l) => a + (packs.get(l.itemId) ?? 0) * l.qty, 0);
+  const perPack = opts.table?.mode === "faixas" ? tierPrice(opts.table.tiers, totalPacks) : null;
   let subtotal = 0n, belowCatalog = 0n;
   const priced = lines.map((l) => {
     const it = byId.get(l.itemId);
     if (!it) throw new DomainError("not_found", "Item do pedido não encontrado.");
     if (it.archivedAt) throw new DomainError("invalid_state", `${it.sku} está arquivado.`);
     if (!it.sellable) throw new DomainError("invalid_state", `${it.sku} não está marcado como vendável.`);
-    if (it.price === null && (l.unitPrice === null || l.unitPrice === undefined)) {
+    const tablePrice = perPack !== null && (packs.get(l.itemId) ?? 0) > 0 ? perPack * BigInt(packs.get(l.itemId)!) : null;
+    const reference = tablePrice ?? (it.price === null ? null : parseMoney(it.price));
+    if (reference === null && (l.unitPrice === null || l.unitPrice === undefined) && !opts.courtesy) {
       throw new DomainError("invalid_state", `${it.sku} está sem preço no catálogo: informe o preço na linha.`);
     }
-    const catalog = it.price === null ? null : parseMoney(it.price);
-    const unit = l.unitPrice ?? catalog!;
-    if (catalog !== null && unit < catalog) belowCatalog += (catalog - unit) * BigInt(l.qty);
+    const unit = opts.courtesy ? 0n : l.unitPrice ?? reference!;
+    if (!opts.courtesy && reference !== null && unit < reference) belowCatalog += (reference - unit) * BigInt(l.qty);
     const total = unit * BigInt(l.qty);
     subtotal += total;
     return { itemId: l.itemId, description: `${it.sku} · ${it.name}`, qty: l.qty, unitPrice: toDecimalString(unit), total: toDecimalString(total) };
   });
-  return { priced, subtotal, belowCatalog };
+  const tableInfo = opts.table ? { id: opts.table.id, tabela: opts.table.name, pacotinhos: totalPacks, precoPacotinho: perPack === null ? null : toDecimalString(perPack) } : null;
+  return { priced, subtotal, belowCatalog, tableInfo };
+}
+
+/** Tabela do pedido: a escolhida, senão a do cliente, senão a padrão (Varejo). */
+async function tableFor(tx: Tx, orgId: string, priceTableId: string | null, customerId: string | null) {
+  const all = await ensurePriceTablesTx(tx, orgId);
+  let id = priceTableId;
+  if (!id && customerId) id = (await tx.select({ t: customers.priceTableId }).from(customers).where(eq(customers.id, customerId)))[0]?.t ?? null;
+  return all.find((t) => t.id === id) ?? all.find((t) => t.isDefault) ?? null;
+}
+
+async function checkCustomer(tx: Tx, customerId: string | null) {
+  if (!customerId) return;
+  const [c] = await tx.select({ id: customers.id, archivedAt: customers.archivedAt }).from(customers).where(eq(customers.id, customerId)).limit(1);
+  if (!c) throw new DomainError("not_found", "Cliente não encontrado.");
+  if (c.archivedAt) throw new DomainError("invalid_state", "Cliente arquivado.");
 }
 
 function checkDiscount(ctx: TenantCtx, subtotal: Cents, discount: Cents, belowCatalog = 0n) {
@@ -286,20 +332,35 @@ export async function createOrder(actor: Actor, input: OrderInput) {
   if (d.kind === "pre_venda" && !d.lotId) throw new DomainError("validation", "Pré-venda precisa de um lote.", { lotId: "Escolha o lote." });
   if (d.kind === "pronta_entrega" && d.lotId) throw new DomainError("validation", "Pronta entrega não usa lote.");
   if (d.alreadyDelivered && d.kind !== "pronta_entrega") throw new DomainError("validation", "\"Já entregue\" vale para venda de pronta entrega.");
-  if (d.alreadyDelivered && !d.payment && !d.paymentDueOn) {
+  if (d.modality !== "venda" && d.kind !== "pronta_entrega") throw new DomainError("validation", "Faturada e cortesia são de pronta entrega.");
+  if (d.modality === "faturada") {
+    if (d.payment) throw new DomainError("validation", "Faturada é paga depois. Já foi pago? Escolha Venda.");
+    if (!d.paymentDueOn) throw new DomainError("validation", "Faturada: informe o vencimento.", { paymentDueOn: "Informe o vencimento." });
+  }
+  if (d.modality === "cortesia") {
+    if (d.payment) throw new DomainError("validation", "Cortesia não tem pagamento.");
+    if (!d.courtesyReason || d.courtesyReason.length < 3) {
+      throw new DomainError("validation", "Diga o motivo da cortesia (brinde, doação, permuta…).", { courtesyReason: "Informe o motivo." });
+    }
+  }
+  if (d.modality === "venda" && d.alreadyDelivered && !d.payment && !d.paymentDueOn) {
     throw new DomainError("validation", "Entregue sem pagamento: informe quando o cliente vai pagar.", { paymentDueOn: "Informe o vencimento." });
   }
   return runAs(actor, "sales.manage", async (tx, ctx) => {
     await loadUnit(tx, d.unitId);
+    await checkCustomer(tx, d.customerId);
+    if (d.modality === "cortesia" && !can(ctx, "sales.discount")) throw new DomainError("forbidden", "Cortesia precisa de quem pode conceder descontos.");
     if (d.lotId) {
       const [lot] = await tx.select().from(presaleLots).where(eq(presaleLots.id, d.lotId)).limit(1);
       if (!lot) throw new DomainError("not_found", "Lote de pré-venda não encontrado.");
       assertLotOpen(lot, ctx.timezone);
       if (await paidCount(tx, lot.id) >= lot.capacity) throw new DomainError("invalid_state", `O lote "${lot.name}" está esgotado.`);
     }
-    const { priced, subtotal, belowCatalog } = await priceLines(tx, d.lines);
-    checkDiscount(ctx, subtotal, d.discount, belowCatalog);
-    const total = subtotal - d.discount + d.shipping;
+    const table = d.modality === "cortesia" ? null : await tableFor(tx, ctx.orgId, d.priceTableId, d.customerId);
+    const { priced, subtotal, belowCatalog, tableInfo } = await priceLines(tx, d.lines, { table, courtesy: d.modality === "cortesia" });
+    const discount = d.modality === "cortesia" ? 0n : d.discount;
+    checkDiscount(ctx, subtotal, discount, belowCatalog);
+    const total = subtotal - discount + d.shipping;
     const today = todayIn(ctx.timezone);
     for (const [day, field] of [[d.soldOn, "soldOn"], [d.payment?.paidOn ?? null, "paidOn"]] as const) {
       if (day && day > today) throw new DomainError("validation", "A data não pode ser no futuro.", { [field]: "Data no futuro." });
@@ -309,11 +370,16 @@ export async function createOrder(actor: Actor, input: OrderInput) {
     try {
       [order] = await tx.transaction(async (sp) => sp.insert(orders).values({
         orgId: ctx.orgId, number, kind: d.kind, channel: d.channel, lotId: d.lotId, unitId: d.unitId,
+        modality: d.modality, customerId: d.customerId,
+        priceDetail: { origem: "erp", modalidade: d.modality, ...(tableInfo ? { tabelaPreco: tableInfo } : {}),
+          ...(d.modality === "cortesia" ? { cortesia: d.courtesyReason } : {}) },
         customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
         customerDoc: d.customerDoc, shippingAddress: d.shippingAddress,
-        subtotal: toDecimalString(subtotal), discount: toDecimalString(d.discount), shipping: toDecimalString(d.shipping),
+        subtotal: toDecimalString(subtotal), discount: toDecimalString(discount), shipping: toDecimalString(d.shipping),
         total: toDecimalString(total), externalRef: d.externalRef, createdBy: ctx.userId,
-        notes: d.alreadyDelivered && !d.takeStock ? [d.notes, "Entregue antes do controle de estoque: o estoque não foi baixado."].filter(Boolean).join(" ") : d.notes,
+        paymentDueOn: d.modality === "faturada" ? d.paymentDueOn : null,
+        notes: [d.modality === "cortesia" ? `Cortesia: ${d.courtesyReason}` : null, d.notes,
+          d.alreadyDelivered && !d.takeStock ? "Entregue antes do controle de estoque: o estoque não foi baixado." : null].filter(Boolean).join(" ") || null,
         ...(d.soldOn && d.soldOn !== today ? { createdAt: localNoon(d.soldOn, ctx.timezone) } : {}),
       }).returning());
     } catch (e) { fromPg(e, `Já existe pedido com a referência ${d.externalRef} neste canal.`); }
@@ -325,7 +391,16 @@ export async function createOrder(actor: Actor, input: OrderInput) {
     await logEvent(tx, ctx, order.id, null, "aberto", d.alreadyDelivered ? (d.takeStock ? "Entregue na hora: estoque baixado." : "Venda anterior ao controle de estoque.")
       : d.kind === "pronta_entrega" ? "Estoque reservado." : null);
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.created", entityType: "order", entityId: order.id,
-      data: { number, kind: d.kind, total: toDecimalString(total), soldOn: d.soldOn }, ip: actor.ip });
+      data: { number, kind: d.kind, modality: d.modality, total: toDecimalString(total), soldOn: d.soldOn }, ip: actor.ip });
+    if (d.modality !== "venda") {   // faturada e cortesia: confirmadas na hora, seguem para separação e envio sem pagamento
+      const when = d.soldOn && d.soldOn !== today ? localNoon(d.soldOn, ctx.timezone) : new Date();
+      const done = d.alreadyDelivered;
+      const [o2] = await tx.update(orders).set({ status: done ? "entregue" : "pago", ...(done ? { shippedAt: when, deliveredAt: when } : {}) })
+        .where(eq(orders.id, order.id)).returning();
+      const msg = d.modality === "faturada" ? `Faturada: vence em ${d.paymentDueOn!.split("-").reverse().join("/")}.` : `Cortesia: ${d.courtesyReason}.`;
+      await logEvent(tx, ctx, order.id, "aberto", done ? "entregue" : "pago", done ? `${msg} Entregue na hora.` : msg);
+      return o2;
+    }
     if (d.alreadyDelivered && !d.payment) {   // entregue, paga depois: vira a receber no financeiro
       const when = d.soldOn && d.soldOn !== today ? localNoon(d.soldOn, ctx.timezone) : new Date();
       const [done] = await tx.update(orders).set({ status: "entregue", shippedAt: when, deliveredAt: when, paymentDueOn: d.paymentDueOn })
@@ -358,14 +433,16 @@ export async function updateOrder(actor: Actor, orderId: string, input: OrderUpd
     const o = await lockOrder(tx, orderId);
     if (o.status !== "aberto") throw new DomainError("invalid_state", "Só dá para editar pedido aguardando pagamento.");
     await loadUnit(tx, d.unitId);
-    const { priced, subtotal, belowCatalog } = await priceLines(tx, d.lines);
+    await checkCustomer(tx, d.customerId);
+    const table = await tableFor(tx, ctx.orgId, d.priceTableId, d.customerId ?? o.customerId);
+    const { priced, subtotal, belowCatalog } = await priceLines(tx, d.lines, { table });
     checkDiscount(ctx, subtotal, d.discount, belowCatalog);
     const total = subtotal - d.discount + d.shipping;
     if (o.kind === "pronta_entrega") await releaseAll(tx, ctx, o.id);
     await tx.delete(orderItems).where(eq(orderItems.orderId, o.id));
     await tx.insert(orderItems).values(priced.map((p) => ({ ...p, orgId: ctx.orgId, orderId: o.id })));
     const [order] = await tx.update(orders).set({
-      unitId: d.unitId, customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
+      unitId: d.unitId, customerId: d.customerId ?? o.customerId, customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
       customerDoc: d.customerDoc, shippingAddress: d.shippingAddress, notes: d.notes,
       subtotal: toDecimalString(subtotal), discount: toDecimalString(d.discount), shipping: toDecimalString(d.shipping),
       total: toDecimalString(total),
@@ -436,8 +513,8 @@ export async function advanceOrder(actor: Actor, orderId: string, to: OrderStatu
     assertAny(ctx, perms);
     const o = await lockOrder(tx, orderId);
     const from = o.status as OrderStatus;
-    if (!nextStatuses(from, o.kind).includes(to)) {
-      throw new DomainError("invalid_state", `Não dá para ir de "${STATUS_LABEL[from]}" para "${STATUS_LABEL[to]}".`);
+    if (!nextStatuses(from, o.kind, o.modality).includes(to)) {
+      throw new DomainError("invalid_state", `Não dá para ir de "${statusLabel(from, o.modality)}" para "${STATUS_LABEL[to]}".`);
     }
     const patch: Partial<typeof orders.$inferInsert> = { status: to };
     let note = opts.note?.trim() || null;
@@ -499,6 +576,7 @@ export async function cancelOrder(actor: Actor, orderId: string, reason: string)
     // (venda antiga, planilha do ML). Com baixa, é devolução (ainda não existe) para o estoque voltar certo.
     const shippedWithoutStock = (from === "enviado" || from === "entregue") && !(await tx.select({ id: stockReservations.id }).from(stockReservations)
       .where(and(eq(stockReservations.refType, REF_TYPE), eq(stockReservations.refId, o.id), eq(stockReservations.status, "consumida"))).limit(1)).length;
+    if (o.modality === "consignacao") throw new DomainError("invalid_state", "Consignação se encerra no acerto: recolha o que sobrou e marque \"encerrar\".");
     if (!nextStatuses(from, o.kind).includes("cancelado") && !shippedWithoutStock) {
       throw new DomainError("invalid_state", from === "enviado" || from === "entregue"
         ? "Este pedido já baixou estoque no envio. Para desfazer, registre uma devolução (em breve) ou ajuste o estoque e me avise."
@@ -528,12 +606,18 @@ export async function getOrder(actor: Actor, orderId: string) {
       .where(and(eq(stockReservations.refType, REF_TYPE), eq(stockReservations.refId, orderId))).orderBy(asc(items.sku));
     const [unit] = await tx.select({ id: units.id, name: units.name }).from(units).where(eq(units.id, order.unitId));
     const lot = order.lotId ? (await tx.select().from(presaleLots).where(eq(presaleLots.id, order.lotId)))[0] : null;
-    return { order, lines, events, reservations, unit, lot };
+    const [customer] = order.customerId ? await tx.select().from(customers).where(eq(customers.id, order.customerId)) : [];
+    const [parent] = order.parentOrderId ? await tx.select({ id: orders.id, number: orders.number }).from(orders).where(eq(orders.id, order.parentOrderId)) : [];
+    return { order, lines, events, reservations, unit, lot, customer: customer ?? null, parent: parent ?? null };
   });
 }
 
 export type OrderFilter = {
   status?: OrderStatus; kind?: "pre_venda" | "pronta_entrega";
+  modality?: OrderModality;
+  channel?: ChannelFilter;
+  view?: "varejo" | "atacado";          // abas da lista: varejo = venda e cortesia; atacado e PDV = faturada e consignação
+  customerId?: string;
   lotId?: string;                       // uuid do lote ou "sem" (pedidos fora de lote)
   q?: string;
   from?: string; to?: string;           // AAAA-MM-DD, inclusive, no fuso da empresa
@@ -563,6 +647,13 @@ function orderWhere(f: OrderFilter, tz: string) {
     if (to) where.push(sql`${col} < (${addDays(to, 1)}::date)::timestamp at time zone ${tz}`);
   }
   if (f.kind) where.push(eq(orders.kind, f.kind));
+  if (f.modality) where.push(eq(orders.modality, f.modality));
+  if (f.view === "varejo") where.push(inArray(orders.modality, ["venda", "cortesia"]), sql`${orders.channel} not in ('revenda','ponto_venda')`);
+  if (f.view === "atacado") where.push(sql`(${orders.modality} in ('faturada','consignacao') or ${orders.channel} in ('revenda','ponto_venda'))`);
+  if (f.channel === "site_embaixador") where.push(eq(orders.channel, "site"), sql`${orders.partnerId} is not null`);
+  else if (f.channel === "site") where.push(eq(orders.channel, "site"), isNull(orders.partnerId));
+  else if (f.channel) where.push(eq(orders.channel, f.channel));
+  if (f.customerId) where.push(eq(orders.customerId, f.customerId));
   if (f.lotId === "sem") where.push(isNull(orders.lotId));
   else if (f.lotId) where.push(eq(orders.lotId, f.lotId));
   const q = f.q?.trim();
@@ -639,7 +730,11 @@ export async function orderFormOptions(actor: Actor) {
     const lots = await listLotsTx(tx);
     const today = todayIn(ctx.timezone);
     const openLots = lots.filter((l) => !l.closedAt && (!l.closesOn || l.closesOn >= today) && (!l.opensOn || l.opensOn <= today) && l.paid < l.capacity);
-    return { items: sellable.filter((i) => i.price !== null), units: unitRows, lots: openLots };
+    const tables = await ensurePriceTablesTx(tx, ctx.orgId);
+    const priced = sellable.filter((i) => i.price !== null);
+    const packs = await packsOf(tx, priced.map((i) => i.id));
+    return { items: priced.map((i) => ({ ...i, packs: packs.get(i.id) ?? 0 })), units: unitRows, lots: openLots,
+      tables: tables.map((t) => ({ id: t.id, name: t.name, mode: t.mode, tiers: t.tiers, isDefault: t.isDefault })) };
   });
 }
 

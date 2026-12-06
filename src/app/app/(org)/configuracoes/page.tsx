@@ -10,6 +10,8 @@ export default async function Page() {
   const cards = [
     { href: "/app/empresas", title: "Empresas e unidades", text: "CNPJ, regime e as unidades de onde sai o estoque (ateliê, depósito).", ok: can(t, "company.read") },
     { href: "/app/equipe", title: "Equipe e papéis", text: "Convidar pessoas, suspender acessos e ajustar o que cada papel pode fazer.", ok: can(t, "team.read") },
+    { href: "/app/configuracoes/precos", title: "Tabelas de preço", text: "Varejo (catálogo) e Revenda por faixas de quantidade. Edite quando negociar.", ok: can(t, "sales.read") },
+    { href: "/app/clientes", title: "Clientes", text: "Cadastro único: pessoa física, revendedores e pontos de consignado.", ok: can(t, "sales.read") },
     { href: "/app/pedidos/lotes", title: "Lotes de pré-venda", text: "Capacidade, datas e encerramento de cada lote.", ok: can(t, "sales.read") },
     { href: "/app/fornecedores", title: "Fornecedores", text: "Quem vende para você: gráfica, filamento, embalagens.", ok: can(t, "purchasing.read") },
     { href: "/app/expedicao", title: "Expedição", text: "Envelope ou caixa por pedido, e até quantos itens cabem no envelope.", ok: can(t, "sales.read") },

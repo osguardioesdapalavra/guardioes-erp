@@ -265,7 +265,8 @@ Object.assign(tables, {
 // ---------------------------------------------------------------- pedidos (0005)
 export const orderStatus = erp.enum("order_status", ["aberto", "pago", "em_producao", "pronto", "enviado", "entregue", "cancelado"]);
 export const orderKind = erp.enum("order_kind", ["pre_venda", "pronta_entrega"]);
-export const orderChannel = erp.enum("order_channel", ["site", "mercado_livre", "shopee", "tiktok", "ponto_venda", "manual", "instagram", "whatsapp", "evento", "outro"]);
+export const orderChannel = erp.enum("order_channel", ["site", "mercado_livre", "amazon", "shopee", "tiktok", "ponto_venda", "revenda", "manual", "instagram", "whatsapp", "evento", "outro"]);
+export const orderModality = erp.enum("order_modality", ["venda", "faturada", "consignacao", "cortesia"]);
 
 export const orgCounters = erp.table("org_counters", {
   orgId: uuid("org_id").notNull(),
@@ -327,6 +328,10 @@ export const orders = erp.table("orders", {
   couponCode: text("coupon_code"),
   partnerId: uuid("partner_id"),
   refundedAt: ts("refunded_at"),
+  /** 0032: modalidade, cliente do cadastro, pedido consignado de onde veio a venda do acerto */
+  modality: orderModality("modality").notNull().default("venda"),
+  customerId: uuid("customer_id"),
+  parentOrderId: uuid("parent_order_id"),
 });
 
 export const orderItems = erp.table("order_items", {
@@ -722,7 +727,9 @@ export const consignmentPoints = erp.table("consignment_points", {
 export const consignmentSettlements = erp.table("consignment_settlements", {
   id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id").notNull(),
-  pointId: uuid("point_id").notNull(),
+  pointId: uuid("point_id"),
+  /** 0032: o acerto pertence ao pedido consignado */
+  consignmentOrderId: uuid("consignment_order_id"),
   settledOn: date("settled_on").notNull(),
   orderId: uuid("order_id"),
   total: numeric("total", { precision: 14, scale: 2 }).notNull().default("0"),
@@ -988,3 +995,56 @@ export const shipments = erp.table("shipments", {
 });
 
 Object.assign(tables, { shipments });
+
+// ---------------------------------------------------------------- clientes e tabelas de preço (0032)
+export type PriceTier = { minQty: number; price: string };
+export const priceTables = erp.table("price_tables", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  name: text("name").notNull(),
+  mode: text("mode").$type<"catalogo" | "faixas">().notNull().default("faixas"),
+  tiers: jsonb("tiers").$type<PriceTier[]>().notNull().default([]),
+  isDefault: boolean("is_default").notNull().default(false),
+  notes: text("notes"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  archivedAt: ts("archived_at"),
+});
+
+export const customers = erp.table("customers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  person: text("person").$type<"pf" | "pj">().notNull().default("pf"),
+  name: text("name").notNull(),
+  tradeName: text("trade_name"),
+  doc: text("doc"),
+  ie: text("ie"),
+  ieStatus: text("ie_status").$type<"contribuinte" | "isento" | "nao_contribuinte">().notNull().default("nao_contribuinte"),
+  segment: text("segment"),
+  originChannel: text("origin_channel"),
+  contactName: text("contact_name"),
+  phone: text("phone"),
+  whatsapp: text("whatsapp"),
+  email: citext("email"),
+  cep: text("cep"),
+  street: text("street"),
+  number: text("number"),
+  complement: text("complement"),
+  district: text("district"),
+  city: text("city"),
+  uf: char("uf", { length: 2 }),
+  ibge: text("ibge"),
+  priceTableId: uuid("price_table_id"),
+  defaultModality: text("default_modality").$type<"venda" | "faturada" | "consignacao">().notNull().default("venda"),
+  paymentDays: integer("payment_days").notNull().default(0),
+  settleRule: text("settle_rule").notNull().default("mensal"),
+  consignPrice: numeric("consign_price", { precision: 14, scale: 2 }),
+  suggestedPrice: numeric("suggested_price", { precision: 14, scale: 2 }),
+  consignUnitId: uuid("consign_unit_id"),
+  notes: text("notes"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  archivedAt: ts("archived_at"),
+});
+
+Object.assign(tables, { price_tables: priceTables, customers });

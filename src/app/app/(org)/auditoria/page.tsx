@@ -15,7 +15,7 @@ const AREAS: Record<string, { label: string; types: string[] }> = {
   compras: { label: "Compras", types: ["purchase", "supplier"] },
   financeiro: { label: "Financeiro", types: ["fin_entry", "fin_account", "partner_payout"] },
   influenciadores: { label: "Embaixadores", types: ["partner", "partner_settings", "partner_payout"] },
-  consignado: { label: "Consignado", types: ["consignment_point"] },
+  clientes: { label: "Clientes e preços", types: ["customer", "price_table", "consignment_point"] },
   acesso: { label: "Equipe e acesso", types: ["session", "user", "membership", "invitation", "role", "organization", "company", "unit"] },
 };
 
@@ -43,6 +43,9 @@ const LABELS: Record<string, string> = {
   "supplier.created": "Cadastrou fornecedor", "supplier.updated": "Alterou fornecedor",
   "partner.adjustment": "Ajuste de Embaixador", "partner.ark": "Arca do Embaixador", "partner.settings": "Alterou regras dos repasses", "partner.tax": "Alterou dados fiscais do Embaixador",
   "consignment.shipped": "Enviou consignado", "consignment.settled": "Acertou consignado",
+  "consignment.created": "Criou consignado", "consignment.restocked": "Repôs consignado",
+  "customer.created": "Cadastrou cliente", "customer.updated": "Alterou cliente",
+  "price_table.created": "Criou tabela de preço", "price_table.updated": "Alterou tabela de preço",
 };
 
 const FIELD: Record<string, string> = {

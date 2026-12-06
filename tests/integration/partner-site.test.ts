@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- dublês de teste do site, com JSON livre */
 import { beforeEach, describe, expect, it } from "vitest";
 import { partnerDetail, partnersOverview } from "@/server/modules/marketing/partners";
 import { addEnvoyContent, newPanelLink, saveEnvoy, setEnvoyActive, setEnvoyContentStatus } from "@/server/modules/marketing/partner-site";

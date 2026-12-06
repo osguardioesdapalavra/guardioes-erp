@@ -2,12 +2,10 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { listItems } from "@/server/modules/catalog/catalog";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
-import { createPoint, getPoint, listPoints, settlePoint, shipToPoint, updatePoint } from "@/server/modules/consignment/consignment";
 import { cancelEntry, createEntry, financeOverview, reopenEntry, saveAccount, settleEntries } from "@/server/modules/finance/finance";
-import { listBalances, moveStock } from "@/server/modules/inventory/inventory";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { importFiscalDocs, mapPurchaseLines, postPurchase } from "@/server/modules/purchasing/purchasing";
-import { cancelOrder, createOrder, getOrder, orderFormOptions } from "@/server/modules/sales/orders";
+import { cancelOrder, createOrder, getOrder } from "@/server/modules/sales/orders";
 import { addDays, todayIn } from "@/server/lib/dates";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
@@ -129,48 +127,3 @@ describe("financeiro · a receber nasce dos pedidos", () => {
   });
 });
 
-describe("consignado · remessa, acerto e a receber", () => {
-  it("leva 30, vende 22, recolhe 2 e repõe 10; gera pedido entregue e a receber em 30 dias", async () => {
-    const { actor, unit, id } = await setup();
-    const pac = id("PACOTE-ORIGEM");
-    await moveStock(actor, { itemId: pac, unitId: unit, kind: "entrada", qty: 50, reason: "teste" });
-    const p = await createPoint(actor, { name: "Livraria Shalom", unitPrice: "29,90", paymentDays: 30, settleRule: "mensal", city: "Joinville", uf: "sc" });
-    // a unidade do ponto não aparece para pedido comum
-    expect((await orderFormOptions(actor)).units.map((u) => u.id)).not.toContain(p.unitId);
-
-    await shipToPoint(actor, p.id, { fromUnitId: unit, lines: [{ itemId: pac, qty: 30 }] });
-    await expect(shipToPoint(actor, p.id, { fromUnitId: unit, lines: [{ itemId: pac, qty: 999 }] })).rejects.toBeTruthy();
-    const bal = async (u: string) => Number((await listBalances(actor)).find((b) => b.itemId === pac && b.unitId === u)?.onHand ?? 0);
-    expect([await bal(unit), await bal(p.unitId)]).toEqual([20, 30]);
-
-    await expect(settlePoint(actor, p.id, { settledOn: "2026-11-01", homeUnitId: unit, lines: [{ itemId: pac, counted: 31 }] }))
-      .rejects.toMatchObject({ code: "validation" });
-    const r = await settlePoint(actor, p.id, { settledOn: "2026-11-01", homeUnitId: unit,
-      lines: [{ itemId: pac, counted: 8, returned: 2, restock: 10 }] });
-    expect(r).toMatchObject({ sold: 22, total: 65780n });
-    expect([await bal(unit), await bal(p.unitId)]).toEqual([12, 16]);   // 20 + 2 − 10 · 8 − 2 + 10
-
-    const { order, events } = await getOrder(actor, r.orderId!);
-    expect(order).toMatchObject({ channel: "ponto_venda", status: "entregue", total: "657.80", paymentDueOn: "2026-12-01", paidAt: null });
-    expect(events.map((e) => e.e.toStatus)).toEqual(["aberto", "entregue"]);
-    const f = await financeOverview(actor);
-    expect(f.entries.find((x) => x.e.orderId === r.orderId)!.e).toMatchObject({ category: "Vendas consignado", amount: "657.80", dueOn: "2026-12-01" });
-
-    const [row] = await listPoints(actor);
-    expect(row).toMatchObject({ qty: 16, open: 65780n });
-    const d = await getPoint(actor, p.id);
-    expect(d.history[0].lines[0].l).toMatchObject({ beforeQty: "30.000", countedQty: "8.000", soldQty: "22.000", returnedQty: "2.000", restockQty: "10.000" });
-
-    // novo preço vale para o próximo acerto; acerto pago na hora já entra liquidado
-    await updatePoint(actor, p.id, { name: "Livraria Shalom", unitPrice: "27,90", paymentDays: 30 });
-    const r2 = await settlePoint(actor, p.id, { settledOn: today, homeUnitId: unit, lines: [{ itemId: pac, counted: 15 }],
-      paidNow: { paymentMethod: "pix" } });
-    expect(r2).toMatchObject({ sold: 1, total: 2790n });
-    const liq = await financeOverview(actor, { view: "liquidados" });
-    expect(liq.entries.find((x) => x.e.orderId === r2.orderId)!.e.status).toBe("liquidado");
-
-    // visita sem venda não gera pedido
-    const r3 = await settlePoint(actor, p.id, { settledOn: today, homeUnitId: unit, lines: [{ itemId: pac, counted: 15 }] });
-    expect(r3).toMatchObject({ sold: 0, orderId: null });
-  });
-});

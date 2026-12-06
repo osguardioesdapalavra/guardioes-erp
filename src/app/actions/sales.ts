@@ -8,6 +8,7 @@ import {
 import type { OrderStatus } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
+import { createConsignmentAction } from "./consignment";
 
 const actorOf = async () => {
   const t = await requireTenant();
@@ -23,7 +24,10 @@ function lines(f: FormData) {
 
 function orderFields(f: FormData): OrderInput {
   return {
-    kind: str(f, "kind") as OrderInput["kind"], channel: (str(f, "channel") || "manual") as OrderInput["channel"],
+    kind: str(f, "kind") as OrderInput["kind"],
+    modality: (str(f, "modality") || "venda") as OrderInput["modality"],
+    customerId: str(f, "customerId"), priceTableId: str(f, "priceTableId"), courtesyReason: str(f, "courtesyReason"),
+    channel: (str(f, "channel") || "manual") as OrderInput["channel"],
     lotId: str(f, "kind") === "pre_venda" ? str(f, "lotId") || null : null, unitId: str(f, "unitId"),
     customerName: str(f, "customerName"), customerEmail: str(f, "customerEmail"), customerPhone: str(f, "customerPhone"),
     customerDoc: str(f, "customerDoc"),
@@ -38,11 +42,12 @@ function orderFields(f: FormData): OrderInput {
       ? { paymentMethod: str(f, "paymentMethod"), paidOn: str(f, "paidOn"), paymentRef: str(f, "paymentRef") } : null,
     alreadyDelivered: f.get("alreadyDelivered") === "on",
     takeStock: f.get("alreadyDelivered") === "on" && f.get("oldSale") !== "on",
-    paymentDueOn: f.get("paid") === "on" ? "" : str(f, "paymentDueOn"),
+    paymentDueOn: f.get("paid") === "on" && str(f, "modality") !== "faturada" ? "" : str(f, "paymentDueOn"),
   };
 }
 
-export async function createOrderAction(_: FormState, f: FormData): Promise<FormState> {
+export async function createOrderAction(state: FormState, f: FormData): Promise<FormState> {
+  if (str(f, "modality") === "consignacao") return createConsignmentAction(state, f);
   let id: string;
   try { id = (await createOrder(await actorOf(), orderFields(f)))!.id; } catch (e) { return toFormState(e); }
   redirect(`/app/pedidos/${id}`);

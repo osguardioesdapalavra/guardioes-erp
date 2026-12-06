@@ -2,47 +2,58 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { createPoint, settlePoint, shipToPoint, updatePoint } from "@/server/modules/consignment/consignment";
+import { createConsignment, restockConsignment, settleConsignment } from "@/server/modules/consignment/consignment";
+import { createCustomer } from "@/server/modules/customers/customers";
 import { formatBRL } from "@/server/lib/money";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
 
 const actorOf = async () => { const t = await requireTenant(); return { userId: t.userId, orgId: t.orgId, ip: t.ip }; };
 
-const pointFields = (f: FormData) => ({
-  name: str(f, "name"), contactName: str(f, "contactName"), phone: str(f, "phone"), email: str(f, "email"), doc: str(f, "doc"),
-  city: str(f, "city"), uf: str(f, "uf"), cep: str(f, "cep"), street: str(f, "street"), number: str(f, "number"), complement: str(f, "complement"),
-  district: str(f, "district"), unitPrice: str(f, "unitPrice"), suggestedPrice: str(f, "suggestedPrice"),
-  settleRule: str(f, "settleRule") as "mensal", paymentDays: str(f, "paymentDays") || "0", notes: str(f, "notes"),
-});
-
-export async function createPointAction(_: FormState, f: FormData): Promise<FormState> {
-  let id: string;
-  try { id = (await createPoint(await actorOf(), pointFields(f) as never)).id; }
-  catch (e) { return toFormState(e); }
-  revalidatePath("/app/consignado");
-  redirect(`/app/consignado/${id}`);
-}
-
-export async function updatePointAction(_: FormState, f: FormData): Promise<FormState> {
-  try {
-    const id = str(f, "id");
-    await updatePoint(await actorOf(), id, pointFields(f) as never);
-    revalidatePath(`/app/consignado/${id}`); revalidatePath("/app/consignado");
-    return { ok: true, message: "Ponto atualizado. O novo preço vale para os próximos acertos.", at: Date.now() };
-  } catch (e) { return toFormState(e); }
-}
-
-/** Linhas vêm como qty_<itemId>, counted_<itemId>… — só os itens com algum número. */
+/** Linhas do formulário de pedido: listas paralelas lineItem[] e lineQty[]. */
+const orderLines = (f: FormData) => {
+  const ids = f.getAll("lineItem").map(String), qtys = f.getAll("lineQty").map(String);
+  return ids.map((itemId, i) => ({ itemId, qty: Number(qtys[i] || "0") })).filter((l) => l.itemId && l.qty > 0);
+};
+/** Linhas da tela do consignado: qty_<itemId>, counted_<itemId>… */
 const linesOf = (f: FormData, prefix: string) => [...f.keys()].filter((k) => k.startsWith(`${prefix}_`)).map((k) => k.slice(prefix.length + 1));
 
-export async function shipAction(_: FormState, f: FormData): Promise<FormState> {
+const touch = (id?: string) => {
+  if (id) revalidatePath(`/app/pedidos/${id}`);
+  for (const p of ["/app/pedidos", "/app/clientes", "/app/estoque", "/app/financeiro", "/app"]) revalidatePath(p);
+};
+
+export async function createConsignmentAction(_: FormState, f: FormData): Promise<FormState> {
+  let id: string;
+  try {
+    const actor = await actorOf();
+    let customerId = str(f, "customerId");
+    if (!customerId) {   // cliente novo digitado no pedido: cadastra antes (consignação precisa do cadastro)
+      const doc = str(f, "customerDoc").replace(/[^0-9A-Za-z]/g, "");
+      customerId = (await createCustomer(actor, {
+        person: doc.length === 14 ? "pj" : "pf", name: str(f, "customerName"), doc, email: str(f, "customerEmail"), phone: str(f, "customerPhone"),
+        cep: str(f, "cep"), street: str(f, "logradouro"), number: str(f, "numero"), complement: str(f, "complemento"), district: str(f, "bairro"),
+        city: str(f, "cidade"), uf: str(f, "uf"), segment: "Ponto de venda", defaultModality: "consignacao",
+      })).id;
+    }
+    id = (await createConsignment(actor, {
+      customerId, fromUnitId: str(f, "unitId"), lines: orderLines(f), packPrice: str(f, "packPrice"),
+      suggestedPrice: str(f, "suggestedPrice"), paymentDays: str(f, "paymentDays") || "0", settleRule: (str(f, "settleRule") || "mensal") as "mensal",
+      soldOn: str(f, "soldOn"), notes: str(f, "notes"),
+    } as never)).id;
+  } catch (e) { return toFormState(e); }
+  touch();
+  redirect(`/app/pedidos/${id}`);
+}
+
+export async function restockAction(_: FormState, f: FormData): Promise<FormState> {
   try {
     const id = str(f, "id");
-    const lines = linesOf(f, "qty").map((itemId) => ({ itemId, qty: str(f, `qty_${itemId}`) || "0" }));
-    await shipToPoint(await actorOf(), id, { fromUnitId: str(f, "fromUnitId"), lines: lines as never, note: str(f, "note") });
-    revalidatePath(`/app/consignado/${id}`); revalidatePath("/app/consignado"); revalidatePath("/app/estoque");
-    return { ok: true, message: "Remessa registrada: o estoque passou para o ponto.", at: Date.now() };
+    const lines = linesOf(f, "qty").map((itemId) => ({ itemId, qty: str(f, `qty_${itemId}`) || "0" })).filter((l) => Number(l.qty) > 0);
+    if (!lines.length) return { error: "Informe quantos pacotinhos vão.", at: Date.now() };
+    await restockConsignment(await actorOf(), id, { fromUnitId: str(f, "fromUnitId"), lines: lines as never, note: str(f, "note") });
+    touch(id);
+    return { ok: true, message: "Reposição registrada: o estoque passou para o cliente.", at: Date.now() };
   } catch (e) { return toFormState(e); }
 }
 
@@ -54,13 +65,13 @@ export async function settleAction(_: FormState, f: FormData): Promise<FormState
     }));
     if (lines.some((l) => l.counted.trim() === "")) return { error: "Preencha quanto sobrou de cada item (0 se acabou).", at: Date.now() };
     const paid = str(f, "paidNow") === "on";
-    const r = await settlePoint(await actorOf(), id, {
+    const r = await settleConsignment(await actorOf(), id, {
       settledOn: str(f, "settledOn"), homeUnitId: str(f, "homeUnitId"), lines: lines as never, notes: str(f, "notes"),
-      paidNow: paid ? { paymentMethod: str(f, "paymentMethod") || "pix" } : null,
+      paidNow: paid ? { paymentMethod: str(f, "paymentMethod") || "pix" } : null, close: str(f, "close") === "on",
     });
-    revalidatePath(`/app/consignado/${id}`); revalidatePath("/app/consignado"); revalidatePath("/app/financeiro"); revalidatePath("/app/pedidos"); revalidatePath("/app");
-    return { ok: true, at: Date.now(), message: r.sold
-      ? `Acerto feito: ${r.sold} vendido(s), ${formatBRL(r.total)}${paid ? " recebido" : " a receber"}. O pedido foi gerado.`
-      : "Acerto registrado: nada vendido desde a última visita." };
+    touch(id);
+    const parts = [r.sold ? `${r.sold} vendido(s), ${formatBRL(r.total)}${paid ? " recebido" : " a receber"}` : "nada vendido desde a última visita",
+      r.closed ? "consignação encerrada" : `${r.left} ficam no cliente`];
+    return { ok: true, at: Date.now(), message: `Acerto feito: ${parts.join("; ")}.` };
   } catch (e) { return toFormState(e); }
 }

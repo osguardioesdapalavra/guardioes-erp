@@ -10,7 +10,8 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { formatQty } from "@/server/lib/qty";
 import { getOrder } from "@/server/modules/sales/orders";
 import {
-  CHANNEL_LABEL, formatOrderNumber, KIND_LABEL, nextStatuses, STATUS_LABEL, STATUS_TONE, PAYMENT_METHODS, } from "@/server/modules/sales/format";
+  channelLabel, formatOrderNumber, KIND_LABEL, MODALITY_LABEL, nextStatuses, statusLabel, STATUS_TONE, PAYMENT_METHODS, } from "@/server/modules/sales/format";
+import { ConsignmentPanel } from "./consignment-panel";
 import { requireTenant } from "@/server/web/session";
 import { LabelDialog } from "../../envios/labels";
 
@@ -32,7 +33,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const d = await getOrder(t, id).catch((e) => { if (isDomainError(e) && e.code === "not_found") notFound(); throw e; });
   const o = d.order;
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: t.timezone });
-  const next = nextStatuses(o.status, o.kind);
+  const next = nextStatuses(o.status, o.kind, o.modality);
   // venda já entregue que não baixou estoque (antiga, planilha do ML): dá para cancelar o lançamento e lançar de novo
   const stockless = (o.status === "enviado" || o.status === "entregue") && !d.reservations.some((x) => x.r.status === "consumida");
   const canCancel = next.includes("cancelado") || stockless;
@@ -53,15 +54,16 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <div className="crumbs"><Link href="/app/pedidos">Pedidos</Link> / {formatOrderNumber(o.number)}</div>
       <div className="page-head">
         <div>
-          <h1>Pedido {formatOrderNumber(o.number)} <span className={`badge ${STATUS_TONE[o.status]}`}>{STATUS_LABEL[o.status]}</span></h1>
-          <p>{KIND_LABEL[o.kind]}{d.lot && <> · {d.lot.name}</>} · {CHANNEL_LABEL[o.channel]}{o.externalRef && <> · {o.externalRef}</>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
+          <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <span className={`badge ${STATUS_TONE[o.status]}`}>{statusLabel(o.status, o.modality)}</span></h1>
+          <p>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{d.lot && <> · {d.lot.name}</>} · {channelLabel(o)}
+            {d.parent && <> · acerto do <Link href={`/app/pedidos/${d.parent.id}`}>consignado {formatOrderNumber(d.parent.number)}</Link></>}{o.externalRef && <> · {o.externalRef}</>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
         </div>
         {o.status === "aberto" && can(t, "sales.manage") && <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link>}
       </div>
 
       <div className="grid grid-2">
         <section className="card">
-          <div className="card-head"><h2>Itens</h2></div>
+          <div className="card-head"><h2>{o.modality === "consignacao" ? "Levado ao cliente (total)" : "Itens"}</h2></div>
           <div className="table-wrap"><table>
             <thead><tr><th>Item</th><th>Qtd</th><th>Preço</th><th>Total</th></tr></thead>
             <tbody>{d.lines.map(({ line: l }) => (
@@ -71,9 +73,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               <tr><td colSpan={3}>Subtotal</td><td className="money">{formatBRL(parseMoney(o.subtotal))}</td></tr>
               {Number(o.discount) > 0 && <tr><td colSpan={3}>Desconto</td><td className="money">− {formatBRL(parseMoney(o.discount))}</td></tr>}
               {Number(o.shipping) > 0 && <tr><td colSpan={3}>Frete</td><td className="money">{formatBRL(parseMoney(o.shipping))}</td></tr>}
-              <tr><td colSpan={3}><b>Total</b></td><td className="money"><b>{formatBRL(parseMoney(o.total))}</b></td></tr>
+              <tr><td colSpan={3}><b>{o.modality === "consignacao" ? "Valor levado (preço negociado)" : "Total"}</b></td><td className="money"><b>{formatBRL(parseMoney(o.total))}</b></td></tr>
             </tfoot>
           </table></div>
+          {o.modality === "faturada" && o.paymentDueOn && !o.paidAt && <p className="muted small" style={{ marginTop: 8 }}>Faturada: vence em {o.paymentDueOn.split("-").reverse().join("/")}. Recebeu? Registre abaixo ou no Financeiro.</p>}
           {o.paidAt && <p className="muted small" style={{ marginTop: 8 }}>Pago em {fmt.format(o.paidAt)} · {o.paymentMethod}{o.paymentRef && ` · ${o.paymentRef}`}</p>}
           {o.trackingCode && <p className="muted small">Rastreio: <span className="mono">{o.trackingCode}</span></p>}
           {can(t, "shipping.manage") && ["pago", "em_producao", "pronto"].includes(o.status) && (
@@ -83,16 +86,19 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
         <section className="card">
           <div className="card-head"><h2>Cliente</h2></div>
-          <p><b>{o.customerName}</b></p>
+          <p><b>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{o.customerName}</Link> : o.customerName}</b>
+            {d.customer?.segment && <span className="muted small"> · {d.customer.segment}</span>}</p>
           <p className="muted">{[o.customerEmail, phone, doc].filter(Boolean).join(" · ") || "Sem contato informado."}</p>
           <p>{addr || <span className="muted">Sem endereço de entrega.</span>}</p>
           {o.notes && <p className="muted small" style={{ whiteSpace: "pre-wrap" }}>{o.notes}</p>}
         </section>
       </div>
 
-      {(next.length > 0 || stockless) && (
+      {o.modality === "consignacao" && <ConsignmentPanel orderId={o.id} />}
+
+      {(next.length > 0 || stockless || (o.modality === "faturada" && !o.paidAt && o.status !== "cancelado")) && o.modality !== "consignacao" && (
         <div className="grid grid-3" style={{ marginTop: 16 }}>
-          {next.includes("pago") && can(t, "sales.manage") && (
+          {(next.includes("pago") || (o.modality === "faturada" && !o.paidAt && o.status !== "cancelado")) && can(t, "sales.manage") && (
             <section className="card">
               <div className="card-head"><h2>Registrar pagamento</h2></div>
               <ActionForm action={payOrderAction}>
@@ -134,7 +140,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       )}
 
       <div className="grid grid-2" style={{ marginTop: 16 }}>
-        <section className="card">
+        {o.modality !== "consignacao" && <section className="card">
           <div className="card-head"><h2>Estoque do pedido</h2></div>
           {d.reservations.length === 0 ? (
             <p className="muted">{o.kind === "pre_venda" ? "Pré-venda não reserva estoque até a separação." : "Sem reservas."}</p>
@@ -147,13 +153,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               ))}</tbody>
             </table>
           )}
-        </section>
+        </section>}
         <section className="card">
           <div className="card-head"><h2>Histórico</h2></div>
           <ol className="stack" style={{ paddingLeft: 18 }}>
             {d.events.map(({ e, actorName }) => (
               <li key={e.id}>
-                <b>{STATUS_LABEL[e.toStatus]}</b> <span className="muted small">· {fmt.format(e.at)}{actorName && ` · ${actorName}`}</span>
+                <b>{statusLabel(e.toStatus, o.modality)}</b> <span className="muted small">· {fmt.format(e.at)}{actorName && ` · ${actorName}`}</span>
                 {e.note && <div className="muted small">{e.note}</div>}
               </li>
             ))}
