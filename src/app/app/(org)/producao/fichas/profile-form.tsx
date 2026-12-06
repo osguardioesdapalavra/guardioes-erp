@@ -4,6 +4,7 @@ import { useState } from "react";
 import { deleteProfileAction, saveProfileAction } from "@/app/actions/production";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
+import { SearchSelect } from "@/app/ui/search-select";
 
 type Opt = { id: string; sku: string; name: string };
 type Prof = { id: string; isDefault: boolean; itemId: string; printerId: string | null; unitsPerTray: number; trayHours: string; usualGood: number | null; notes: string | null;
@@ -61,17 +62,16 @@ export function ProfileForm({ printable, filaments, printers, profiles, initialI
         {v.colors.map((c, i) => (
           <div key={i} className="color-row">
             <span className="slot" aria-hidden>{i + 1}</span>
-            <select name="filItem" value={c.itemId} onChange={(e) => setColor(i, { itemId: e.target.value })} aria-label={`Filamento da cor ${i + 1}`} required>
-              <option value="">Filamento principal…</option>
-              {filaments.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
+            <SearchSelect name="filItem" value={c.itemId} onChange={(v) => setColor(i, { itemId: v })} ariaLabel={`Filamento da cor ${i + 1}`} required
+              placeholder="Digite: marrom, bambu, 3n3…" options={filaments.map((f) => ({ value: f.id, label: f.name }))} />
             <input name="filGrams" value={c.grams} onChange={(e) => setColor(i, { grams: e.target.value })} inputMode="decimal" placeholder="gramas"
               aria-label={`Gramas da cor ${i + 1}`} required />
             {v.colors.length > 1 ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ colors: v.colors.filter((_, k) => k !== i) })}
               aria-label={`Remover cor ${i + 1}`}>Remover</button> : <span />}
             <span />
-            <select name="filAlt" value={c.alt} onChange={(e) => setColor(i, { alt: e.target.value })} aria-label={`Opção B da cor ${i + 1}`} className="alt">
-              <option value="">Opção B (se faltar o principal): nenhuma</option>
-              {filaments.filter((f) => f.id !== c.itemId).map((f) => <option key={f.id} value={f.id}>B: {f.name}</option>)}</select>
+            <SearchSelect name="filAlt" value={c.alt} onChange={(v) => setColor(i, { alt: v })} ariaLabel={`Opção B da cor ${i + 1}`}
+              placeholder="Opção B (se faltar o principal): nenhuma"
+              options={[{ value: "", label: "Opção B: nenhuma" }, ...filaments.filter((f) => f.id !== c.itemId).map((f) => ({ value: f.id, label: `B: ${f.name}` }))]} />
             <input name="filColor" value={c.color} onChange={(e) => setColor(i, { color: e.target.value })} placeholder="cor/parte (ex.: pele · rosto e mãos)"
               aria-label={`Cor ou parte ${i + 1}`} maxLength={60} className="wide" />
           </div>

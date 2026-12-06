@@ -613,3 +613,13 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .msgs .msg-tabs button { border: 1px solid var(--line-2); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-weight: 700; cursor: pointer; color: var(--navy); }
 .msgs .msg-tabs button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
 .msgs .msg-text { width: 100%; font-family: var(--font); font-size: 14px; line-height: 1.45; padding: 12px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface-2); resize: vertical; }
+/* Lista com busca (filamentos e outras listas longas) */
+.ss { position: relative; min-width: 0; }
+.ss > input[type="text"] { width: 100%; }
+.ss-list { position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 4px); max-height: 300px; overflow: auto; margin: 0; padding: 6px; list-style: none;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 12px 32px rgba(19, 32, 107, .18); }
+.ss-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.ss-list li.on { background: var(--tile); }
+.ss-list li.sel { font-weight: 800; color: var(--navy); }
+.ss-list .ss-hint { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.ss-list .ss-none { color: var(--text-2); cursor: default; }

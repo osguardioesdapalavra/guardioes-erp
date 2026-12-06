@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
+import { SearchSelect } from "@/app/ui/search-select";
 import type { FormState } from "@/server/web/form";
 
 type Act = (s: FormState, f: FormData) => Promise<FormState>;
@@ -169,8 +170,8 @@ export function PrintForm({ action, printable, filaments, printers, units, profi
         <legend style={{ fontWeight: 600, marginBottom: 6 }}>{start ? "Filamentos previstos (do fatiador)" : "Filamentos usados"}</legend>
         {fils.map((f, i) => (
           <div key={i} className="row" style={{ gap: 8, marginBottom: 6, flexWrap: "nowrap" }}>
-            <select name="filItem" value={f.itemId} onChange={(e) => setFil(i, { itemId: e.target.value })} aria-label={`Filamento ${i + 1}`} style={{ flex: 1, minWidth: 0 }}>
-              {filaments.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.sku} ({n(p.onHand)} g)</option>)}</select>
+            <SearchSelect name="filItem" value={f.itemId} onChange={(v) => setFil(i, { itemId: v })} ariaLabel={`Filamento ${i + 1}`} style={{ flex: 1 }}
+              options={filaments.map((p) => ({ value: p.id, label: p.name, hint: `${n(p.onHand)} g` }))} />
             <input name="filGrams" inputMode="decimal" placeholder="gramas" value={f.grams} onChange={(e) => setFil(i, { grams: e.target.value })}
               aria-label={`Gramas do filamento ${i + 1}`} style={{ width: 110 }} required />
             {fils.length > 1 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setFils(fils.filter((_, k) => k !== i))}
@@ -395,9 +396,9 @@ function AdjustForm({ action, job, printers, units, filaments, reasons, today, o
         <legend style={{ fontWeight: 600, marginBottom: 6 }}>Filamento gasto</legend>
         {fils.map((f, i) => (
           <div key={i} className="row" style={{ gap: 8, marginBottom: 6, flexWrap: "nowrap" }}>
-            <select name="filItem" value={f.itemId} aria-label={`Filamento ${i + 1}`} style={{ flex: 1, minWidth: 0 }}
-              onChange={(e) => setFils(fils.map((x, k) => (k === i ? { ...x, itemId: e.target.value } : x)))}>
-              {filaments.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+            <SearchSelect name="filItem" value={f.itemId} ariaLabel={`Filamento ${i + 1}`} style={{ flex: 1 }}
+              onChange={(v) => setFils(fils.map((x, k) => (k === i ? { ...x, itemId: v } : x)))}
+              options={filaments.map((x) => ({ value: x.id, label: x.name }))} />
             <input name="filGrams" inputMode="decimal" value={f.grams} aria-label={`Gramas do filamento ${i + 1}`} style={{ width: 100 }} required
               onChange={(e) => setFils(fils.map((x, k) => (k === i ? { ...x, grams: e.target.value } : x)))} />
             {fils.length > 1 && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Tirar filamento ${i + 1}`}

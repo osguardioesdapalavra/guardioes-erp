@@ -53,7 +53,11 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   const ficha = page.locator("dialog[open]");
   const pecaId = await ficha.getByLabel("Peça", { exact: true }).inputValue();
   await ficha.getByLabel("Máquina").selectOption({ label: "A1 #1" });
-  await ficha.getByLabel("Filamento da cor 1").selectOption({ label: "PLA Azul 1 kg" });
+  // lista com busca: digita um pedaço e escolhe
+  await ficha.getByLabel("Filamento da cor 1").fill("azul 1");
+  await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(1);
+  await page.getByRole("listbox").getByRole("option", { name: "PLA Azul 1 kg" }).click();
+  await expect(ficha.getByLabel("Filamento da cor 1")).toHaveValue("PLA Azul 1 kg");
   await ficha.getByLabel("Gramas da cor 1").fill("470");
   await ficha.getByLabel("Cor ou parte 1").fill("azul · corpo");
   await ficha.getByLabel("Peças na bandeja").fill("42");
