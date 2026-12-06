@@ -129,6 +129,7 @@ export async function envoyAction(_: FormState, f: FormData): Promise<FormState>
     const id = str(f, "partnerId") || null;
     const r = await saveEnvoy(await actorOf(), id, { name: str(f, "name"), gender: str(f, "gender") as "o", instagram: str(f, "instagram"),
       whatsapp: str(f, "whatsapp"), email: str(f, "email"), pix: str(f, "pix"), city: str(f, "city"), notes: str(f, "notes"),
+      cep: str(f, "cep"), street: str(f, "street"), number: str(f, "number"), complement: str(f, "complement"), district: str(f, "district"), uf: str(f, "uf"),
       model: str(f, "model") as "comissao", discountPct: str(f, "discountPct"), commissionPct: str(f, "commissionPct"), coupon: str(f, "coupon") });
     done(r.id);
     const no = String(r.number).padStart(2, "0");

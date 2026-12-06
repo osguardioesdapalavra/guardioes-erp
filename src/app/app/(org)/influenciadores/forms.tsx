@@ -5,6 +5,7 @@ import {
   envoyAction, envoyActiveAction, panelLinkAction, payPayoutAction, settingsAction, syncPartnersAction, taxAction,
 } from "@/app/actions/partners";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
+import { AddressFields } from "@/app/ui/address-fields";
 import { Modal } from "@/app/ui/modal";
 import { toast } from "@/app/ui/toast";
 import { useState } from "react";
@@ -236,7 +237,8 @@ export function EnvoyMessages({ data, phone, panel }: { data: EnvoyMsgData; phon
 
 // ------------------------------------------------------------------ cadastro (ERP → site)
 export type EnvoyForm = { id?: string; name?: string; gender?: string; instagram?: string | null; whatsapp?: string | null; email?: string | null;
-  pix?: string | null; city?: string | null; notes?: string | null; model?: string; discountPct?: string; commissionPct?: string; coupon?: string | null };
+  pix?: string | null; city?: string | null; notes?: string | null; model?: string; discountPct?: string; commissionPct?: string; coupon?: string | null;
+  uf?: string | null; cep?: string | null; street?: string | null; number?: string | null; complement?: string | null; district?: string | null };
 const MODEL_OPTS = [{ value: "comissao", label: "Comissão por venda" }, { value: "evento", label: "Por conteúdo (Reel, Stories…)" }, { value: "ambos", label: "Comissão + conteúdo" }];
 
 /** Convocar (sem id) ou editar: o ERP grava no site (cupom ativo na hora) e traz de volta. */
@@ -262,7 +264,6 @@ export function EnvoyDialog({ e, nextNumber }: { e?: EnvoyForm; nextNumber?: num
           <Field name="whatsapp" label="WhatsApp" defaultValue={e?.whatsapp ?? ""} inputMode="tel" placeholder="(47) 99999-9999" maxLength={20} />
           <Field name="email" label="E-mail" type="email" defaultValue={e?.email ?? ""} maxLength={120} />
           <Field name="pix" label="Chave Pix" defaultValue={e?.pix ?? ""} maxLength={120} />
-          <Field name="city" label="Cidade" defaultValue={e?.city ?? ""} maxLength={60} />
           <SelectField name="model" label="Como é a missão" options={MODEL_OPTS} defaultValue={e?.model ?? "comissao"} />
           <Field name="discountPct" label="Desconto das famílias (%)" defaultValue={e?.discountPct ? br(String(Number(e.discountPct))) : "10"} inputMode="decimal" required />
           <Field name="commissionPct" label={`Comissão d${g === "a" ? "a" : "o"} ${T} (%)`} defaultValue={e?.commissionPct ? br(String(Number(e.commissionPct))) : "10"} inputMode="decimal" required
@@ -270,6 +271,9 @@ export function EnvoyDialog({ e, nextNumber }: { e?: EnvoyForm; nextNumber?: num
           <Field name="coupon" label="Cupom" defaultValue={e?.coupon ?? ""} maxLength={30} placeholder="em branco: o site sugere pelo @"
             help={edit ? "Trocar o cupom desativa o antigo (vendas antigas continuam contando)." : "Letras e números, sem espaço."} />
         </div>
+        <h3 className="small muted" style={{ margin: "8px 0 4px" }}>Endereço (para enviar a Arca do Embaixador)</h3>
+        <AddressFields idPrefix={`emb-${e?.id ?? "novo"}`} names={{ cep: "cep", street: "street", number: "number", complement: "complement", district: "district", city: "city", uf: "uf" }}
+          initial={{ cep: e?.cep, street: e?.street, number: e?.number, complement: e?.complement, district: e?.district, city: e?.city, uf: e?.uf }} />
         <Field name="notes" label="Observação" defaultValue={e?.notes ?? ""} maxLength={300} />
         <div className="row"><Submit>{edit ? "Salvar no ERP e no site" : "Convocar"}</Submit></div>
       </ActionForm>

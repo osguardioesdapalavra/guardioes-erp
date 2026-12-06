@@ -30,6 +30,10 @@ export const envoySchema = z.object({
   whatsapp: opt(20).transform((v) => v.replace(/\D/g, "")),
   email: z.union([z.literal(""), z.string().trim().email("E-mail inválido.").max(120)]).optional().transform((v) => (v ?? "").toLowerCase()),
   pix: opt(120), city: opt(60), notes: opt(300),
+  // endereço para a Arca (fica só no ERP)
+  cep: z.string().optional().transform((v) => (v ?? "").replace(/\D/g, "")).refine((v) => v === "" || v.length === 8, "CEP com 8 números."),
+  street: opt(200), number: opt(20), complement: opt(100), district: opt(100),
+  uf: z.string().optional().transform((v) => (v ?? "").trim().toUpperCase()).refine((v) => v === "" || /^[A-Z]{2}$/.test(v), "UF inválida."),
   model: z.enum(["comissao", "evento", "ambos"]),
   discountPct: pct, commissionPct: pct,
   coupon: z.string().trim().optional().transform((v, c) => {
@@ -75,10 +79,13 @@ const couponsOf = (p: SitePartner): SiteCoupon[] => [
   ...(p.cuponsAntigos ?? []).map((c) => ({ codigo: c, tipo: "porcentagem", valor: Number(p.descontoPct ?? 0), parceiro: p.id, ativo: false })),
 ];
 
-async function store(actor: Actor, p: SitePartner, action: string, data: Record<string, unknown>) {
+type Addr = { cep: string; street: string; number: string; complement: string; district: string; uf: string };
+async function store(actor: Actor, p: SitePartner, action: string, data: Record<string, unknown>, addr?: Addr) {
   return runAs(actor, "sales.manage", async (tx, ctx) => {
     await importPartnersTx(tx, ctx, [p], couponsOf(p));
     const [row] = await tx.select({ id: partners.id }).from(partners).where(eq(partners.externalId, String(p.id)));
+    if (addr) await tx.update(partners).set({ addrCep: addr.cep || null, addrStreet: addr.street || null, addrNumber: addr.number || null,
+      addrComplement: addr.complement || null, addrDistrict: addr.district || null, addrUf: addr.uf || null }).where(eq(partners.id, row.id));
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action, entityType: "partner", entityId: row.id, data: { via: "erp → site", ...data }, ip: actor.ip });
     return row.id;
   });
@@ -107,8 +114,10 @@ export async function saveEnvoy(actor: Actor, id: string | null, input: z.input<
     email: d.email, pix: d.pix, cidade: d.city, nota: d.notes, modelo: d.model, descontoPct: d.discountPct, comissaoPct: d.commissionPct,
     ...(d.coupon ? { cupom: d.coupon } : {}),
   } }, fetcher);
-  const rid = await store(actor, p, cur ? "partner.edited" : "partner.created", { numero: p.numero, nome: p.nome, cupom: p.cupom,
-    ...(cur ? { antes: { nome: cur.name, cupom: cur.couponCode, desconto: cur.discountPct, comissao: cur.commissionPct } } : {}) });
+  const rid = await store(actor, p, cur ? "partner.edited" : "partner.created", {
+    endereco: [d.street, d.number, d.district, d.city, d.uf].filter(Boolean).join(", ") || null, numero: p.numero, nome: p.nome, cupom: p.cupom,
+    ...(cur ? { antes: { nome: cur.name, cupom: cur.couponCode, desconto: cur.discountPct, comissao: cur.commissionPct } } : {}) },
+    { cep: d.cep, street: d.street, number: d.number, complement: d.complement, district: d.district, uf: d.uf });
   return { id: rid, number: p.numero ?? number, coupon: p.cupom ?? null };
 }
 

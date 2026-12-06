@@ -55,7 +55,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {manage && p.externalId && <EnvoyDialog e={{ id: p.id, name: p.name, gender: p.gender, instagram: p.instagram, whatsapp: p.whatsapp, email: p.email, pix: p.pixKey,
-            city: p.city, notes: p.notes, model: p.model, discountPct: p.discountPct, commissionPct: p.commissionPct, coupon: p.couponCode }} />}
+            city: p.city, notes: p.notes, model: p.model, discountPct: p.discountPct, commissionPct: p.commissionPct, coupon: p.couponCode,
+            uf: p.addrUf, cep: p.addrCep, street: p.addrStreet, number: p.addrNumber, complement: p.addrComplement, district: p.addrDistrict }} />}
           {manage && p.externalId && <EnvoyActiveButton partnerId={p.id} active={p.active} title={`${p.gender === "a" ? "a" : "o"} ${T} ${p.name.split(" ")[0]}`} />}
           {fin && <AdjustmentDialog partnerId={p.id} today={d.today} />}
         </div>
@@ -72,6 +73,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <section className="card" aria-labelledby="arca-h">
           <div className="card-head"><h2 id="arca-h">📦 Arca do Embaixador</h2>
             <span className={`badge ${p.arkStatus === "entregue" ? "ok" : p.arkStatus === "enviada" ? "info" : p.arkStatus === "preparando" ? "warn" : ""}`}>{ARK_STATUS[p.arkStatus as keyof typeof ARK_STATUS]}</span></div>
+          <p className="small" style={{ marginTop: 0 }}>{p.addrStreet || p.addrCep
+            ? <>Enviar para: <b>{[p.addrStreet && `${p.addrStreet}${p.addrNumber ? `, ${p.addrNumber}` : ""}`, p.addrComplement, p.addrDistrict, [p.city, p.addrUf].filter(Boolean).join("/"),
+              p.addrCep && `CEP ${p.addrCep.replace(/^(\d{5})(\d{3})$/, "$1-$2")}`].filter(Boolean).join(" · ")}</b></>
+            : <span className="muted">Sem endereço: preencha em “Editar cadastro” para enviar a Arca.</span>}</p>
           {can(t, "sales.manage")
             ? <ArkForm partnerId={p.id} today={d.today} a={{ status: p.arkStatus, sentOn: p.arkSentOn, tracking: p.arkTracking, cost: p.arkCost, notes: p.arkNotes }} />
             : <p className="small">{p.arkSentOn ? `Enviada em ${ddmm(p.arkSentOn)}` : "Ainda não enviada"}{p.arkTracking ? ` · rastreio ${p.arkTracking}` : ""}</p>}

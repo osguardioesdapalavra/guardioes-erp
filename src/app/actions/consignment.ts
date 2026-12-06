@@ -11,7 +11,8 @@ const actorOf = async () => { const t = await requireTenant(); return { userId: 
 
 const pointFields = (f: FormData) => ({
   name: str(f, "name"), contactName: str(f, "contactName"), phone: str(f, "phone"), email: str(f, "email"), doc: str(f, "doc"),
-  city: str(f, "city"), uf: str(f, "uf"), address: str(f, "address"), unitPrice: str(f, "unitPrice"), suggestedPrice: str(f, "suggestedPrice"),
+  city: str(f, "city"), uf: str(f, "uf"), cep: str(f, "cep"), street: str(f, "street"), number: str(f, "number"), complement: str(f, "complement"),
+  district: str(f, "district"), unitPrice: str(f, "unitPrice"), suggestedPrice: str(f, "suggestedPrice"),
   settleRule: str(f, "settleRule") as "mensal", paymentDays: str(f, "paymentDays") || "0", notes: str(f, "notes"),
 });
 

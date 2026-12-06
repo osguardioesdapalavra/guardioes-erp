@@ -44,6 +44,8 @@ export const pointSchema = z.object({
     .refine((v) => v === null || /^([0-9]{11}|[0-9A-Z]{14})$/.test(v), "CPF ou CNPJ inválido."),
   city: opt(80), uf: z.string().trim().optional().transform((v) => (v ? v.toUpperCase() : null)).refine((v) => v === null || /^[A-Z]{2}$/.test(v), "UF inválida."),
   address: opt(200),
+  cep: z.string().optional().transform((v) => (v ?? "").replace(/\D/g, "") || null).refine((v) => v === null || v.length === 8, "CEP com 8 números."),
+  street: opt(200), number: opt(20), complement: opt(100), district: opt(100),
   unitPrice: moneyStr("Preço negociado"),
   suggestedPrice: z.union([z.string(), z.number()]).optional().transform((v, c) => {
     if (v === undefined || String(v).trim() === "") return null;
@@ -163,7 +165,8 @@ export async function settlePoint(actor: Actor, pointId: string, input: z.input<
       const [o] = await tx.insert(orders).values({
         orgId: ctx.orgId, number, kind: "pronta_entrega", channel: "ponto_venda", status: "entregue", unitId: p.unitId,
         customerName: p.name, customerEmail: p.email, customerPhone: p.phone, customerDoc: p.doc,
-        shippingAddress: { cidade: p.city ?? undefined, uf: p.uf ?? undefined, logradouro: p.address ?? undefined },
+        shippingAddress: { cep: p.cep ?? undefined, logradouro: p.street ?? p.address ?? undefined, numero: p.number ?? undefined, complemento: p.complement ?? undefined,
+          bairro: p.district ?? undefined, cidade: p.city ?? undefined, uf: p.uf ?? undefined },
         subtotal: toDecimalString(total), discount: "0.00", shipping: "0.00", total: toDecimalString(total),
         paymentDueOn: d.paidNow ? null : due, paidAt: d.paidNow ? when : null, paymentMethod: d.paidNow?.paymentMethod ?? null,
         shippedAt: when, deliveredAt: when, externalRef: `ACERTO-${settlement.id.slice(0, 8).toUpperCase()}`,

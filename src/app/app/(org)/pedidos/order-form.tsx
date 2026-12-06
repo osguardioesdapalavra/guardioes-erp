@@ -1,5 +1,7 @@
 "use client";
 
+import { AddressFields } from "@/app/ui/address-fields";
+
 import { useMemo, useState } from "react";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import type { FormState } from "@/server/web/form";
@@ -25,7 +27,6 @@ const toCents = (v: string) => {
 // mesma lista do servidor (format.ts): canal novo aparece aqui sozinho
 const ORDER_FIRST = ["manual", "mercado_livre", "shopee", "tiktok", "ponto_venda", "site"];
 const CHANNELS = [...ORDER_CHANNELS].sort((a, b) => (ORDER_FIRST.indexOf(a) + 1 || 99) - (ORDER_FIRST.indexOf(b) + 1 || 99)).map((c) => [c, CHANNEL_LABEL[c]]);
-const UFS = ["", "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"];
 
 export function OrderForm({ action, items, units, lots, initial, editing = false }: {
   action: (s: FormState, f: FormData) => Promise<FormState>;
@@ -171,17 +172,8 @@ export function OrderForm({ action, items, units, lots, initial, editing = false
 
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>Entrega</h2></div>
-        <div className="grid grid-3">
-          <Field name="cep" label="CEP" inputMode="numeric" defaultValue={initial.address.cep} />
-          <Field name="logradouro" label="Rua" defaultValue={initial.address.logradouro} />
-          <Field name="numero" label="Número" defaultValue={initial.address.numero} />
-          <Field name="complemento" label="Complemento" defaultValue={initial.address.complemento} />
-          <Field name="bairro" label="Bairro" defaultValue={initial.address.bairro} />
-          <Field name="cidade" label="Cidade" defaultValue={initial.address.cidade} />
-        </div>
-        <div className="grid grid-3">
-          <SelectField name="uf" label="UF" options={UFS.map((u) => ({ value: u, label: u || "—" }))} defaultValue={initial.address.uf ?? ""} />
-        </div>
+        <AddressFields idPrefix="pedido" initial={{ cep: initial.address.cep, street: initial.address.logradouro, number: initial.address.numero,
+          complement: initial.address.complemento, district: initial.address.bairro, city: initial.address.cidade, uf: initial.address.uf }} />
         <div className="field">
           <label htmlFor="f-notes">Observações</label>
           <textarea id="f-notes" name="notes" rows={3} defaultValue={initial.notes} />

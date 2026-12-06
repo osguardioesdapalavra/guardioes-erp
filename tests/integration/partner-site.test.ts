@@ -40,7 +40,8 @@ function fakeSite() {
 }
 
 const ana = { name: "Ana Ferreira", gender: "a" as const, instagram: "@anaferreira", whatsapp: "(47) 98888-7777", email: "Ana@x.com", pix: "ana@pix",
-  city: "Itajaí", notes: "", model: "ambos" as const, discountPct: "10", commissionPct: "12,5", coupon: "" };
+  city: "Itajaí", notes: "", model: "ambos" as const, discountPct: "10", commissionPct: "12,5", coupon: "",
+  cep: "88301-000", street: "Rua Hercílio Luz", number: "100", complement: "", district: "Centro", uf: "sc" };
 
 describe("Embaixadores cadastrados no ERP e enviados ao site", () => {
   it("convocar: número do ERP, cupom ativo, token só cifrado e link do painel na tela", async () => {
@@ -54,7 +55,9 @@ describe("Embaixadores cadastrados no ERP e enviados ao site", () => {
     expect(b.number).toBe(2);
 
     const d = await partnerDetail(o.actor, r.id);
-    expect(d.partner).toMatchObject({ number: 1, gender: "a", couponCode: "ANAFERREIRA10", active: true, panelToken: null });
+    expect(d.partner).toMatchObject({ number: 1, gender: "a", couponCode: "ANAFERREIRA10", active: true, panelToken: null,
+      city: "Itajaí", addrCep: "88301000", addrStreet: "Rua Hercílio Luz", addrNumber: "100", addrDistrict: "Centro", addrUf: "SC", addrComplement: null });
+    expect(site.calls[0].parceiro).not.toHaveProperty("cep");   // endereço fica só no ERP
     const token = site.db.get("s1")!.token;
     expect(d.panelLink).toBe(`https://osguardioesdapalavra.com.br/embaixador/#${token}`);
     const sql = adminSql();

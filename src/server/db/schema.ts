@@ -702,6 +702,12 @@ export const consignmentPoints = erp.table("consignment_points", {
   city: text("city"),
   uf: char("uf", { length: 2 }),
   address: text("address"),
+  /** endereço em partes (0031) */
+  cep: text("cep"),
+  street: text("street"),
+  number: text("number"),
+  complement: text("complement"),
+  district: text("district"),
   unitId: uuid("unit_id").notNull(),
   unitPrice: numeric("unit_price", { precision: 14, scale: 2 }).notNull(),
   suggestedPrice: numeric("suggested_price", { precision: 14, scale: 2 }),
@@ -790,6 +796,13 @@ export const partners = erp.table("partners", {
   arkNotes: text("ark_notes"),
   /** token do Painel do Embaixador, cifrado (secretbox) — 0028 */
   panelToken: text("panel_token"),
+  /** endereço para a Arca (0031; só no ERP, o site guarda a cidade) */
+  addrUf: char("addr_uf", { length: 2 }),
+  addrCep: text("addr_cep"),
+  addrStreet: text("addr_street"),
+  addrNumber: text("addr_number"),
+  addrComplement: text("addr_complement"),
+  addrDistrict: text("addr_district"),
 });
 
 export const coupons = erp.table("coupons", {

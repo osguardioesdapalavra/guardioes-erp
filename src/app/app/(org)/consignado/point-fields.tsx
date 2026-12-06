@@ -1,8 +1,10 @@
+import { AddressFields } from "@/app/ui/address-fields";
 import { Field } from "@/app/ui/forms";
 import { SETTLE_RULES, WHOLESALE_TABLE } from "@/server/modules/consignment/consignment";
 
 type P = { name?: string; contactName?: string | null; phone?: string | null; email?: string | null; doc?: string | null; city?: string | null;
-  uf?: string | null; address?: string | null; unitPrice?: string; suggestedPrice?: string | null; settleRule?: string; paymentDays?: number; notes?: string | null };
+  uf?: string | null; address?: string | null; cep?: string | null; street?: string | null; number?: string | null; complement?: string | null;
+  district?: string | null; unitPrice?: string; suggestedPrice?: string | null; settleRule?: string; paymentDays?: number; notes?: string | null };
 const v = (x: string | null | undefined) => x ?? "";
 const money = (x: string | null | undefined) => (x ? x.replace(".", ",") : "");
 
@@ -16,10 +18,10 @@ export function PointFields({ p = {} }: { p?: P }) {
         <Field name="phone" label="Telefone / WhatsApp" defaultValue={v(p.phone)} inputMode="tel" />
         <Field name="email" label="E-mail" type="email" defaultValue={v(p.email)} />
         <Field name="doc" label="CPF ou CNPJ (opcional)" defaultValue={v(p.doc)} />
-        <Field name="city" label="Cidade" defaultValue={v(p.city)} />
-        <Field name="uf" label="UF" defaultValue={v(p.uf)} maxLength={2} />
       </div>
-      <Field name="address" label="Endereço" defaultValue={v(p.address)} />
+      {/* endereço antigo (texto livre) entra na Rua até ser revisado */}
+      <AddressFields idPrefix="ponto" names={{ cep: "cep", street: "street", number: "number", complement: "complement", district: "district", city: "city", uf: "uf" }}
+        initial={{ cep: p.cep, street: p.street ?? p.address, number: p.number, complement: p.complement, district: p.district, city: p.city, uf: p.uf }} />
       <div className="grid grid-2" style={{ gap: 12 }}>
         <Field name="unitPrice" label="Preço negociado por pacote (R$)" required inputMode="decimal" defaultValue={money(p.unitPrice) || "29,90"}
           help={`Tabela: ${WHOLESALE_TABLE.slice().reverse().map((w) => `${w.minQty}+ un R$ ${w.price.replace(".", ",")}`).join(" · ")}`} />
