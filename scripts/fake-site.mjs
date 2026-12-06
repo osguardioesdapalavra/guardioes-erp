@@ -19,9 +19,40 @@ const dados = {
     pagamentos: [] }] },
   cupons: { cupons: [{ codigo: "ANA10", tipo: "porcentagem", valor: 10, combina: false, parceiro: "pe2e", ativo: true }] },
 };
+// POST /parceiros: as ações do admin que o ERP usa (salvar, ativo, link, evento, evento-status)
+let seq = 0;
+function adminParceiros(d) {
+  const L = dados.parceiros.lista, C = dados.cupons.cupons;
+  const tok = () => (++seq).toString(16).padStart(48, "b");
+  if (d.acao === "salvar") {
+    const x = d.parceiro, old = x.id ? L.find((p) => p.id === x.id) : null;
+    const cupom = String(x.cupom || old?.cupom || `${String(x.instagram || "GUARDIAO").toUpperCase().replace(/[^A-Z0-9]/g, "")}${x.descontoPct}`);
+    if (C.some((c) => c.codigo === cupom && c.parceiro !== (old?.id ?? "-"))) return [409, { erro: `O cupom ${cupom} já existe. Escolha outro código.` }];
+    const p = { ...(old ?? {}), ...x, id: old?.id ?? `pe2e${L.length + 1}`, numero: old?.numero ?? x.numero, cupom, token: old?.token ?? tok(),
+      ativo: old?.ativo ?? true, eventos: old?.eventos ?? [], pagamentos: old?.pagamentos ?? [], cuponsAntigos: old?.cuponsAntigos ?? [], criado: old?.criado ?? new Date().toISOString() };
+    if (old) Object.assign(old, p); else L.push(p);
+    if (!C.some((c) => c.codigo === cupom)) C.push({ codigo: cupom, tipo: "porcentagem", valor: Number(x.descontoPct), combina: false, parceiro: p.id, ativo: true });
+    return [200, { ok: true, parceiro: p }];
+  }
+  const p = L.find((y) => y.id === d.id);
+  if (!p) return [404, { erro: "Embaixador não encontrado." }];
+  if (d.acao === "ativo") p.ativo = !!d.ativo;
+  else if (d.acao === "link") p.token = tok();
+  else if (d.acao === "evento") p.eventos.push({ id: `ev${Date.now()}`, ...d.evento, status: "combinado" });
+  else if (d.acao === "evento-status") { const e = p.eventos.find((x) => x.id === d.evento); e.status = d.status; if (d.link !== undefined) e.link = d.link; }
+  return [200, { ok: true, parceiro: p }];
+}
+
 createServer((req, res) => {
   const fn = (req.url || "").split("?")[0].split("/").pop();
   if (req.headers["x-senha"] !== SENHA) { res.writeHead(401); return res.end("{}"); }
+  if (req.method === "POST" && fn === "parceiros") {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      const [st, body] = adminParceiros(JSON.parse(b || "{}"));
+      res.writeHead(st, { "content-type": "application/json" }); res.end(JSON.stringify(body));
+    });
+    return;
+  }
   if (!dados[fn]) { res.writeHead(404); return res.end("{}"); }
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify(dados[fn]));

@@ -1,7 +1,8 @@
 "use client";
 
 import {
-  adjustmentAction, arkAction, attachAction, cancelPayoutAction, closeMonthAction, deleteAdjustmentAction, payPayoutAction, settingsAction, syncPartnersAction, taxAction,
+  adjustmentAction, arkAction, attachAction, cancelPayoutAction, closeMonthAction, contentAction, contentStatusAction, deleteAdjustmentAction,
+  envoyAction, envoyActiveAction, panelLinkAction, payPayoutAction, settingsAction, syncPartnersAction, taxAction,
 } from "@/app/actions/partners";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
@@ -198,8 +199,8 @@ export function ArkForm({ partnerId, a, today }: { partnerId: string; today: str
 }
 
 /** Modelos de WhatsApp flexionados pelo gênero: copiar ou abrir já endereçado ao Embaixador. */
-export function EnvoyMessages({ data, phone }: { data: EnvoyMsgData; phone: string | null }) {
-  const [link, setLink] = useState("");
+export function EnvoyMessages({ data, phone, panel }: { data: EnvoyMsgData; phone: string | null; panel: string | null }) {
+  const [link, setLink] = useState(panel ?? "");
   const [open, setOpen] = useState("convocacao");
   const msgs = envoyMessages(data, link);
   const m = msgs.find((x) => x.key === open) ?? msgs[0];
@@ -212,7 +213,7 @@ export function EnvoyMessages({ data, phone }: { data: EnvoyMsgData; phone: stri
       <div className="field">
         <label htmlFor="painel-link">Link do Painel {data.gender === "a" ? "da Embaixadora" : "do Embaixador"}</label>
         <input id="painel-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://osguardioesdapalavra.com.br/embaixador/#…" inputMode="url" />
-        <p className="help">Copie do admin do site (o ERP não guarda o token, por segurança). Entra na Convocação e no Resumo do mês.</p>
+        <p className="help">{panel ? "Já preenchido com o link atual do painel." : "Ainda sem link: clique em “Importar do site” ou “Gerar novo link”."} Entra na Convocação e no Resumo do mês.</p>
       </div>
       <nav className="msg-tabs" aria-label="Modelos de mensagem">
         {msgs.map((x) => <button key={x.key} type="button" className={x.key === m.key ? "on" : ""} aria-pressed={x.key === m.key} onClick={() => setOpen(x.key)}>{x.title}</button>)}
@@ -225,5 +226,116 @@ export function EnvoyMessages({ data, phone }: { data: EnvoyMsgData; phone: stri
         {!phone && <span className="small muted">sem WhatsApp no cadastro do site: o WhatsApp abre para você escolher o contato</span>}
       </div>
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ cadastro (ERP → site)
+export type EnvoyForm = { id?: string; name?: string; gender?: string; instagram?: string | null; whatsapp?: string | null; email?: string | null;
+  pix?: string | null; city?: string | null; notes?: string | null; model?: string; discountPct?: string; commissionPct?: string; coupon?: string | null };
+const MODEL_OPTS = [{ value: "comissao", label: "Comissão por venda" }, { value: "evento", label: "Por conteúdo (Reel, Stories…)" }, { value: "ambos", label: "Comissão + conteúdo" }];
+
+/** Convocar (sem id) ou editar: o ERP grava no site (cupom ativo na hora) e traz de volta. */
+export function EnvoyDialog({ e, nextNumber }: { e?: EnvoyForm; nextNumber?: number }) {
+  const edit = !!e?.id;
+  const [g, setG] = useState(e?.gender ?? "o");
+  const T = g === "a" ? "Embaixadora" : "Embaixador";
+  return (
+    <Modal trigger={edit ? "Editar cadastro" : "👑 Convocar Embaixador"} triggerClass={edit ? "btn btn-ghost" : "btn btn-primary"}
+      title={edit ? "Editar cadastro" : "Convocar Embaixador"} size="md">
+      <ActionForm action={envoyAction}>
+        {edit && <input type="hidden" name="partnerId" value={e!.id} />}
+        {!edit && nextNumber && <p className="muted small" style={{ marginTop: 0 }}>Vai ser {g === "a" ? "a" : "o"} <b>{T} da Palavra nº {String(nextNumber).padStart(2, "0")}</b>. O cadastro e o cupom vão para o site na hora.</p>}
+        <div className="grid grid-2">
+          <Field name="name" label="Nome" required defaultValue={e?.name ?? ""} maxLength={80} />
+          <div className="field">
+            <label htmlFor="envoy-gender">Tratamento</label>
+            <select id="envoy-gender" name="gender" value={g} onChange={(ev) => setG(ev.target.value)}>
+              <option value="o">Embaixador</option><option value="a">Embaixadora</option>
+            </select>
+          </div>
+          <Field name="instagram" label="Instagram" defaultValue={e?.instagram ?? ""} placeholder="@perfil" maxLength={40} />
+          <Field name="whatsapp" label="WhatsApp" defaultValue={e?.whatsapp ?? ""} inputMode="tel" placeholder="(47) 99999-9999" maxLength={20} />
+          <Field name="email" label="E-mail" type="email" defaultValue={e?.email ?? ""} maxLength={120} />
+          <Field name="pix" label="Chave Pix" defaultValue={e?.pix ?? ""} maxLength={120} />
+          <Field name="city" label="Cidade" defaultValue={e?.city ?? ""} maxLength={60} />
+          <SelectField name="model" label="Como é a missão" options={MODEL_OPTS} defaultValue={e?.model ?? "comissao"} />
+          <Field name="discountPct" label="Desconto das famílias (%)" defaultValue={e?.discountPct ? br(String(Number(e.discountPct))) : "10"} inputMode="decimal" required />
+          <Field name="commissionPct" label={`Comissão d${g === "a" ? "a" : "o"} ${T} (%)`} defaultValue={e?.commissionPct ? br(String(Number(e.commissionPct))) : "10"} inputMode="decimal" required
+            help="Sobre o produto com desconto, sem o frete." />
+          <Field name="coupon" label="Cupom" defaultValue={e?.coupon ?? ""} maxLength={30} placeholder="em branco: o site sugere pelo @"
+            help={edit ? "Trocar o cupom desativa o antigo (vendas antigas continuam contando)." : "Letras e números, sem espaço."} />
+        </div>
+        <Field name="notes" label="Observação" defaultValue={e?.notes ?? ""} maxLength={300} />
+        <div className="row"><Submit>{edit ? "Salvar no ERP e no site" : "Convocar"}</Submit></div>
+      </ActionForm>
+    </Modal>
+  );
+}
+
+export function EnvoyActiveButton({ partnerId, active, title }: { partnerId: string; title: string; active: boolean }) {
+  return (
+    <ActionForm action={envoyActiveAction} className="inline"
+      confirm={active ? `Pausar a missão d${title}? O cupom para de funcionar no site na hora.` : `Retomar a missão d${title}? O cupom volta a funcionar.`}>
+      <input type="hidden" name="partnerId" value={partnerId} /><input type="hidden" name="active" value={active ? "0" : "1"} />
+      <Submit className="btn btn-ghost" pendingText="Enviando…">{active ? "Pausar missão" : "Retomar missão"}</Submit>
+    </ActionForm>
+  );
+}
+
+export function PanelLink({ partnerId, link }: { partnerId: string; link: string | null }) {
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link!); toast("Link do painel copiado."); } catch { toast("Não consegui copiar: selecione e copie à mão.", "error"); }
+  };
+  return (
+    <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      {link ? <><code className="small" style={{ wordBreak: "break-all" }}>{link.replace(/#(.{6}).+$/, "#$1…")}</code>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={copy}>Copiar link</button></> : <span className="muted small">sem link ainda</span>}
+      <ActionForm action={panelLinkAction} className="inline" confirm="Gerar um link novo? O link antigo para de funcionar na hora.">
+        <input type="hidden" name="partnerId" value={partnerId} /><Submit className="btn btn-ghost btn-sm" pendingText="Gerando…">Gerar novo link</Submit>
+      </ActionForm>
+    </div>
+  );
+}
+
+const KINDS = [{ value: "reel", label: "Reel" }, { value: "stories", label: "Stories" }, { value: "post", label: "Post" }, { value: "video", label: "Vídeo" },
+  { value: "live", label: "Live" }, { value: "outro", label: "Outro" }];
+
+export function ContentDialog({ partnerId, today }: { partnerId: string; today: string }) {
+  return (
+    <Modal trigger="+ Combinar conteúdo" triggerClass="btn btn-ghost btn-sm" title="Combinar conteúdo" size="md">
+      <ActionForm action={contentAction}>
+        <input type="hidden" name="partnerId" value={partnerId} />
+        <div className="grid grid-3">
+          <SelectField name="kind" label="Tipo" options={KINDS} defaultValue="reel" />
+          <Field name="date" label="Data" type="date" defaultValue={today} required />
+          <Field name="value" label="Valor (R$)" inputMode="decimal" defaultValue="0" />
+        </div>
+        <Field name="notes" label="Observação" maxLength={200} />
+        <p className="help">Lembretes da missão: falar com os pais, não prometer personagem (é surpresa) e marcar #publi.</p>
+        <div className="row"><Submit>Combinar</Submit></div>
+      </ActionForm>
+    </Modal>
+  );
+}
+
+export function ContentDeliveredDialog({ partnerId, contentId, what, link }: { partnerId: string; contentId: string; what: string; link: string | null }) {
+  return (
+    <Modal trigger="Entregue" triggerClass="btn btn-ghost btn-sm" title={`${what}: entregue`} size="sm">
+      <ActionForm action={contentStatusAction}>
+        <input type="hidden" name="partnerId" value={partnerId} /><input type="hidden" name="contentId" value={contentId} /><input type="hidden" name="status" value="entregue" />
+        <Field name="link" label="Link da publicação" type="url" defaultValue={link ?? ""} placeholder="https://instagram.com/p/…" />
+        <p className="help">Entregue entra no próximo repasse do dia 10.</p>
+        <div className="row"><Submit>Marcar como entregue</Submit></div>
+      </ActionForm>
+    </Modal>
+  );
+}
+
+export function ContentCancelButton({ partnerId, contentId, what }: { partnerId: string; contentId: string; what: string }) {
+  return (
+    <ActionForm action={contentStatusAction} className="inline" confirm={`Cancelar ${what}?`}>
+      <input type="hidden" name="partnerId" value={partnerId} /><input type="hidden" name="contentId" value={contentId} /><input type="hidden" name="status" value="cancelado" />
+      <Submit className="btn btn-ghost btn-sm" pendingText="…">Cancelar</Submit>
+    </ActionForm>
   );
 }

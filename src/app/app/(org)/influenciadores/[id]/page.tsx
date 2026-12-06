@@ -5,7 +5,7 @@ import { ddmm } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { ARK_STATUS, COMMISSION_STATE, CONTENT_KINDS, envoyNo, envoyTitle, MODELS, monthLabel, partnerDetail, payAccounts } from "@/server/modules/marketing/partners";
 import { requireTenant } from "@/server/web/session";
-import { AdjustmentDialog, ArkForm, AttachDialog, CancelPayoutButton, DeleteAdjustmentButton, EnvoyMessages, PayDialog, TaxForm } from "../forms";
+import { AdjustmentDialog, ArkForm, AttachDialog, CancelPayoutButton, ContentCancelButton, ContentDeliveredDialog, ContentDialog, DeleteAdjustmentButton, EnvoyActiveButton, EnvoyDialog, EnvoyMessages, PanelLink, PayDialog, TaxForm } from "../forms";
 
 export const metadata = { title: "Embaixador da Palavra" };
 const brl = (v: string) => formatBRL(parseMoney(v));
@@ -28,6 +28,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const sum = (rows: { amount: string }[]) => rows.reduce((a, r) => a + parseMoney(r.amount), 0n);
   const by = (s: string) => d.commissions.filter((c) => c.state === s);
   const T = envoyTitle(p.gender), no = envoyNo(p.number);
+  const manage = can(t, "sales.manage");
   // dados dos modelos de mensagem: o mês que fecha no próximo dia 10 é o anterior
   const prev = (() => { const [y, m] = d.today.split("-").map(Number); return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); })();
   const prevComms = d.commissions.filter((c) => c.state !== "cancelada" && c.state !== "estornada"
@@ -52,7 +53,12 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             <p>{p.instagram && <>@{p.instagram} · </>}cupom <b className="mono">{p.couponCode ?? "—"}</b> · {MODELS[p.model]} · as famílias ganham {Number(p.discountPct)}% de desconto e {p.gender === "a" ? "ela" : "ele"} recebe {Number(p.commissionPct)}% de comissão{p.city ? ` · ${p.city}` : ""}</p>
             <p className="versiculo">“Somos embaixadores de Cristo.”<cite>2 Coríntios 5:20</cite></p></div>
         </div>
-        {fin && <AdjustmentDialog partnerId={p.id} today={d.today} />}
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {manage && p.externalId && <EnvoyDialog e={{ id: p.id, name: p.name, gender: p.gender, instagram: p.instagram, whatsapp: p.whatsapp, email: p.email, pix: p.pixKey,
+            city: p.city, notes: p.notes, model: p.model, discountPct: p.discountPct, commissionPct: p.commissionPct, coupon: p.couponCode }} />}
+          {manage && p.externalId && <EnvoyActiveButton partnerId={p.id} active={p.active} title={`${p.gender === "a" ? "a" : "o"} ${T} ${p.name.split(" ")[0]}`} />}
+          {fin && <AdjustmentDialog partnerId={p.id} today={d.today} />}
+        </div>
       </div>
 
       <section className="tiles cols-4" aria-label="Resumo">
@@ -72,7 +78,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </section>
         <section className="card" aria-labelledby="msg-h">
           <div className="card-head"><h2 id="msg-h">Mensagens para {p.gender === "a" ? "a" : "o"} {T}</h2><span className="muted small">WhatsApp, já no tom da missão</span></div>
-          <EnvoyMessages data={msgData} phone={p.whatsapp} />
+          {manage && p.externalId && <div className="field" style={{ marginBottom: 8 }}><span className="small"><b>Painel {p.gender === "a" ? "da Embaixadora" : "do Embaixador"}</b> (só dele, não compartilhar)</span>
+            <PanelLink partnerId={p.id} link={d.panelLink} /></div>}
+          <EnvoyMessages data={msgData} phone={p.whatsapp} panel={d.panelLink} />
         </section>
       </div>
 
@@ -123,10 +131,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
       <div className="grid-2-even" style={{ marginTop: 16 }}>
         <section className="card">
-          <div className="card-head"><h2>Conteúdos</h2><span className="muted small">combinados no painel do site</span></div>
+          <div className="card-head"><h2>Conteúdos</h2>{manage && p.externalId ? <ContentDialog partnerId={p.id} today={d.today} /> : <span className="muted small">combinados</span>}</div>
           {d.contents.length === 0 ? <p className="muted">Nenhum conteúdo combinado.</p> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Conteúdo</th><th className="num">Valor</th><th>Situação</th></tr></thead>
+              <thead><tr><th>Conteúdo</th><th className="num">Valor</th><th>Situação</th><th /></tr></thead>
               <tbody>{d.contents.map((c) => (
                 <tr key={c.id} className={c.status === "cancelado" ? "struck" : ""}>
                   <td>{CONTENT_KINDS[c.kind]} · {ddmm(c.contentDate)}{c.link && <a className="sub" href={c.link} target="_blank" rel="noopener noreferrer">ver publicação</a>}</td>
@@ -134,6 +142,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   <td>{c.paidOnSite ? <span className="badge ok">Pago pelo site</span> : c.payoutId ? <span className="badge ok">No repasse</span>
                     : c.status === "entregue" ? <span className="badge warn">Entregue · a pagar</span> : c.status === "cancelado" ? <span className="badge danger">Cancelado</span>
                     : <span className="badge info">Combinado</span>}</td>
+                  <td className="nowrap">{manage && c.externalId && !c.payoutId && !c.paidOnSite && c.status !== "cancelado" && <>
+                    {c.status === "combinado" && <ContentDeliveredDialog partnerId={p.id} contentId={c.id} what={`${CONTENT_KINDS[c.kind]} de ${ddmm(c.contentDate)}`} link={c.link} />}
+                    <ContentCancelButton partnerId={p.id} contentId={c.id} what={`${CONTENT_KINDS[c.kind]} de ${ddmm(c.contentDate)}`} /></>}</td>
                 </tr>))}</tbody>
             </table></div>
           )}

@@ -175,7 +175,7 @@ describe("Embaixadores: importação, comissão e repasse do dia 10", () => {
 });
 
 describe("leitura dos Embaixadores no site", () => {
-  it("usa parceiros?erp=1 (lista sem token) e ainda descarta um token, se vier", async () => {
+  it("lê parceiros com o token (o ERP cuida do cadastro desde 05/12): guarda só cifrado, nunca na tela", async () => {
     process.env.SITE_PEDIDOS_SENHA ??= "teste";
     const urls: string[] = [];
     const fake = (async (u: string | URL | Request) => {
@@ -184,9 +184,15 @@ describe("leitura dos Embaixadores no site", () => {
       return new Response(JSON.stringify(body), { status: 200 });
     }) as typeof fetch;
     const r = await fetchSitePartners(fake);
-    expect(urls.some((u) => /\/parceiros\?erp=1$/.test(u))).toBe(true);
-    expect(r.partners[0]).not.toHaveProperty("token");
+    expect(urls.some((u) => /\/parceiros$/.test(u))).toBe(true);
     expect(r.partners[0].nome).toBe(maria.nome);
+    process.env.MELHORENVIO_CLIENT_SECRET ??= "segredo-de-teste";
+    const { actor } = await setup();
+    await runAs(actor, "sales.manage", (tx, ctx) => importPartnersTx(tx, ctx, r.partners, []));
+    const m = (await partnersOverview(actor)).rows.find((x) => x.name === maria.nome)!;
+    const d = await partnerDetail(actor, m.id);
+    expect(JSON.stringify(d.partner)).not.toContain("a".repeat(48));
+    expect(d.panelLink).toBe(`https://osguardioesdapalavra.com.br/embaixador/#${"a".repeat(48)}`);
   });
 });
 

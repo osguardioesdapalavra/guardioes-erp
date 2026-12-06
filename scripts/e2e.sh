@@ -24,6 +24,7 @@ start() { setsid npx next start -p "$PORT" > /tmp/erp-e2e-server.log 2>&1 & echo
   echo "servidor não subiu"; cat /tmp/erp-e2e-server.log; exit 1; }
 # mata o grupo de processos inteiro (npx + servidor do Next), não só o npx
 stop() { [ -f /tmp/erp-e2e.pid ] && kill -- -"$(cat /tmp/erp-e2e.pid)" 2>/dev/null || true; sleep 1; }
+export MELHORENVIO_CLIENT_SECRET="${MELHORENVIO_CLIENT_SECRET:-segredo-e2e}"   # chave que cifra o token do painel
 node scripts/fake-site.mjs 3199 > /tmp/erp-e2e-site.log 2>&1 & FAKE=$!
 trap 'stop; kill $FAKE 2>/dev/null || true' EXIT
 

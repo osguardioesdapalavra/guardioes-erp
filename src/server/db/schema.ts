@@ -788,6 +788,8 @@ export const partners = erp.table("partners", {
   arkTracking: text("ark_tracking"),
   arkCost: numeric("ark_cost", { precision: 10, scale: 2 }),
   arkNotes: text("ark_notes"),
+  /** token do Painel do Embaixador, cifrado (secretbox) — 0028 */
+  panelToken: text("panel_token"),
 });
 
 export const coupons = erp.table("coupons", {

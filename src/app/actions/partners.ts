@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import {
   addAdjustment, attachToPayout, cancelPayout, closeMonth, deleteAdjustment, payPayout, savePartnerArk, savePartnerSettings, savePartnerTax,
 } from "@/server/modules/marketing/partners";
+import { addEnvoyContent, newPanelLink, saveEnvoy, setEnvoyActive, setEnvoyContentStatus } from "@/server/modules/marketing/partner-site";
 import { fileFrom } from "@/server/modules/files/attachments";
 import { syncFromSite } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
@@ -116,5 +117,54 @@ export async function arkAction(_: FormState, f: FormData): Promise<FormState> {
     const fin = r.finance === "criada" ? " O custo entrou no Financeiro como despesa de marketing." : r.finance === "atualizada" ? " Despesa de marketing atualizada no Financeiro."
       : r.finance === "cancelada" ? " A despesa de marketing foi cancelada no Financeiro." : "";
     return { ok: true, message: `Arca do Embaixador salva.${fin}`, at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+// ------------------------------------------------------------------ cadastro no ERP → site
+export async function envoyAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const id = str(f, "partnerId") || null;
+    const r = await saveEnvoy(await actorOf(), id, { name: str(f, "name"), gender: str(f, "gender") as "o", instagram: str(f, "instagram"),
+      whatsapp: str(f, "whatsapp"), email: str(f, "email"), pix: str(f, "pix"), city: str(f, "city"), notes: str(f, "notes"),
+      model: str(f, "model") as "comissao", discountPct: str(f, "discountPct"), commissionPct: str(f, "commissionPct"), coupon: str(f, "coupon") });
+    done(r.id);
+    const no = String(r.number).padStart(2, "0");
+    return { ok: true, message: id ? "Cadastro salvo no ERP e no site." : `Convocação feita: nº ${no}, cupom ${r.coupon}. Já está ativo no site.`, at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function envoyActiveAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const id = str(f, "partnerId"), active = str(f, "active") === "1";
+    await setEnvoyActive(await actorOf(), id, active);
+    done(id);
+    return { ok: true, message: active ? "Missão retomada: o cupom voltou a funcionar no site." : "Missão pausada: o cupom parou de funcionar no site.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function panelLinkAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const id = str(f, "partnerId");
+    await newPanelLink(await actorOf(), id);
+    done(id);
+    return { ok: true, message: "Novo link do painel gerado. O link antigo parou de funcionar: mande o novo.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function contentAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const id = str(f, "partnerId");
+    await addEnvoyContent(await actorOf(), id, { kind: str(f, "kind"), date: str(f, "date"), value: str(f, "value"), link: str(f, "link"), notes: str(f, "notes") });
+    done(id);
+    return { ok: true, message: "Conteúdo combinado (também no painel do site).", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function contentStatusAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const status = str(f, "status") as "entregue";
+    await setEnvoyContentStatus(await actorOf(), str(f, "contentId"), status, f.has("link") ? str(f, "link") : undefined);
+    done(str(f, "partnerId"));
+    return { ok: true, message: status === "entregue" ? "Conteúdo entregue: entra no próximo repasse." : status === "cancelado" ? "Conteúdo cancelado." : "Conteúdo voltou para combinado.", at: Date.now() };
   } catch (e) { return toFormState(e); }
 }

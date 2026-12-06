@@ -6,7 +6,7 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { ARK_STATUS, envoyNo, envoyTitle, housekeeping, MODELS, partnersOverview } from "@/server/modules/marketing/partners";
 import { getSiteSync } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
-import { CloseMonthDialog, SettingsDialog, SyncPartnersButton } from "./forms";
+import { CloseMonthDialog, EnvoyDialog, SettingsDialog, SyncPartnersButton } from "./forms";
 import { PartnerTabs } from "./tabs";
 
 export const metadata = { title: "Embaixadores da Palavra" };
@@ -33,6 +33,7 @@ export default async function Page() {
           <p className="versiculo">“Somos embaixadores de Cristo.”<cite>2 Coríntios 5:20</cite></p>
           <p>Cada família alcançada com o cupom do Embaixador gera comissão. Ela fica a liberar por {ov.settings.releaseDays} dias depois do pagamento e é paga todo dia {ov.settings.payDay}, com conteúdos entregues e ajustes.</p></div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {can(t, "sales.manage") && sync.configured && <EnvoyDialog nextNumber={Math.max(0, ...ov.rows.map((r) => r.number ?? 0)) + 1} />}
           {can(t, "sales.manage") && sync.configured && <SyncPartnersButton />}
           {fin && <SettingsDialog s={ov.settings} />}
           {fin && <CloseMonthDialog months={months} />}
@@ -50,9 +51,9 @@ export default async function Page() {
       </section>
 
       <section className="card" style={{ marginTop: 16 }}>
-        <div className="card-head"><h2>Embaixadores</h2><span className="muted small">a convocação, o cadastro e os cupons vêm do painel do site</span></div>
+        <div className="card-head"><h2>Embaixadores</h2><span className="muted small">convocação, cadastro e cupons feitos aqui vão para o site na hora</span></div>
         {ov.rows.length === 0 ? (
-          <p className="muted">Nenhum Embaixador ainda. Convoque no painel do site (/parceiros/admin.html) e clique em “Importar do site”.</p>
+          <p className="muted">Nenhum Embaixador ainda. Clique em “Convocar Embaixador”.</p>
         ) : (
           <div className="table-wrap"><table>
             <thead><tr><th>Embaixador</th><th>Cupom</th><th>Missão</th><th>Arca</th><th className="num">Frutos <span className="sub">vendas</span></th><th className="num">Pacotinhos</th>

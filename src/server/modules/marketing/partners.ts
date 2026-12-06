@@ -21,6 +21,7 @@ import {
 } from "@/server/db/schema";
 import { todayIn } from "@/server/lib/dates";
 import { DomainError } from "@/server/lib/errors";
+import { open as openBox, seal } from "@/server/lib/secretbox";
 import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
@@ -121,6 +122,18 @@ const dateIn = (iso: string | undefined | null, tz: string) => {
 };
 const pctStr = (v: unknown, dflt: number) => { const n = Number(v); return (Number.isFinite(n) && n >= 0 && n <= 100 ? n : dflt).toFixed(2); };
 
+/** Token do Painel do Embaixador: só guarda cifrado; sem a chave das integrações, não guarda (e não falha a importação). */
+function sealedToken(t: unknown): { panelToken?: string } {
+  if (typeof t !== "string" || !/^[0-9a-f]{48}$/.test(t)) return {};
+  try { return { panelToken: seal(t) }; } catch { return {}; }
+}
+export const PANEL_URL = "https://osguardioesdapalavra.com.br/embaixador/#";
+/** Link do painel a partir do token cifrado (null se não houver ou não abrir). */
+export function panelLink(box: string | null) {
+  if (!box) return null;
+  try { return PANEL_URL + openBox(box); } catch { return null; }
+}
+
 export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner[], cps: SiteCoupon[]): Promise<PartnerImportResult> {
   const res: PartnerImportResult = { partners: 0, coupons: 0, contents: 0, legacyPayments: 0, problems: [] };
   const now = new Date();
@@ -136,6 +149,7 @@ export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner
       siteCreatedAt: p.criado && Number.isFinite(Date.parse(p.criado)) ? new Date(p.criado) : null, syncedAt: now, updatedAt: now,
       number: Number.isInteger(Number(p.numero)) && Number(p.numero) >= 1 && Number(p.numero) <= 9999 ? Number(p.numero) : null,
       gender: p.genero === "a" ? "a" : "o",   // vazio = "o"
+      ...sealedToken(p.token),
     };
     const [row] = await tx.insert(partners).values({ orgId: ctx.orgId, externalId: String(p.id).slice(0, 60), ...v })
       .onConflictDoUpdate({ target: [partners.orgId, partners.externalId], set: v }).returning({ id: partners.id });
@@ -600,7 +614,9 @@ export async function partnerDetail(actor: Actor, id: string) {
       .where(and(eq(attachments.entityType, "partner_payout"), inArray(attachments.entityId, payouts.map((x) => x.id)))) : [];
     const cps = await tx.select().from(coupons).where(eq(coupons.partnerId, id)).orderBy(desc(coupons.active), asc(coupons.code));
     return {
-      partner: finance ? p : { ...p, pixKey: null, taxId: null, whatsapp: null, email: null },
+      partner: { ...(finance ? p : { ...p, pixKey: null, taxId: null, whatsapp: null, email: null }), panelToken: null },
+      // link do painel: só para quem cuida dos Embaixadores
+      panelLink: ctx.permissions.has("sales.manage") ? panelLink(p.panelToken) : null,
       finance, today, coupons: cps,
       commissions: comms.map((c) => ({ ...c, state: state(c) })), contents, adjustments,
       payouts: payouts.map((x) => ({ ...x, files: files.filter((f) => f.entityId === x.id) })),

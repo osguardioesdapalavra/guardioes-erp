@@ -20,7 +20,7 @@ import { logEvent, nextNumber, releaseAll } from "@/server/modules/sales/orders"
 import { housekeeping, importPartnersTx, partnerForCouponTx, syncCommissionsTx, type SiteCoupon, type SitePartner } from "@/server/modules/marketing/partners";
 
 const couponCode = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 30) || null;
-const siteUrl = (fn: string) => SITE_ORDERS_URL.replace(/pedidos(\/?)$/, `${fn}$1`);
+export const siteUrl = (fn: string) => SITE_ORDERS_URL.replace(/pedidos(\/?)$/, `${fn}$1`);
 
 export const SITE_ORDERS_URL = process.env.SITE_PEDIDOS_URL || "https://osguardioesdapalavra.com.br/.netlify/functions/pedidos";
 const KIT_SKU: Record<string, string> = { k1: "KIT-1", k3: "KIT-3", k6: "KIT-6" };
@@ -196,12 +196,10 @@ export async function fetchSitePartners(fetcher: typeof fetch = fetch): Promise<
     if (!r.ok) throw new DomainError("invalid_state", `O site respondeu ${r.status} em ${fn}.`);
     return r.json() as Promise<Record<string, unknown>>;
   };
-  // ?erp=1: o site já devolve a lista sem o token do link do influenciador (01/12)
-  const [p, c] = await Promise.all([get("parceiros?erp=1"), get("cupons")]);
+  // desde 05/12 o ERP cuida do cadastro: traz o token do Painel do Embaixador, que é guardado só cifrado (importPartnersTx)
+  const [p, c] = await Promise.all([get("parceiros"), get("cupons")]);
   if (!Array.isArray(p?.lista) || !Array.isArray(c?.cupons)) throw new DomainError("invalid_state", "Resposta de Embaixadores/cupons em formato inesperado.");
-  // o token nunca entra no ERP (descartado de novo aqui, por garantia)
-  const partners = (p.lista as SitePartner[]).map(({ token: _t, ...rest }) => { void _t; return rest as SitePartner; });
-  return { partners, coupons: c.cupons as SiteCoupon[] };
+  return { partners: p.lista as SitePartner[], coupons: c.cupons as SiteCoupon[] };
 }
 
 /** Busca no site, importa e guarda o resultado (para a tela mostrar quando foi a última vez). */

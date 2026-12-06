@@ -17,6 +17,18 @@ test("comissão do Embaixador vira repasse no dia 10 e é paga com NF; Arca e me
   await expect(row).toContainText("Embaixadora da Palavra");
   await expect(row).toContainText("9");   // 3 kits de 3
   await expect(page.getByText("Somos embaixadores de Cristo.").first()).toBeVisible();
+
+  // convocar direto no ERP: vai para o site e volta com número, cupom e link do painel
+  await page.getByRole("button", { name: "👑 Convocar Embaixador" }).click();
+  const conv = page.locator("dialog[open]");
+  await expect(conv).toContainText("Embaixador da Palavra nº 04");
+  await conv.getByLabel("Nome").fill("João Pedro");
+  await conv.getByLabel("Instagram").fill("@joaopedro");
+  await conv.getByLabel("WhatsApp").fill("(47) 97777-6666");
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/22-convocar.png` });
+  await conv.getByRole("button", { name: "Convocar" }).click();
+  await expect(page.locator(".toast-tx").last()).toContainText("Convocação feita: nº 04, cupom JOAOPEDRO10");
+  await expect(page.getByRole("row", { name: /Nº 04 · João Pedro/ })).toContainText("Embaixador da Palavra");
   if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/20-embaixadores-lista.png`, fullPage: true });
 
   // o fechamento de outubro pode já ter rodado sozinho ao abrir a tela; rodar de novo não duplica
@@ -56,10 +68,21 @@ test("comissão do Embaixador vira repasse no dia 10 e é paga com NF; Arca e me
   await arca.getByLabel("Custo da Arca (R$)").fill("45,90");
   await arca.getByRole("button", { name: "Salvar Arca" }).click();
   await expect(page.locator(".toast-tx").last()).toContainText("despesa de marketing");
-  // mensagens: convocação flexionada e a da Arca com o rastreio
+  // mensagens: convocação flexionada, já com o link do painel que veio do site (token guardado cifrado)
   const msg = page.locator("section", { has: page.getByRole("heading", { name: /Mensagens para a Embaixadora/ }) });
-  await msg.getByLabel(/Link do Painel/).fill("https://osguardioesdapalavra.com.br/embaixador/#tokenteste");
-  await expect(msg.getByLabel(/Texto da mensagem Convocação/)).toHaveValue(/a \*Embaixadora da Palavra nº 03\*[\s\S]*\/embaixador\/#tokenteste[\s\S]*#publi/);
+  await expect(msg.getByLabel(/Texto da mensagem Convocação/)).toHaveValue(/a \*Embaixadora da Palavra nº 03\*[\s\S]*\/embaixador\/#f{48}[\s\S]*#publi/);
+  // conteúdo combinado aqui e marcado como entregue
+  await page.getByRole("button", { name: "+ Combinar conteúdo" }).click();
+  const cd = page.locator("dialog[open]");
+  await cd.getByLabel("Tipo").selectOption("stories");
+  await cd.getByLabel("Valor (R$)").fill("50");
+  await cd.getByRole("button", { name: "Combinar" }).click();
+  await expect(page.locator(".toast-tx").last()).toContainText("Conteúdo combinado");
+  const st = page.getByRole("row", { name: /Stories/ });
+  await st.getByRole("button", { name: "Entregue" }).click();
+  await page.locator("dialog[open]").getByLabel("Link da publicação").fill("https://instagram.com/p/stories1");
+  await page.locator("dialog[open]").getByRole("button", { name: "Marcar como entregue" }).click();
+  await expect(page.getByRole("row", { name: /Stories/ })).toContainText("Entregue · a pagar");
   await expect(msg.getByRole("link", { name: "Abrir no WhatsApp" })).toHaveAttribute("href", /^https:\/\/wa\.me\/5547988887777\?text=/);
   await msg.getByRole("button", { name: "Arca enviada" }).click();
   await expect(msg.getByLabel(/Texto da mensagem Arca enviada/)).toHaveValue(/Rastreio: AB123456789BR/);
