@@ -332,6 +332,8 @@ export const orders = erp.table("orders", {
   modality: orderModality("modality").notNull().default("venda"),
   customerId: uuid("customer_id"),
   parentOrderId: uuid("parent_order_id"),
+  /** 0033: vendedor (herda o responsável pelo cliente quando não informado) */
+  sellerId: uuid("seller_id"),
 });
 
 export const orderItems = erp.table("order_items", {
@@ -694,6 +696,7 @@ export const finEntries = erp.table("fin_entries", {
   shipmentId: uuid("shipment_id"),
   /** Arca do Embaixador que gerou a despesa de marketing (0027) */
   partnerArkId: uuid("partner_ark_id"),
+  sellerCommissionId: uuid("seller_commission_id"),
 });
 
 export const consignmentPoints = erp.table("consignment_points", {
@@ -1041,10 +1044,60 @@ export const customers = erp.table("customers", {
   consignPrice: numeric("consign_price", { precision: 14, scale: 2 }),
   suggestedPrice: numeric("suggested_price", { precision: 14, scale: 2 }),
   consignUnitId: uuid("consign_unit_id"),
+  sellerId: uuid("seller_id"),
   notes: text("notes"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
   archivedAt: ts("archived_at"),
 });
 
-Object.assign(tables, { price_tables: priceTables, customers });
+// ---------------------------------------------------------------- comercial (0033)
+export const sellers = erp.table("sellers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  name: text("name").notNull(),
+  kind: text("kind").$type<"interno" | "externo">().notNull().default("interno"),
+  userId: uuid("user_id"),
+  email: citext("email"),
+  phone: text("phone"),
+  doc: text("doc"),
+  region: text("region"),
+  commissionPct: numeric("commission_pct", { precision: 5, scale: 2 }).notNull().default("0"),
+  pixKey: text("pix_key"),
+  notes: text("notes"),
+  active: boolean("active").notNull().default(true),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const goals = erp.table("goals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  metric: text("metric").$type<"pacotes" | "faturamento" | "pedidos" | "clientes_ativos" | "clientes_novos" | "ticket_medio">().notNull(),
+  scope: text("scope").$type<"empresa" | "vendedor" | "canal" | "cliente" | "segmento">().notNull().default("empresa"),
+  scopeRef: text("scope_ref"),
+  target: numeric("target", { precision: 14, scale: 2 }).notNull(),
+  fromMonth: date("from_month", { mode: "string" }).notNull(),
+  toMonth: date("to_month", { mode: "string" }),
+  onDashboard: boolean("on_dashboard").notNull().default(false),
+  notes: text("notes"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const sellerCommissions = erp.table("seller_commissions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  sellerId: uuid("seller_id").notNull(),
+  refMonth: date("ref_month", { mode: "string" }).notNull(),
+  orders: integer("orders").notNull().default(0),
+  base: numeric("base", { precision: 14, scale: 2 }).notNull(),
+  pct: numeric("pct", { precision: 5, scale: 2 }).notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+  status: text("status").$type<"fechada" | "cancelada">().notNull().default("fechada"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+Object.assign(tables, { price_tables: priceTables, customers, sellers, goals, seller_commissions: sellerCommissions });

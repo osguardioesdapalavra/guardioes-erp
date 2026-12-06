@@ -22,7 +22,7 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
           {can(t, "sales.read") && <NavLink href="/app/envios">Envios</NavLink>}
           {can(t, "production.read") && <NavLink href="/app/producao">Produção</NavLink>}
           {can(t, "inventory.read") && <NavLink href="/app/estoque">Estoque</NavLink>}
-          {can(t, "sales.read") && <NavLink href="/app/clientes">Clientes</NavLink>}
+          {can(t, "sales.read") && <NavLink href="/app/comercial">Comercial</NavLink>}
           {can(t, "sales.read") && <NavLink href="/app/influenciadores">Embaixadores</NavLink>}
           {can(t, "purchasing.read") && <NavLink href="/app/compras">Compras</NavLink>}
           {can(t, "finance.read") && <NavLink href="/app/financeiro/visao" match="/app/financeiro">Financeiro</NavLink>}
@@ -67,7 +67,7 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
           more={[
             ...(can(t, "sales.read") ? [{ href: "/app/envios", label: "Envios", icon: "" }] : []),
             ...(can(t, "inventory.read") ? [{ href: "/app/estoque", label: "Estoque", icon: "" }] : []),
-            ...(can(t, "sales.read") ? [{ href: "/app/clientes", label: "Clientes", icon: "" }] : []),
+            ...(can(t, "sales.read") ? [{ href: "/app/comercial", label: "Comercial", icon: "" }] : []),
             ...(can(t, "sales.read") ? [{ href: "/app/influenciadores", label: "Embaixadores", icon: "👑" }] : []),
             ...(can(t, "purchasing.read") ? [{ href: "/app/compras", label: "Compras", icon: "" }] : []),
             ...(can(t, "catalog.read") ? [{ href: "/app/catalogo", label: "Catálogo", icon: "" }] : []),

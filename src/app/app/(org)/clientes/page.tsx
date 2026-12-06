@@ -5,17 +5,18 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { customerSegments, listCustomers, priceTableNames } from "@/server/modules/customers/customers";
 import { CHANNEL_LABEL, type OrderChannel } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
+import { ComTabs } from "../comercial/tabs";
 
 export const metadata = { title: "Clientes" };
 const MOD = { venda: "Venda", faturada: "Faturada", consignacao: "Consignação" } as const;
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; segmento?: string; modalidade?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; segmento?: string; modalidade?: string; vendedor?: string }> }) {
   const t = await requireTenant();
   if (!can(t, "sales.read")) return <NoAccess />;
   const sp = await searchParams;
   const q = sp.q?.trim() || undefined;
   const [rows, segments, tables] = await Promise.all([
-    listCustomers(t, { q, segment: sp.segmento || undefined, modality: sp.modalidade || undefined }), customerSegments(t), priceTableNames(t)]);
+    listCustomers(t, { q, segment: sp.segmento || undefined, modality: sp.modalidade || undefined, sellerId: sp.vendedor || undefined }), customerSegments(t), priceTableNames(t)]);
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: t.timezone });
   const doc = (d: string | null) => !d ? null : d.length === 14 ? d.replace(/^(\w{2})(\w{3})(\w{3})(\w{4})(\w{2})$/, "$1.$2.$3/$4-$5") : d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
   return (
@@ -24,6 +25,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
         <div><h1>Clientes</h1><p>Um cadastro para todos: quem compra no site e no Mercado Livre entra sozinho; revendedores e pontos de consignado você cadastra aqui.</p></div>
         {can(t, "sales.manage") && <Link className="btn btn-accent" href="/app/clientes/novo">Novo cliente</Link>}
       </div>
+      <ComTabs on="clientes" />
       <section className="card">
         <form className="row filters" action="/app/clientes" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 10, marginBottom: 10 }}>
           <div className="field" style={{ margin: 0 }}><label htmlFor="q">Buscar</label>
@@ -34,7 +36,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
             <select id="modalidade" name="modalidade" defaultValue={sp.modalidade ?? ""}><option value="">Todas</option>
               {Object.entries(MOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
           <button className="btn btn-primary btn-sm">Filtrar</button>
-          {(q || sp.segmento || sp.modalidade) && <Link className="btn btn-ghost btn-sm" href="/app/clientes">Limpar</Link>}
+          {sp.vendedor && <input type="hidden" name="vendedor" value={sp.vendedor} />}
+          {(q || sp.segmento || sp.modalidade || sp.vendedor) && <Link className="btn btn-ghost btn-sm" href="/app/clientes">Limpar</Link>}
         </form>
         {rows.length === 0 ? <div className="empty"><h3>Nenhum cliente {q ? "com essa busca" : "ainda"}</h3></div> : (
           <div className="table-wrap"><table>

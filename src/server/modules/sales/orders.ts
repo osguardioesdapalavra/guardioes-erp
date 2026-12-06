@@ -104,6 +104,7 @@ export const orderSchema = customerSchema.extend({
   // consignação tem fluxo próprio (consignment.ts); aqui: venda paga, faturada (a prazo) e cortesia
   modality: z.enum(["venda", "faturada", "cortesia"]).default("venda"),
   customerId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
+  sellerId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
   priceTableId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
   courtesyReason: optText(300),
   channel: z.enum(ORDER_CHANNELS).default("manual"),
@@ -370,7 +371,7 @@ export async function createOrder(actor: Actor, input: OrderInput) {
     try {
       [order] = await tx.transaction(async (sp) => sp.insert(orders).values({
         orgId: ctx.orgId, number, kind: d.kind, channel: d.channel, lotId: d.lotId, unitId: d.unitId,
-        modality: d.modality, customerId: d.customerId,
+        modality: d.modality, customerId: d.customerId, sellerId: d.sellerId,
         priceDetail: { origem: "erp", modalidade: d.modality, ...(tableInfo ? { tabelaPreco: tableInfo } : {}),
           ...(d.modality === "cortesia" ? { cortesia: d.courtesyReason } : {}) },
         customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
@@ -442,7 +443,7 @@ export async function updateOrder(actor: Actor, orderId: string, input: OrderUpd
     await tx.delete(orderItems).where(eq(orderItems.orderId, o.id));
     await tx.insert(orderItems).values(priced.map((p) => ({ ...p, orgId: ctx.orgId, orderId: o.id })));
     const [order] = await tx.update(orders).set({
-      unitId: d.unitId, customerId: d.customerId ?? o.customerId, customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
+      unitId: d.unitId, customerId: d.customerId ?? o.customerId, sellerId: d.sellerId, customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
       customerDoc: d.customerDoc, shippingAddress: d.shippingAddress, notes: d.notes,
       subtotal: toDecimalString(subtotal), discount: toDecimalString(d.discount), shipping: toDecimalString(d.shipping),
       total: toDecimalString(total),

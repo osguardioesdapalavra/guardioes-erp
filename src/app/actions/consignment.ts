@@ -37,7 +37,7 @@ export async function createConsignmentAction(_: FormState, f: FormData): Promis
       })).id;
     }
     id = (await createConsignment(actor, {
-      customerId, fromUnitId: str(f, "unitId"), lines: orderLines(f), packPrice: str(f, "packPrice"),
+      customerId, sellerId: str(f, "sellerId"), fromUnitId: str(f, "unitId"), lines: orderLines(f), packPrice: str(f, "packPrice"),
       suggestedPrice: str(f, "suggestedPrice"), paymentDays: str(f, "paymentDays") || "0", settleRule: (str(f, "settleRule") || "mensal") as "mensal",
       soldOn: str(f, "soldOn"), notes: str(f, "notes"),
     } as never)).id;

@@ -23,13 +23,41 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
 
   await page.keyboard.press("Escape");
   // cliente novo (ponto de consignado) e as telas do novo pedido nas modalidades
-  await page.locator(".side").getByRole("link", { name: "Clientes" }).click();
+  // Comercial: vendedor e meta do mês (o Painel passa a mostrar a meta em pacotes)
+  await page.locator(".side").getByRole("link", { name: "Comercial" }).click();
+  await page.getByRole("navigation", { name: "Comercial" }).getByRole("link", { name: "Vendedores" }).click();
+  await page.getByRole("button", { name: "Novo vendedor" }).click();
+  let cdlg = page.locator("dialog[open]");
+  await cdlg.getByLabel("Nome").fill("Rafael Externo");
+  await cdlg.getByLabel("Tipo").selectOption("externo");
+  await cdlg.getByLabel("Comissão (%)").fill("5");
+  await cdlg.getByLabel("Região / rota").fill("Litoral SC");
+  await cdlg.getByRole("button", { name: "Cadastrar vendedor" }).click();
+  await expect(page.getByRole("row", { name: /Rafael Externo/ })).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/40-vendedores.png`, fullPage: true });
+  await page.getByRole("navigation", { name: "Comercial" }).getByRole("link", { name: "Metas" }).click();
+  await page.getByRole("button", { name: "Nova meta" }).click();
+  cdlg = page.locator("dialog[open]");
+  await cdlg.getByLabel("Meta por mês").fill("600");
+  await cdlg.getByRole("button", { name: "Criar meta" }).click();
+  await page.getByRole("button", { name: "Nova meta" }).click();
+  cdlg = page.locator("dialog[open]");
+  await cdlg.getByLabel("O que medir").selectOption("faturamento");
+  await cdlg.getByLabel("De quem").selectOption("vendedor");
+  await cdlg.getByLabel("Vendedor").selectOption({ label: "Rafael Externo" });
+  await cdlg.getByLabel("Meta por mês (R$)").fill("5.000,00");
+  await cdlg.getByRole("button", { name: "Criar meta" }).click();
+  await expect(page.getByRole("row", { name: /Rafael Externo/ })).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/41-metas.png`, fullPage: true });
+
+  await page.getByRole("navigation", { name: "Comercial" }).getByRole("link", { name: "Clientes" }).click();
   await page.getByRole("link", { name: "Novo cliente" }).click();
   await page.getByRole("radio", { name: "Jurídica (CNPJ)" }).check();
   await page.getByLabel("Razão social").fill("Livraria Shalom");
   await page.getByLabel("Segmento").fill("Livraria");
   await page.getByLabel("Compra normalmente").selectOption("consignacao");
   await page.getByLabel("Paga quantos dias depois do acerto").fill("15");
+  await page.getByLabel("Vendedor responsável").selectOption({ label: "Rafael Externo" });
   await page.getByRole("button", { name: "Cadastrar cliente" }).click();
   await expect(page.getByRole("heading", { name: "Livraria Shalom" })).toBeVisible();
 
@@ -71,6 +99,12 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.goto("/app/pedidos?aba=atacado");
   await expect(page.getByRole("row", { name: /Livraria Shalom/ }).first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/36-pedidos-atacado.png`, fullPage: true });
+  await page.goto("/app/comercial");
+  await expect(page.getByRole("row", { name: /Rafael Externo/ })).toContainText("R$ 598,00");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/42-comercial.png`, fullPage: true });
+  await page.goto("/app");
+  await expect(page.getByText(/Pacotes vendidos · meta de/)).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/43-painel-meta.png`, fullPage: true });
   await page.goto("/app");
 
   await page.locator(".side").getByRole("link", { name: "Financeiro" }).click();

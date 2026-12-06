@@ -6,6 +6,7 @@ import { customerSegments } from "@/server/modules/customers/customers";
 import { listPriceTables } from "@/server/modules/sales/pricing";
 import { requireTenant } from "@/server/web/session";
 import { CustomerForm } from "../customer-form";
+import { listSellers } from "@/server/modules/commercial/commercial";
 
 export const metadata = { title: "Novo cliente" };
 
@@ -17,7 +18,7 @@ export default async function Page() {
     <>
       <div className="crumbs"><Link href="/app/clientes">Clientes</Link> / Novo</div>
       <div className="page-head"><div><h1>Novo cliente</h1><p>Pessoa física ou empresa. O CEP preenche o endereço (e o código IBGE da nota).</p></div></div>
-      <CustomerForm action={createCustomerAction} tables={tables} segments={segments}
+      <CustomerForm sellers={(await listSellers(t)).map((x) => ({ id: x.s.id, name: x.s.name }))} action={createCustomerAction} tables={tables} segments={segments}
         initial={{ person: "pf", name: "", tradeName: "", doc: "", ie: "", ieStatus: "nao_contribuinte", segment: "", contactName: "", phone: "", whatsapp: "", email: "",
           cep: "", street: "", number: "", complement: "", district: "", city: "", uf: "", ibge: "", priceTableId: "", defaultModality: "venda",
           paymentDays: "0", settleRule: "mensal", consignPrice: "", suggestedPrice: "", notes: "" }} />

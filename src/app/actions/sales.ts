@@ -26,7 +26,7 @@ function orderFields(f: FormData): OrderInput {
   return {
     kind: str(f, "kind") as OrderInput["kind"],
     modality: (str(f, "modality") || "venda") as OrderInput["modality"],
-    customerId: str(f, "customerId"), priceTableId: str(f, "priceTableId"), courtesyReason: str(f, "courtesyReason"),
+    customerId: str(f, "customerId"), sellerId: str(f, "sellerId"), priceTableId: str(f, "priceTableId"), courtesyReason: str(f, "courtesyReason"),
     channel: (str(f, "channel") || "manual") as OrderInput["channel"],
     lotId: str(f, "kind") === "pre_venda" ? str(f, "lotId") || null : null, unitId: str(f, "unitId"),
     customerName: str(f, "customerName"), customerEmail: str(f, "customerEmail"), customerPhone: str(f, "customerPhone"),

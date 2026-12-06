@@ -6,6 +6,7 @@
  *  3. leva ao Painel do Embaixador os Pix já pagos no ERP.
  * Tudo idempotente: rodar de novo (ou abrir a tela) não duplica nada.
  */
+import { closeSellerCommissions } from "@/server/modules/commercial/commercial";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/server/db/client";
@@ -46,6 +47,8 @@ export async function dailyRoutine(fetcher: typeof fetch = fetch) {
       if (before && before.rows.length === 0 && after.rows.length > 0) await mailSummary(actor, after.month, after.rows, c.carried);
     } catch (e) { done.closed = e instanceof Error ? e.message.slice(0, 120) : "erro"; }
     try { done.site_payments = await syncPayoutsToSite(actor, fetcher); } catch { done.site_payments = "erro"; }
+    // comissão dos vendedores do mês anterior (idempotente: só fecha quem ainda não foi fechado)
+    try { done.sellers = (await closeSellerCommissions(actor)).closed.length; } catch (e) { done.sellers = e instanceof Error ? e.message.slice(0, 120) : "erro"; }
     report.push(done);
   }
   return report;

@@ -15,7 +15,7 @@ const AREAS: Record<string, { label: string; types: string[] }> = {
   compras: { label: "Compras", types: ["purchase", "supplier"] },
   financeiro: { label: "Financeiro", types: ["fin_entry", "fin_account", "partner_payout"] },
   influenciadores: { label: "Embaixadores", types: ["partner", "partner_settings", "partner_payout"] },
-  clientes: { label: "Clientes e preços", types: ["customer", "price_table", "consignment_point"] },
+  clientes: { label: "Comercial e clientes", types: ["customer", "price_table", "consignment_point", "seller", "goal"] },
   acesso: { label: "Equipe e acesso", types: ["session", "user", "membership", "invitation", "role", "organization", "company", "unit"] },
 };
 
@@ -45,6 +45,8 @@ const LABELS: Record<string, string> = {
   "consignment.shipped": "Enviou consignado", "consignment.settled": "Acertou consignado",
   "consignment.created": "Criou consignado", "consignment.restocked": "Repôs consignado",
   "customer.created": "Cadastrou cliente", "customer.updated": "Alterou cliente",
+  "seller.created": "Cadastrou vendedor", "seller.updated": "Alterou vendedor", "seller.customers": "Mudou carteira de vendedor",
+  "seller.commission.closed": "Fechou comissão de vendedor", "goal.created": "Criou meta", "goal.updated": "Alterou meta", "goal.ended": "Encerrou meta",
   "price_table.created": "Criou tabela de preço", "price_table.updated": "Alterou tabela de preço",
 };
 

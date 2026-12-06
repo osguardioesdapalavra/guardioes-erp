@@ -43,7 +43,7 @@ test("fluxo da fundação de ponta a ponta", async ({ browser, page, baseURL }) 
   await expect(page.getByRole("heading", { name: "Olá, Daniel." })).toBeVisible();
   await expect(page.locator(".role-chip")).toHaveText("Administrador");
   // painel sem vendas ainda: sem pendências e sem números inventados
-  await expect(page.getByRole("heading", { name: "Curva de vendas" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Curva do mês" })).toBeVisible();
   await expect(page.getByText("Nada pendente")).toBeVisible();
   await shot(page, "02-painel");
 
@@ -138,8 +138,9 @@ test("fluxo da fundação de ponta a ponta", async ({ browser, page, baseURL }) 
   await outro.getByLabel("Nome da organização").fill("Outra Fábrica");
   await outro.getByRole("button", { name: "Criar conta e organização" }).click();
   await expect(outro).toHaveURL(/\/app$/);
-  const vaz = await outro.goto(`/app/empresas/${companyId}`);
-  expect(vaz?.status()).toBe(404);
+  // com o carregamento instantâneo (loading.tsx) a página já começa a responder antes: o status fica 200, o conteúdo é "Não encontrado"
+  await outro.goto(`/app/empresas/${companyId}`);
+  await expect(outro.getByRole("heading", { name: "Não encontrado" })).toBeVisible();
   expect((await outro.request.get(`/api/v1/companies/${companyId}`)).status()).toBe(404);
   const outrasEmpresas = await (await outro.request.get("/api/v1/companies")).json();
   expect(outrasEmpresas.data).toHaveLength(0);

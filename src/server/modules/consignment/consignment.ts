@@ -99,6 +99,7 @@ async function addToLines(tx: Tx, ctx: TenantCtx, o: typeof orders.$inferSelect,
 
 export const consignSchema = z.object({
   customerId: z.uuid("Escolha o cliente."),
+  sellerId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
   fromUnitId: z.uuid("Escolha de onde sai."),
   lines: z.array(z.object({ itemId: z.uuid(), qty: qtyInt("Quantidade") })).min(1, "Inclua pelo menos um item."),
   packPrice: moneyStr("Preço por pacotinho"),
@@ -132,7 +133,7 @@ export async function createConsignment(actor: Actor, input: z.input<typeof cons
     const when = d.soldOn && d.soldOn !== today ? new Date(`${d.soldOn}T15:00:00Z`) : new Date();
     const [o] = await tx.insert(orders).values({
       orgId: ctx.orgId, number, kind: "pronta_entrega", channel: "ponto_venda", modality: "consignacao", status: "aberto", unitId,
-      customerId: c.id, customerName: c.name, customerEmail: c.email, customerPhone: c.phone ?? c.whatsapp, customerDoc: c.doc,
+      customerId: c.id, sellerId: d.sellerId ?? c.sellerId, customerName: c.name, customerEmail: c.email, customerPhone: c.phone ?? c.whatsapp, customerDoc: c.doc,
       shippingAddress: { cep: c.cep ?? undefined, logradouro: c.street ?? undefined, numero: c.number ?? undefined, complemento: c.complement ?? undefined,
         bairro: c.district ?? undefined, cidade: c.city ?? undefined, uf: c.uf ?? undefined },
       subtotal: "0.00", discount: "0.00", shipping: "0.00", total: "0.00", notes: d.notes, createdBy: ctx.userId, createdAt: when,
@@ -216,7 +217,7 @@ export async function settleConsignment(actor: Actor, orderId: string, input: z.
       const due = addDays(d.settledOn, days);
       const [s] = await tx.insert(orders).values({
         orgId: ctx.orgId, number, kind: "pronta_entrega", channel: "ponto_venda", modality: d.paidNow ? "venda" : "faturada", status: "entregue",
-        unitId: o.unitId, customerId: c.id, parentOrderId: o.id,
+        unitId: o.unitId, customerId: c.id, parentOrderId: o.id, sellerId: o.sellerId,
         customerName: c.name, customerEmail: c.email, customerPhone: c.phone ?? c.whatsapp, customerDoc: c.doc, shippingAddress: o.shippingAddress,
         subtotal: toDecimalString(total), discount: "0.00", shipping: "0.00", total: toDecimalString(total),
         paymentDueOn: d.paidNow ? null : due, paidAt: d.paidNow ? when : null, paymentMethod: d.paidNow?.paymentMethod ?? null,

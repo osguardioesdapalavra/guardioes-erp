@@ -7,10 +7,12 @@ import { financeInsights } from "@/server/modules/insights/finance-insights";
 import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
-import { loadDashboard, type Pace } from "@/server/modules/insights/dashboard";
+import { loadDashboard, weekTable, type Pace } from "@/server/modules/insights/dashboard";
+import { commercialMonth, dashboardGoal } from "@/server/modules/commercial/commercial";
+import { dailyOf, METRICS, monthEnd } from "@/server/modules/commercial/metrics";
 import { orgOverview } from "@/server/modules/organizations/organizations";
 import { productionDemand } from "@/server/modules/sales/orders";
-import { CHANNEL_LABEL, formatOrderNumber, type OrderChannel } from "@/server/modules/sales/format";
+import { CHANNEL_FILTER_LABEL, formatOrderNumber, type ChannelFilter } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 
 export const metadata = { title: "Painel" };
@@ -31,18 +33,30 @@ export default async function Painel() {
     after(async () => { try { if (await shouldAutoSync(actor)) await syncFromSite(actor); } catch { /* aparece na tela de pedidos */ } });
   }
   const finOk = can(t, "finance.read");
-  const [d, ov, demand, fin, fi] = await Promise.all([
+  const [d, ov, demand, fin, fi, com] = await Promise.all([
     loadDashboard(t), orgOverview(t), salesOk ? productionDemand(t) : Promise.resolve({ orders: 0, rows: [] }),
     finOk ? financeOverview(t).then((x) => x.totals) : Promise.resolve(null),
     finOk ? financeInsights(t, { weeks: 8, months: 4, historyDays: 30 }) : Promise.resolve(null),
+    salesOk ? commercialMonth(t) : Promise.resolve(null),
   ]);
   const rs = (c: bigint) => Number(c) / 100;
   const MON = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   const first = t.session.user.name.split(" ")[0];
-  const s = d.sales, p = s?.lotPace ?? null;
+  const s = d.sales;
+  // meta do mês da empresa (Comercial › Metas): a marcada "no painel", senão a de pacotes
+  const goal = com ? dashboardGoal(com.goals) : null;
+  const p: Pace | null = goal?.pace ?? null;
+  const metric = goal?.goal.metric ?? "pacotes";
+  const money = METRICS[metric].money;
+  const show = (v: number) => (money ? brl0(v / 100) : fmtNum(v));
+  const mStart = d.monthStart, mEnd = monthEnd(d.monthStart.slice(0, 7));
+  const daily = com ? dailyOf(com.rows, metric).map((x) => ({ d: x.d, n: money ? x.n / 100 : x.n, v: x.v })) : [];
+  const weeks = com ? weekTable({ start: mStart, end: mEnd, today: d.today, target: goal ? (money ? goal.target / 100 : goal.target) : null,
+    daily: dailyOf(com.rows, metric === "faturamento" ? "faturamento" : "pacotes").map((x) => ({ d: x.d, n: metric === "faturamento" ? Math.round(x.n / 100) : x.n })),
+    itemDaily: com.itemDaily }) : null;
   const todayMonth = new Date().toLocaleDateString("en-CA", { timeZone: t.timezone }).slice(0, 7);
   const missingRows = demand.rows.filter((r) => Number(r.missing) > 0).sort((a, b) => Number(b.missing) - Number(a.missing));
-  const growth = s ? pct(s.month.revenue, s.month.prevRevenue) : null;
+  const growth = com ? pct(com.totals.faturamento, com.prev.faturamento) : null;
   const monthName = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" }).format(new Date(`${d.monthStart}T12:00:00Z`));
 
   const alerts: { tone: "danger" | "warn" | "ok"; title: string; text: string; href: string; cta: string }[] = [];
@@ -76,37 +90,39 @@ export default async function Painel() {
         </div>
       </div>
 
-      {s && (
-        <section className="card dash-hero" aria-label="Meta de vendas">
-          {s.lot && p ? (
+      {s && com && (
+        <section className="card dash-hero" aria-label="Meta do mês">
+          {goal && p ? (
             <div>
-              <div className="eyebrow">Pedidos pagos · {s.lot.name}</div>
-              <div className="dash-big"><b>{p.done}</b><span>de {p.target}</span></div>
-              <GoalBar done={p.done} target={p.target} expected={p.status === "nao_comecou" ? undefined : p.expectedToday} />
+              <div className="eyebrow">{METRICS[metric].label} · meta de {monthName}</div>
+              <div className="dash-big"><b>{show(p.done)}</b><span>de {show(p.target)}</span></div>
+              <GoalBar done={p.done} target={p.target} expected={p.expectedToday} label={`alvo hoje ${show(p.expectedToday)}`} />
               <div className="dash-foot">
-                <span>{ddmm(s.lot.start)} a {ddmm(s.lot.end)} · dia {p.elapsed} de {p.totalDays} · {p.goalPct}% da meta</span>
+                <span>{ddmm(mStart)} a {ddmm(mEnd)} · dia {p.elapsed} de {p.totalDays} · {p.goalPct}% da meta</span>
                 <span className={`badge ${STATUS[p.status][1]}`}>{STATUS[p.status][0]}</span>
               </div>
-              {s.lot.open > 0 && <p className="muted small" style={{ marginTop: 10 }}>+ {s.lot.open} pedido(s) do lote aguardando pagamento.</p>}
+              <p className="muted small" style={{ marginTop: 10 }}>{fmtNum(com.totals.pacotes)} pacotes · {formatBRL(com.totals.faturamento)} · {com.totals.pedidos} pedido(s) no mês
+                {s.month.open > 0 ? ` · + ${s.month.open} aguardando pagamento` : ""}. <Link href="/app/comercial">Ver o Comercial</Link></p>
             </div>
           ) : (
             <div>
-              <div className="eyebrow">Vendido em {monthName}</div>
-              <div className="dash-big"><b>{formatBRL(s.month.revenue)}</b></div>
-              <p className="muted">{s.month.paid} pedido(s) pago(s). Crie um lote em Configurações › Lotes para acompanhar uma meta.</p>
+              <div className="eyebrow">Pacotes vendidos em {monthName}</div>
+              <div className="dash-big"><b>{fmtNum(com.totals.pacotes)}</b><span>pacotes</span></div>
+              <p className="muted">{formatBRL(com.totals.faturamento)} em {com.totals.pedidos} pedido(s).{" "}
+                {can(t, "sales.manage") ? <Link href="/app/comercial/metas">Defina a meta do mês</Link> : "Sem meta definida"} para acompanhar o ritmo aqui.</p>
             </div>
           )}
           <div className="tiles">
             {p ? <>
-              <div className="tile"><div className="label">Alvo de hoje</div><div className="value">{fmtNum(p.expectedToday)}</div><div className="hint">pedidos pagos até hoje</div></div>
-              <div className={`tile ${p.gap < 0 ? "danger" : "ok"}`}><div className="label">Gap</div><div className="value">{p.gap > 0 ? "+" : ""}{fmtNum(p.gap)}</div><div className="hint">realizado − alvo</div></div>
-              <div className={`tile ${p.pacePct !== null && p.pacePct < 95 ? "danger" : "ok"}`}><div className="label">% do ritmo</div><div className="value">{p.pacePct ?? "—"}{p.pacePct !== null && "%"}</div><div className="hint">{p.pacePct === null ? "cedo para medir · " : ""}{p.goalPct}% da meta do lote</div></div>
-              <div className="tile"><div className="label">Faltam</div><div className="value">{p.missing}</div><div className="hint">{p.remaining} dia(s) até fechar</div></div>
-              <div className="tile"><div className="label">Por dia</div><div className="value">{p.perDay === null ? "—" : fmtNum(p.perDay)}</div><div className="hint">amanhã precisa ter {p.tomorrow}</div></div>
-              <div className="tile warn"><div className="label">Previsão</div><div className="value">{p.forecast ?? "—"}</div><div className="hint">no ritmo atual</div></div>
+              <div className="tile"><div className="label">Alvo de hoje</div><div className="value">{show(p.expectedToday)}</div><div className="hint">{METRICS[metric].unit === "R$" ? "acumulado até hoje" : `${METRICS[metric].unit} até hoje`}</div></div>
+              <div className={`tile ${p.gap < 0 ? "danger" : "ok"}`}><div className="label">Gap</div><div className="value">{p.gap > 0 ? "+" : ""}{show(p.gap)}</div><div className="hint">realizado − alvo</div></div>
+              <div className={`tile ${p.pacePct !== null && p.pacePct < 95 ? "danger" : "ok"}`}><div className="label">% do ritmo</div><div className="value">{p.pacePct ?? "—"}{p.pacePct !== null && "%"}</div><div className="hint">{p.pacePct === null ? "cedo para medir · " : ""}{p.goalPct}% da meta do mês</div></div>
+              <div className="tile"><div className="label">Faltam</div><div className="value">{show(p.missing)}</div><div className="hint">{p.remaining} dia(s) até o fim do mês</div></div>
+              <div className="tile"><div className="label">Por dia</div><div className="value">{p.perDay === null ? "—" : show(p.perDay)}</div><div className="hint">amanhã precisa ter {show(p.tomorrow)}</div></div>
+              <div className="tile warn"><div className="label">Previsão</div><div className="value">{p.forecast === null ? "—" : show(p.forecast)}</div><div className="hint">no ritmo atual</div></div>
             </> : <>
-              <div className="tile"><div className="label">Pedidos pagos</div><div className="value">{s.month.paid}</div><div className="hint">no mês</div></div>
-              <div className="tile"><div className="label">Ticket médio</div><div className="value">{formatBRL(s.month.ticket)}</div><div className="hint">por pedido pago</div></div>
+              <div className="tile"><div className="label">Pedidos</div><div className="value">{com.totals.pedidos}</div><div className="hint">vendas confirmadas no mês</div></div>
+              <div className="tile"><div className="label">Ticket médio</div><div className="value">{formatBRL(com.totals.ticket)}</div><div className="hint">por pedido</div></div>
               <div className={`tile ${growth !== null && growth < 0 ? "danger" : "ok"}`}><div className="label">x mês anterior</div>
                 <div className="value">{growth === null ? "—" : `${growth > 0 ? "+" : ""}${growth}%`}</div><div className="hint">até o mesmo dia</div></div>
             </>}
@@ -114,25 +130,26 @@ export default async function Painel() {
         </section>
       )}
 
-      {s && (
+      {s && com && (
         <div className="grid-curve" style={{ marginTop: 16 }}>
           <section className="card">
-            <div className="card-head"><h2>Curva de vendas</h2>
-              <div className="chart-legend"><span><i />Pagos acumulados</span>{s.lot && <span><i className="dash" />Meta do lote</span>}</div></div>
+            <div className="card-head"><h2>Curva do mês</h2>
+              <div className="chart-legend"><span><i />{METRICS[metric].short} acumulado</span>{goal && <span><i className="dash" />Meta do mês</span>}</div></div>
             <div className="chart-scroll">
-              <CurveChart start={s.curve.start} end={s.curve.end} today={d.today} target={s.lot?.capacity ?? null} daily={s.curve.daily} />
+              <CurveChart start={mStart} end={mEnd} today={d.today} target={goal ? (money ? goal.target / 100 : goal.target) : null} daily={daily}
+                unit={money ? "reais" : METRICS[metric].unit} />
             </div>
             {(() => {
-              const todayN = s.curve.daily.find((x) => x.d === d.today)?.n ?? 0;
-              const best = s.curve.daily.reduce((a, x) => (x.n > a.n ? x : a), { d: "", n: 0 });
-              const days = p ? p.elapsed : Number(d.today.slice(8, 10));
-              const total = s.curve.daily.reduce((a, x) => a + x.n, 0);
-              const value = s.curve.daily.reduce((a, x) => a + x.v, 0n);
+              const fmtD = (n: number) => (money ? brl0(n) : fmtNum(n));
+              const todayN = daily.find((x) => x.d === d.today)?.n ?? 0;
+              const best = daily.reduce((a, x) => (x.n > a.n ? x : a), { d: "", n: 0 });
+              const days = Number(d.today.slice(8, 10));
+              const total = daily.reduce((a, x) => a + x.n, 0);
               return <div className="curve-sum">
-                <div className="tile"><div className="label">Hoje</div><div className="value">{todayN}</div></div>
-                <div className="tile"><div className="label">Média por dia</div><div className="value">{days ? fmtNum(total / days) : "—"}</div></div>
-                <div className="tile"><div className="label">Melhor dia</div><div className="value">{best.n || "—"}</div><div className="hint">{best.d ? ddmm(best.d) : ""}</div></div>
-                <div className="tile" style={{ flexGrow: 1.6 }}><div className="label">Faturado no lote</div><div className="value">{formatBRL(value)}</div></div>
+                <div className="tile"><div className="label">Hoje</div><div className="value">{fmtD(todayN)}</div></div>
+                <div className="tile"><div className="label">Média por dia</div><div className="value">{days ? fmtD(total / days) : "—"}</div></div>
+                <div className="tile"><div className="label">Melhor dia</div><div className="value">{best.n ? fmtD(best.n) : "—"}</div><div className="hint">{best.d ? ddmm(best.d) : ""}</div></div>
+                <div className="tile" style={{ flexGrow: 1.6 }}><div className="label">Faturado no mês</div><div className="value">{formatBRL(com.totals.faturamento)}</div></div>
               </div>;
             })()}
           </section>
@@ -176,23 +193,23 @@ export default async function Painel() {
       )}
 
 
-      {s && s.weeks.weeks.length > 1 && (
+      {weeks && weeks.weeks.length > 1 && (
         <section className="card" style={{ marginTop: 16 }}>
           <div className="card-head"><h2>Ritmo semana a semana</h2>
-            <span className="muted small">Semanas passadas: acumulado <sub>/alvo</sub>. Seguintes: quanto o acumulado precisa ter.</span></div>
+            <span className="muted small">Itens vendidos por semana. Semanas passadas: acumulado <sub>/alvo</sub>. Seguintes: quanto o acumulado precisa ter.</span></div>
           <div className="table-wrap"><table className="weeks">
-            <thead><tr><th>Produto</th>{s.weeks.weeks.map((w) => <th key={w.from} className={w.current ? "now" : undefined}>{ddmm(w.from)}<small>a {ddmm(w.to)}</small></th>)}<th>Total</th></tr></thead>
+            <thead><tr><th>Produto</th>{weeks.weeks.map((w) => <th key={w.from} className={w.current ? "now" : undefined}>{ddmm(w.from)}<small>a {ddmm(w.to)}</small></th>)}<th>Total</th></tr></thead>
             <tbody>
-              {s.weeks.items.map((it) => (
+              {weeks.items.map((it) => (
                 <tr key={it.name}><td>{it.name}</td>
-                  {it.cells.map((c, i) => <td key={i} className={s.weeks.weeks[i].current ? "now" : undefined}>{s.weeks.weeks[i].past || s.weeks.weeks[i].current ? c : ""}</td>)}
+                  {it.cells.map((c, i) => <td key={i} className={weeks.weeks[i].current ? "now" : undefined}>{weeks.weeks[i].past || weeks.weeks[i].current ? c : ""}</td>)}
                   <td><b>{it.total}</b></td></tr>))}
-              <tr className="total"><td>Pedidos pagos</td>
-                {s.weeks.weeks.map((w) => (
+              <tr className="total"><td>{metric === "faturamento" ? "Faturamento (R$)" : "Pacotes vendidos"}</td>
+                {weeks.weeks.map((w) => (
                   <td key={w.from} className={w.current ? "now" : undefined}>{w.past || w.current
                     ? <span className={`wk ${w.target === null ? "" : w.acc >= w.target ? "ok" : "bad"}`}>{w.acc}{w.target !== null && <sub>/{w.target}</sub>}</span>
                     : <b>{w.target ?? ""}</b>}</td>))}
-                <td><b>{s.weeks.weeks.at(-1)?.target ?? ""}</b></td></tr>
+                <td><b>{weeks.weeks.at(-1)?.target ?? ""}</b></td></tr>
             </tbody>
           </table></div>
         </section>
@@ -204,8 +221,8 @@ export default async function Painel() {
             <div className="card-head"><h2>Mais vendidos</h2><span className="muted small">{monthName}</span></div>
             {s.mix.length === 0 ? <p className="muted">Nenhum pedido pago no mês ainda.</p>
               : <HBars rows={s.mix.map((m) => ({ label: m.name, value: m.qty, sub: formatBRL(m.v) }))} />}
-            {s.channels.length > 0 && <div style={{ marginTop: 18 }}><div className="eyebrow" style={{ marginBottom: 8 }}>Canais</div>
-              <SplitBar parts={s.channels.map((c, i) => ({ label: CHANNEL_LABEL[c.channel as OrderChannel] ?? c.channel, value: c.n, color: CH_COLORS[i % CH_COLORS.length], display: formatBRL(c.v) }))} /></div>}
+            {com && com.byChannel.length > 0 && <div style={{ marginTop: 18 }}><div className="eyebrow" style={{ marginBottom: 8 }}>Canais</div>
+              <SplitBar parts={com.byChannel.map((c, i) => ({ label: CHANNEL_FILTER_LABEL[c.key as ChannelFilter] ?? c.key, value: c.pedidos, color: CH_COLORS[i % CH_COLORS.length], display: formatBRL(c.faturamento) }))} /></div>}
           </section>
           <section className="card">
             <div className="card-head"><h2>Pagamentos</h2><span className="muted small">{monthName}</span></div>

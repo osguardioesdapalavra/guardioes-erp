@@ -9,6 +9,7 @@ import { customerSegments, getCustomer } from "@/server/modules/customers/custom
 import { channelLabel, formatOrderNumber, MODALITY_LABEL, statusLabel, STATUS_TONE } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 import { CustomerForm } from "../customer-form";
+import { listSellers } from "@/server/modules/commercial/commercial";
 
 export const metadata = { title: "Cliente" };
 const dec = (v: string | null) => (v ? v.replace(".", ",") : "");
@@ -68,11 +69,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <details className="card" open={!c.doc && c.defaultModality !== "venda"}>
           <summary><b>Cadastro e condições</b> <span className="muted small">(dados, endereço, tabela de preço, prazo)</span></summary>
           <div style={{ marginTop: 12 }}>
-            <CustomerForm action={updateCustomerAction} tables={d.tables} segments={segments}
+            <CustomerForm sellers={(await listSellers(t)).map((x) => ({ id: x.s.id, name: x.s.name }))} action={updateCustomerAction} tables={d.tables} segments={segments}
               initial={{ id: c.id, person: c.person, name: c.name, tradeName: c.tradeName ?? "", doc: c.doc ?? "", ie: c.ie ?? "", ieStatus: c.ieStatus,
                 segment: c.segment ?? "", contactName: c.contactName ?? "", phone: c.phone ?? "", whatsapp: c.whatsapp ?? "", email: c.email ?? "",
                 cep: c.cep ?? "", street: c.street ?? "", number: c.number ?? "", complement: c.complement ?? "", district: c.district ?? "", city: c.city ?? "",
-                uf: c.uf ?? "", ibge: c.ibge ?? "", priceTableId: c.priceTableId ?? "", defaultModality: c.defaultModality, paymentDays: String(c.paymentDays),
+                uf: c.uf ?? "", ibge: c.ibge ?? "", priceTableId: c.priceTableId ?? "", sellerId: c.sellerId ?? "", defaultModality: c.defaultModality, paymentDays: String(c.paymentDays),
                 settleRule: c.settleRule, consignPrice: dec(c.consignPrice), suggestedPrice: dec(c.suggestedPrice), notes: c.notes ?? "" }} />
           </div>
         </details>

@@ -49,6 +49,7 @@ export const customerSchema = z.object({
   uf: z.string().trim().toUpperCase().nullish().transform((v) => v || null).refine((v) => v === null || /^[A-Z]{2}$/.test(v), "UF inválida."),
   ibge: digits(/^\d{7}$/, "Código IBGE com 7 números."),
   priceTableId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
+  sellerId: z.uuid().nullish().or(z.literal("")).transform((v) => v || null),
   defaultModality: z.enum(["venda", "faturada", "consignacao"]).default("venda"),
   paymentDays: z.coerce.number().int("Dias inteiros.").min(0).max(180).default(0),
   settleRule: z.enum(["mensal", "quinzenal", "visita", "outro"]).default("mensal"),
@@ -92,7 +93,7 @@ export async function updateCustomer(actor: Actor, id: string, input: CustomerIn
   });
 }
 
-export type CustomerFilter = { q?: string; segment?: string; channel?: string; modality?: string };
+export type CustomerFilter = { q?: string; segment?: string; channel?: string; modality?: string; sellerId?: string };
 
 export async function listCustomers(actor: Actor, f: CustomerFilter = {}) {
   return runAs(actor, "sales.read", async (tx) => {
@@ -105,6 +106,7 @@ export async function listCustomers(actor: Actor, f: CustomerFilter = {}) {
     }
     if (f.segment) where.push(eq(customers.segment, f.segment));
     if (f.channel) where.push(eq(customers.originChannel, f.channel));
+    if (f.sellerId && /^[0-9a-f-]{36}$/.test(f.sellerId)) where.push(eq(customers.sellerId, f.sellerId));
     if (f.modality === "venda" || f.modality === "faturada" || f.modality === "consignacao") where.push(eq(customers.defaultModality, f.modality));
     return tx.select({
       c: customers,
@@ -146,7 +148,7 @@ export async function customerOptions(actor: Actor, ids?: string[]) {
     whatsapp: customers.whatsapp, cep: customers.cep, street: customers.street, number: customers.number, complement: customers.complement,
     district: customers.district, city: customers.city, uf: customers.uf, priceTableId: customers.priceTableId,
     defaultModality: customers.defaultModality, paymentDays: customers.paymentDays, settleRule: customers.settleRule,
-    consignPrice: customers.consignPrice, segment: customers.segment,
+    consignPrice: customers.consignPrice, segment: customers.segment, sellerId: customers.sellerId,
     openConsignment: sql<string | null>`(select o.id from erp.orders o where o.customer_id = customers.id and o.modality = 'consignacao'
       and o.status not in ('entregue','cancelado') limit 1)`,
   }).from(customers).where(and(isNull(customers.archivedAt), ids ? inArray(customers.id, ids) : undefined))

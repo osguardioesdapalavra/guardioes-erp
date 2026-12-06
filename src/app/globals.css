@@ -636,3 +636,23 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .modality-card:has(input:focus-visible) { outline: 3px solid var(--yellow); outline-offset: 2px; }
 .linklike { background: none; border: 0; padding: 0; color: var(--navy); text-decoration: underline; cursor: pointer; font: inherit; }
 .stat.warn { border-color: var(--warn, #c77700); }
+
+/* Comercial: metas em cartões (0033) */
+.goal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.goal-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.goal-num { margin: 8px 0 6px; font-size: 14px; color: var(--text-2); }
+.goal-num b { font-size: 24px; color: var(--navy); }
+
+/* Esqueleto de carregamento (loading.tsx): aparece no clique, antes dos dados */
+.skeleton { display: flex; flex-direction: column; gap: 14px; animation: sk-in .12s ease-out; }
+.sk { border-radius: 12px; background: linear-gradient(90deg, rgba(20,30,90,.06) 25%, rgba(20,30,90,.12) 37%, rgba(20,30,90,.06) 63%); background-size: 400% 100%; animation: sk-shine 1.2s ease-in-out infinite; }
+.sk-title { height: 34px; width: 260px; }
+.sk-line { height: 14px; }
+.sk-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
+@media (max-width: 760px) { .sk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.sk-tile { height: 92px; }
+.sk-card { height: 260px; }
+.sk-card.short { height: 140px; }
+@keyframes sk-shine { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+@keyframes sk-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }

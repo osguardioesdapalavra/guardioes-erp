@@ -1,0 +1,72 @@
+import Link from "next/link";
+import { saveSellerAction } from "@/app/actions/commercial";
+import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
+import { Modal } from "@/app/ui/modal";
+import { NoAccess } from "@/app/ui/no-access";
+import { can } from "@/server/modules/access/context";
+import { listSellers } from "@/server/modules/commercial/commercial";
+import { requireTenant } from "@/server/web/session";
+import { ComTabs } from "../tabs";
+
+export const metadata = { title: "Vendedores" };
+type S = Awaited<ReturnType<typeof listSellers>>[number]["s"];
+
+function SellerForm({ s }: { s?: S }) {
+  return (
+    <ActionForm action={saveSellerAction}>
+      {s && <input type="hidden" name="id" value={s.id} />}
+      <div className="grid grid-2">
+        <Field name="name" label="Nome" required defaultValue={s?.name} />
+        <SelectField name="kind" label="Tipo" defaultValue={s?.kind ?? "interno"}
+          options={[{ value: "interno", label: "Interno (no ateliê / escritório)" }, { value: "externo", label: "Externo (na rua, visita lojas e igrejas)" }]} />
+      </div>
+      <div className="grid grid-2">
+        <Field name="phone" label="Telefone / WhatsApp" inputMode="tel" defaultValue={s?.phone ?? ""} />
+        <Field name="email" label="E-mail" type="email" defaultValue={s?.email ?? ""} />
+      </div>
+      <div className="grid grid-3">
+        <Field name="commissionPct" label="Comissão (%)" inputMode="decimal" defaultValue={s ? s.commissionPct.replace(".", ",") : "0"}
+          help="Sobre as vendas confirmadas do mês, sem frete." />
+        <Field name="region" label="Região / rota" defaultValue={s?.region ?? ""} placeholder="Ex.: Litoral SC" />
+        <Field name="doc" label="CPF ou CNPJ" defaultValue={s?.doc ?? ""} />
+      </div>
+      <Field name="pixKey" label="Chave Pix (pagar a comissão)" defaultValue={s?.pixKey ?? ""} />
+      <Field name="notes" label="Observações" defaultValue={s?.notes ?? ""} />
+      {s && <SelectField name="active" label="Situação" defaultValue={s.active ? "on" : "off"} options={[{ value: "on", label: "Ativo" }, { value: "off", label: "Inativo (não aparece no pedido)" }]} />}
+      <div><Submit>{s ? "Salvar vendedor" : "Cadastrar vendedor"}</Submit></div>
+    </ActionForm>
+  );
+}
+
+export default async function Page() {
+  const t = await requireTenant();
+  if (!can(t, "sales.read")) return <NoAccess />;
+  const rows = await listSellers(t, { all: true });
+  const manage = can(t, "sales.manage");
+  return (
+    <>
+      <div className="page-head">
+        <div><h1>Vendedores</h1><p>Funcionários que vendem: internos e externos. A carteira de cada um são os clientes em que ele é o responsável; o pedido desses clientes já vem com ele.</p></div>
+        {manage && <Modal trigger="Novo vendedor" triggerClass="btn btn-accent" title="Novo vendedor" size="md"><SellerForm /></Modal>}
+      </div>
+      <ComTabs on="vendedores" />
+      <section className="card">
+        {rows.length === 0 ? <div className="empty"><h3>Nenhum vendedor ainda</h3><p>Pedidos sem vendedor (site, marketplaces, suas vendas diretas) continuam contando na meta da empresa.</p></div> : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Vendedor</th><th>Tipo</th><th>Comissão</th><th>Carteira</th><th>Contato</th><th /></tr></thead>
+            <tbody>{rows.map(({ s, customers }) => (
+              <tr key={s.id} style={s.active ? undefined : { opacity: 0.55 }}>
+                <td><b>{s.name}</b>{!s.active && <span className="badge" style={{ marginLeft: 6 }}>inativo</span>}{s.region && <div className="muted small">{s.region}</div>}</td>
+                <td>{s.kind === "externo" ? "Externo" : "Interno"}</td>
+                <td>{s.commissionPct.replace(".", ",")}%</td>
+                <td><Link href={`/app/clientes?vendedor=${s.id}`}>{customers} cliente(s)</Link></td>
+                <td className="small">{[s.phone, s.email].filter(Boolean).join(" · ") || "—"}</td>
+                <td>{manage && <Modal trigger="Editar" triggerClass="btn btn-ghost btn-sm" title={`Editar ${s.name}`} size="md"><SellerForm s={s} /></Modal>}</td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </section>
+    </>
+  );
+}

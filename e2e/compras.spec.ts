@@ -61,6 +61,6 @@ test("importar XML, lançar e ver o custo médio no estoque", async ({ page }) =
 
   // painel: a compra cancelada não conta, o lote e a curva aparecem
   await page.locator(".side").getByRole("link", { name: "Painel" }).click();
-  await expect(page.getByText(/Pedidos pagos · /)).toBeVisible();
+  await expect(page.getByText(/Pacotes vendidos em /)).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/12-painel.png`, fullPage: true });
 });

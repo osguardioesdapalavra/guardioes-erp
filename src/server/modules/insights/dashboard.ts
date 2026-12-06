@@ -72,35 +72,7 @@ async function salesBlock(tx: Tx, ctx: TenantCtx, tz: string, today: string, mon
   const paidSt = sql`('pago','em_producao','pronto','enviado','entregue')`;
   const localDay = sql`(o.paid_at at time zone ${tz})::date`;
 
-  // lote em andamento (ou o mais recente)
-  const lots = await rows<{ id: string; name: string; capacity: number; opens_on: string | null; closes_on: string | null; closed: boolean;
-    paid: number; open: number; first_paid: string | null }>(tx, sql`
-    select l.id, l.name, l.capacity, l.opens_on::text, l.closes_on::text, l.closed_at is not null as closed,
-      (select count(*)::int from erp.orders o where o.lot_id = l.id and o.status in ${paidSt}) as paid,
-      (select count(*)::int from erp.orders o where o.lot_id = l.id and o.status = 'aberto') as open,
-      (select min(${localDay})::text from erp.orders o where o.lot_id = l.id and o.paid_at is not null) as first_paid
-    from erp.presale_lots l
-    order by (l.closed_at is null and (l.closes_on is null or l.closes_on >= ${today}::date)) desc, l.opens_on desc nulls last, l.created_at desc
-    limit 1`);
-  const lot = lots[0] ?? null;
-
-  // janela da curva: o lote, ou o mês corrente sem lote
-  const start = lot?.opens_on ?? lot?.first_paid ?? monthStart;
-  const end = lot?.closes_on ?? addDays(addDays(monthStart, 31).slice(0, 8) + "01", -1);
-  const daily = await rows<{ d: string; n: number; v: string }>(tx, sql`
-    select ${localDay}::text as d, count(*)::int as n, coalesce(sum(o.total), 0)::text as v
-    from erp.orders o
-    where o.paid_at is not null and o.status <> 'cancelado' and ${localDay} between ${start}::date and ${end}::date
-      ${lot ? sql`and o.lot_id = ${lot.id}` : sql``}
-    group by 1 order by 1`);
-  const lotPace = lot ? pace({ target: lot.capacity, done: lot.paid, start, end, today }) : null;
-  const itemDaily = await rows<{ d: string; name: string; qty: number }>(tx, sql`
-    select ${localDay}::text as d, i.name, sum(oi.qty)::int as qty
-    from erp.order_items oi join erp.orders o on o.id = oi.order_id join erp.items i on i.id = oi.item_id
-    where o.paid_at is not null and o.status <> 'cancelado' and ${localDay} between ${start}::date and ${end}::date
-      ${lot ? sql`and o.lot_id = ${lot.id}` : sql``}
-    group by 1, 2`);
-
+  // (06/12) a meta do topo do Painel agora vem do Comercial (meta do mês); o lote saiu daqui: menos consultas por clique
   // mês: faturamento, ticket, comparação com o mês anterior até o mesmo dia
   const dayOfMonth = Number(today.slice(8, 10));
   const prevSameDay = addDays(prevMonthStart, dayOfMonth - 1);
@@ -126,10 +98,6 @@ async function salesBlock(tx: Tx, ctx: TenantCtx, tz: string, today: string, mon
     from erp.order_items oi join erp.orders o on o.id = oi.order_id join erp.items i on i.id = oi.item_id
     where o.status in ${paidSt} and ${localDay} >= ${monthStart}::date
     group by i.name order by qty desc, i.name limit 6`);
-  const channels = await rows<{ channel: string; n: number; v: string }>(tx, sql`
-    select o.channel::text, count(*)::int as n, coalesce(sum(o.total), 0)::text as v
-    from erp.orders o where o.status in ${paidSt} and ${localDay} >= ${monthStart}::date
-    group by 1 order by v desc`);
   const awaiting = await rows<{ id: string; number: number; customer_name: string; total: string; days: number }>(tx, sql`
     select o.id, o.number, o.customer_name, o.total::text, (${today}::date - (o.created_at at time zone ${tz})::date) as days
     from erp.orders o where o.status = 'aberto' order by o.created_at limit 5`);
@@ -137,9 +105,6 @@ async function salesBlock(tx: Tx, ctx: TenantCtx, tz: string, today: string, mon
   void ctx;
   const cents = (s: string): Cents => parseMoney(s);
   return {
-    lot: lot ? { ...lot, start, end } : null, lotPace,
-    curve: { start, end, daily: daily.map((d) => ({ d: d.d, n: d.n, v: cents(d.v) })) },
-    weeks: weekTable({ start, end, today, target: lot?.capacity ?? null, daily, itemDaily }),
     month: {
       paid: m.n, revenue: cents(m.v), ticket: m.n ? cents(m.v) / BigInt(m.n) : 0n,
       prevRevenue: cents(m.prev_v), prevPaid: m.prev_n,
@@ -147,7 +112,6 @@ async function salesBlock(tx: Tx, ctx: TenantCtx, tz: string, today: string, mon
       toMake: m.to_make, ready: m.ready, shipped: m.shipped_n,
     },
     mix: mix.map((x) => ({ name: x.name, qty: x.qty, v: cents(x.v) })),
-    channels: channels.map((c) => ({ channel: c.channel, n: c.n, v: cents(c.v) })),
     awaiting,
   };
 }

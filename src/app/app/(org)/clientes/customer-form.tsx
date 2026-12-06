@@ -9,14 +9,14 @@ export type CustomerFormInitial = {
   id?: string; person: "pf" | "pj"; name: string; tradeName: string; doc: string; ie: string; ieStatus: string; segment: string;
   contactName: string; phone: string; whatsapp: string; email: string;
   cep: string; street: string; number: string; complement: string; district: string; city: string; uf: string; ibge: string;
-  priceTableId: string; defaultModality: string; paymentDays: string; settleRule: string; consignPrice: string; suggestedPrice: string; notes: string;
+  priceTableId: string; sellerId?: string; defaultModality: string; paymentDays: string; settleRule: string; consignPrice: string; suggestedPrice: string; notes: string;
 };
 
 const ADDR = { cep: "cep", street: "street", number: "number", complement: "complement", district: "district", city: "city", uf: "uf" };
 
-export function CustomerForm({ action, initial, tables, segments }: {
+export function CustomerForm({ action, initial, tables, segments, sellers = [] }: {
   action: (s: FormState, f: FormData) => Promise<FormState>; initial: CustomerFormInitial;
-  tables: { id: string; name: string }[]; segments: string[];
+  tables: { id: string; name: string }[]; segments: string[]; sellers?: { id: string; name: string }[];
 }) {
   const [person, setPerson] = useState(initial.person);
   const [modality, setModality] = useState(initial.defaultModality);
@@ -78,7 +78,7 @@ export function CustomerForm({ action, initial, tables, segments }: {
 
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>Condições comerciais</h2></div>
-        <div className="grid grid-3">
+        <div className="grid grid-2">
           <div className="field">
             <label htmlFor="f-defaultModality">Compra normalmente</label>
             <select id="f-defaultModality" name="defaultModality" value={modality} onChange={(e) => setModality(e.target.value)}>
@@ -87,6 +87,8 @@ export function CustomerForm({ action, initial, tables, segments }: {
           </div>
           <SelectField name="priceTableId" label="Tabela de preço" defaultValue={initial.priceTableId}
             options={[{ value: "", label: "Padrão (Varejo)" }, ...tables.map((t) => ({ value: t.id, label: t.name }))]} />
+          <SelectField name="sellerId" label="Vendedor responsável" defaultValue={initial.sellerId ?? ""}
+            options={[{ value: "", label: "Nenhum (você mesmo / loja online)" }, ...sellers.map((x) => ({ value: x.id, label: x.name }))]} />
           <Field name="paymentDays" label={modality === "consignacao" ? "Paga quantos dias depois do acerto" : "Prazo de pagamento (dias)"} inputMode="numeric" defaultValue={initial.paymentDays} />
         </div>
         {modality === "consignacao" ? (

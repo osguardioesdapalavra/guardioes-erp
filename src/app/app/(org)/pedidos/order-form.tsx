@@ -16,11 +16,11 @@ export type CustomerOpt = {
   id: string; name: string; tradeName: string | null; doc: string | null; email: string | null; phone: string | null; whatsapp: string | null;
   cep: string | null; street: string | null; number: string | null; complement: string | null; district: string | null; city: string | null; uf: string | null;
   priceTableId: string | null; defaultModality: string; paymentDays: number; settleRule: string; consignPrice: string | null; segment: string | null;
-  openConsignment: string | null;
+  openConsignment: string | null; sellerId: string | null;
 };
 export type OrderFormInitial = {
   id?: string; kind: "pre_venda" | "pronta_entrega"; channel: string; lotId: string | null; unitId: string;
-  modality?: OrderModality; customerId?: string | null; priceTableId?: string | null;
+  modality?: OrderModality; customerId?: string | null; priceTableId?: string | null; sellerId?: string | null;
   customerName: string; customerEmail: string; customerPhone: string; customerDoc: string;
   address: Record<string, string>; lines: { itemId: string; qty: number; unitPrice?: string }[];
   discount: string; shipping: string; externalRef: string; notes: string;
@@ -44,10 +44,10 @@ const CARDS: { value: OrderModality; title: string }[] = [
 ];
 const DEFAULT_CHANNEL: Record<OrderModality, OrderChannel> = { venda: "manual", faturada: "revenda", consignacao: "ponto_venda", cortesia: "manual" };
 
-export function OrderForm({ action, items, units, lots, tables, customers, initial, editing = false }: {
+export function OrderForm({ action, items, units, lots, tables, customers, sellers = [], initial, editing = false }: {
   action: (s: FormState, f: FormData) => Promise<FormState>;
   items: Opt[]; units: { id: string; name: string }[]; lots: Lot[]; tables: Table[]; customers: CustomerOpt[];
-  initial: OrderFormInitial; editing?: boolean;
+  initial: OrderFormInitial; editing?: boolean; sellers?: { id: string; name: string; kind: string }[];
 }) {
   const [modality, setModality] = useState<OrderModality>(initial.modality ?? "venda");
   const [kind, setKind] = useState(initial.kind);
@@ -55,6 +55,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, initi
   const [customerId, setCustomerId] = useState(initial.customerId ?? "");
   const cust = customers.find((c) => c.id === customerId) ?? null;
   const defaultTable = tables.find((t) => t.isDefault)?.id ?? tables[0]?.id ?? "";
+  const [sellerId, setSellerId] = useState(initial.sellerId ?? cust?.sellerId ?? "");
   const [tableId, setTableId] = useState(initial.priceTableId ?? cust?.priceTableId ?? defaultTable);
   const [who, setWho] = useState({ name: initial.customerName, email: initial.customerEmail, phone: initial.customerPhone, doc: initial.customerDoc });
   const [addrKey, setAddrKey] = useState(0);
@@ -107,6 +108,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, initi
       cidade: c.city ?? "", uf: c.uf ?? "" });
     setAddrKey((k) => k + 1);
     if (c.priceTableId) setTableId(c.priceTableId);
+    if (c.sellerId) setSellerId(c.sellerId);
     if (c.consignPrice) setPackPrice(c.consignPrice.replace(".", ","));
     setDue(plusDays(c.paymentDays || 30));
     if (!editing && c.defaultModality !== modality && c.defaultModality !== "venda" && modality === "venda") pickModality(c.defaultModality as OrderModality);
@@ -224,6 +226,16 @@ export function OrderForm({ action, items, units, lots, tables, customers, initi
                   help="Fica no pedido. Sai do estoque e não gera valor a receber." />
               )}
             </>
+          )}
+          {sellers.length > 0 && (
+            <div className="field">
+              <label htmlFor="f-seller">Vendedor</label>
+              <select id="f-seller" name="sellerId" value={sellerId} onChange={(e) => setSellerId(e.target.value)}>
+                <option value="">Sem vendedor (loja online ou venda sua)</option>
+                {sellers.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.kind})</option>)}
+              </select>
+              <span className="help">Conta na meta e na comissão dele. Vem do cliente quando ele tem vendedor responsável.</span>
+            </div>
           )}
           <SelectField name="unitId" label="Sai de qual unidade" options={units.map((u) => ({ value: u.id, label: u.name }))} defaultValue={initial.unitId} />
         </section>
