@@ -175,6 +175,8 @@ export function defaultChannels(): Channel[] {
   return [
     ch("site", "Site", [{ from: 0, pct: 0, fixed: 0, ship: 0 }],
       { payPct: 4.98, note: "Mercado Pago: cartão à vista 4,98% na hora (Pix 0,99%). Frete pago pelo cliente. Cupom de Embaixador entra em vendedor e desconto." }),
+    ch("site_embaixador", "Site · Embaixador", [{ from: 0, pct: 0, fixed: 0, ship: 0 }],
+      { payPct: 4.98, sellerPct: 10, discountPct: 10, note: "Venda no site com cupom de Embaixador: o cliente ganha o desconto do cupom e o Embaixador recebe a comissão." }),
     ch("mercado_livre", "Mercado Livre", [{ from: 0, pct: 11.5, fixed: 0, ship: 14.45 }, { from: 79, pct: 11.5, fixed: 0, ship: 18.15 }],
       { note: "Clássico 11,5% (Premium 16,5%), pelas suas vendas reais. Desde 02/03/2026 o envio é cobrado de você em toda venda, por unidade do anúncio." }),
     ch("shopee", "Shopee", [{ from: 0, pct: 20, fixed: 4, ship: 0 }, { from: 80, pct: 14, fixed: 16, ship: 0 }, { from: 100, pct: 14, fixed: 20, ship: 0 }, { from: 200, pct: 14, fixed: 26, ship: 0 }],

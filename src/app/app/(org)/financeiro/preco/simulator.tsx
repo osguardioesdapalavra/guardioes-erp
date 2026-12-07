@@ -188,6 +188,14 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
             <tbody>
               <tr className="price-row"><th scope="row">Preço de venda</th>
                 {cells.map((c) => <td key={c.channel.key} className="num"><Num label={`Preço ${c.channel.label}`} v={offer.prices[c.channel.key] ?? 0} set={(n) => setPrice(c.channel.key, n)} pre="R$" w={70} /></td>)}</tr>
+              {([
+                ["sellerPct", "Comissão do vendedor / Embaixador"],
+                ["discountPct", "Desconto / cupom"],
+                ["adsPct", "Anúncios / impulsionamento"],
+              ] as const).map(([k, label]) => (
+                <tr key={k} className="pct-row"><th scope="row">{label} <small className="muted">(%)</small></th>
+                  {cells.map((c) => <td key={c.channel.key} className="num"><Num label={`${label} ${c.channel.label}`} v={c.channel[k]} set={(n) => setCh(c.channel.key, (x) => { x[k] = n; })} suf="%" w={44} /></td>)}</tr>
+              ))}
               {visibleRows.map((row) => (
                 <tr key={row.label} className={row.strong ? "strong" : ""}><th scope="row">{row.minus ? "− " : ""}{row.label}</th>
                   {cells.map((c) => <td key={c.channel.key} className="num">{c.current ? brl(row.get(c.current)) : "—"}</td>)}</tr>
@@ -208,7 +216,11 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
             </tbody>
           </table>
         </div>
-        <p className="muted small" style={{ marginBottom: 0 }}>Clique no preço sugerido para testar. Preço sugerido já arredondado para ,90.</p>
+        <p className="muted small" style={{ marginBottom: 0 }}>
+          Clique no preço sugerido para testar (já arredondado para ,90). As linhas em amarelo são editáveis.
+          {facts.sellerAvg !== null && <> Comissão média dos seus vendedores: {pct(facts.sellerAvg)}.</>}
+          {facts.partnerAvg !== null && <> Comissão média dos Embaixadores: {pct(facts.partnerAvg)}.</>}
+        </p>
       </section>
 
       {insights.length > 0 && (

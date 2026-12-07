@@ -163,6 +163,18 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
   if (mlReal.shipBelow79 !== null) mlCh.tiers[0].ship = mlReal.shipBelow79;
   if (mlReal.shipFrom79 !== null && mlCh.tiers[1]) mlCh.tiers[1].ship = mlReal.shipFrom79;
 
+  // comissões reais: média dos vendedores ativos (venda direta, revenda, consignação) e dos Embaixadores ativos (site)
+  const [com] = await q<{ seller: string | null; partner: string | null; partnerDisc: string | null }>(tx, sql`
+    select (select avg(commission_pct)::text from erp.sellers where active and commission_pct > 0) as seller,
+           (select avg(commission_pct)::text from erp.partners where active) as partner,
+           (select avg(discount_pct)::text from erp.partners where active) as "partnerDisc"`);
+  const sellerAvg = com?.seller !== null && com?.seller !== undefined ? r(n(com.seller), 2) : null;
+  const partnerAvg = com?.partner !== null && com?.partner !== undefined ? r(n(com.partner), 2) : null;
+  for (const c of channels) {
+    if (sellerAvg !== null && ["manual", "revenda", "consignacao"].includes(c.key)) c.sellerPct = sellerAvg;
+    if (c.key === "site_embaixador" && partnerAvg !== null) { c.sellerPct = partnerAvg; c.discountPct = r(n(com!.partnerDisc), 2); }
+  }
+
   // despesas fixas: média dos 3 últimos meses fechados; receita dos últimos 12 meses (para a faixa do Simples)
   const today = todayIn(tz);
   const month = today.slice(0, 7);
@@ -185,7 +197,7 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
       realFail, kwh, hourValue, rbt12, simplesNow: simplesRate(rbt12), fixedMonths: fixed.length,
       pack: pack ? { sku: pack.sku, name: pack.name, avgCost: pack.avg !== null ? n(pack.avg) : null, comps: comps.map((c) => ({ ...c, avg: c.avg !== null ? n(c.avg) : null })) } : null,
       guardianAvg: priced.length ? r(avg(priced.map((p) => p.total!)), 2) : null,
-      computedPack: r(packCost(costs).total, 2), mlReal,
+      computedPack: r(packCost(costs).total, 2), mlReal, sellerAvg, partnerAvg,
     },
     pieces,
   };
