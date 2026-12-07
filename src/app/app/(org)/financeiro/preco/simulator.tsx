@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { archiveScenarioAction, saveScenarioAction } from "@/app/actions/pricing";
-import { packCost, simplesRate, table, type Channel, type Scenario, type Tier } from "@/server/modules/pricing/calc";
+import { SELLER_CHANNELS, packCost, simplesRate, table, type Channel, type Scenario, type Tier } from "@/server/modules/pricing/calc";
 import type { RealBase } from "@/server/modules/pricing/pricing";
 
 type Saved = { id: string; name: string; isMain: boolean; data: Scenario };
@@ -161,6 +161,14 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
             <button type="button" className="pill-btn" onClick={() => setRate("taxPct")(8.08)}>Faixa 3 · 8,08%</button>
             {rb && <button type="button" className="pill-btn" onClick={() => setRate("taxPct")(rb.rate)}>Hoje · faixa {rb.faixa} · {pct(rb.rate, 2)}</button>}
           </div>
+          <Field label="Comissão do vendedor" hint={`Venda direta, Revenda e Consignação${facts.sellerAvg !== null ? ` · média real ${pct(facts.sellerAvg)}` : " · nenhum vendedor cadastrado"}`}>
+            <Num label="Comissão do vendedor" v={s.channels.find((c) => SELLER_CHANNELS.includes(c.key))?.sellerPct ?? 0}
+              set={(n) => edit((d) => { for (const c of d.channels) if (SELLER_CHANNELS.includes(c.key)) c.sellerPct = n; })} suf="%" w={64} />
+          </Field>
+          <Field label="Comissão do Embaixador" hint={`site com cupom${facts.partnerAvg !== null ? ` · média real ${pct(facts.partnerAvg)}` : ""}`}>
+            <Num label="Comissão do Embaixador" v={s.channels.find((c) => c.key === "site_embaixador")?.sellerPct ?? 0}
+              set={(n) => setCh("site_embaixador", (x) => { x.sellerPct = n; })} suf="%" w={64} />
+          </Field>
           <Field label="Margem invisível" hint="imprevistos do dia a dia"><Num label="Margem invisível" v={s.rates.invisiblePct} set={setRate("invisiblePct")} suf="%" w={64} /></Field>
           <Field label="Garantia" hint="trocas e reenvios"><Num label="Garantia" v={s.rates.warrantyPct} set={setRate("warrantyPct")} suf="%" w={64} /></Field>
           <Field label="Despesas fixas no preço" hint="rateio (opcional)"><Num label="Rateio das fixas" v={s.rates.fixedPct} set={setRate("fixedPct")} suf="%" w={64} /></Field>

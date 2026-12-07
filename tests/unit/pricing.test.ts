@@ -52,7 +52,7 @@ describe("formação de preço", () => {
   it("markup divisor: sem tarifas fixas, preço = custo ÷ (1 − Σ%)", () => {
     const s = base();
     s.rates = { ...s.rates, taxPct: 8, invisiblePct: 11, warrantyPct: 4, profitPct: 15, fixedPct: 0 };
-    const ch = { ...s.channels.find((c) => c.key === "manual")!, payPct: 2, ships: false };
+    const ch = { ...s.channels.find((c) => c.key === "manual")!, payPct: 2, sellerPct: 0, ships: false };
     const cost = packCost(s.costs).total;
     expect(solvePrice(s, ch, s.offers[0], 0.15)!).toBeCloseTo(cost / (1 - 0.40), 1);
   });

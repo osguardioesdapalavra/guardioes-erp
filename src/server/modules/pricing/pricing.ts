@@ -16,7 +16,7 @@ import { runAs, type Actor } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { monthResultTx } from "@/server/modules/insights/finance-insights";
 import { packsOf } from "@/server/modules/sales/orders";
-import { DEFAULT_RATES, defaultChannels, packCost, simplesRate, type Costs, type Offer, type Scenario } from "./calc";
+import { DEFAULT_RATES, SELLER_CHANNELS, defaultChannels, packCost, simplesRate, type Costs, type Offer, type Scenario } from "./calc";
 
 const n = (v: unknown, d = 0) => { const x = Number(v); return Number.isFinite(x) ? x : d; };
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
@@ -171,7 +171,7 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
   const sellerAvg = com?.seller !== null && com?.seller !== undefined ? r(n(com.seller), 2) : null;
   const partnerAvg = com?.partner !== null && com?.partner !== undefined ? r(n(com.partner), 2) : null;
   for (const c of channels) {
-    if (sellerAvg !== null && ["manual", "revenda", "consignacao"].includes(c.key)) c.sellerPct = sellerAvg;
+    if (sellerAvg !== null && SELLER_CHANNELS.includes(c.key)) c.sellerPct = sellerAvg;
     if (c.key === "site_embaixador" && partnerAvg !== null) { c.sellerPct = partnerAvg; c.discountPct = r(n(com!.partnerDisc), 2); }
   }
 

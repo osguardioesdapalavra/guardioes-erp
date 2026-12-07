@@ -169,6 +169,10 @@ export function simplesRate(rbt12: number) {
 
 export const DEFAULT_RATES: Rates = { taxPct: 8.08, invisiblePct: 11, warrantyPct: 4, fixedPct: 0, profitPct: 15, fixedMonthly: 0 };
 
+/** comissão de vendedor usada quando não há vendedor cadastrado (canais com venda por pessoa) */
+export const SELLER_DEFAULT = 10;
+export const SELLER_CHANNELS = ["manual", "revenda", "consignacao"];
+
 export function defaultChannels(): Channel[] {
   const ch = (key: string, label: string, tiers: Tier[], extra: Partial<Channel> = {}): Channel =>
     ({ key, label, on: true, tiers, payPct: 0, sellerPct: 0, adsPct: 0, discountPct: 0, extraPct: 0, ships: true, ...extra });
@@ -185,10 +189,10 @@ export function defaultChannels(): Channel[] {
       { note: "Desde 15/07/2026. O programa de frete soma +6% (teto R$ 50) se você aderir." }),
     ch("amazon", "Amazon", [{ from: 0, pct: 14, fixed: 0, ship: 0 }], { on: false, note: "Valores aproximados: confira na sua conta antes de usar." }),
     ch("revenda", "Revenda", [{ from: 0, pct: 0, fixed: 0, ship: 0 }],
-      { payPct: 0.99, note: "Venda a lojas (atacado). O lojista costuma vender a ~2× o que paga. Frete da caixa: preencha em frete por pedido." }),
+      { payPct: 0.99, sellerPct: SELLER_DEFAULT, note: "Venda a lojas (atacado). O lojista costuma vender a ~2× o que paga. Frete da caixa: preencha em frete por pedido." }),
     ch("consignacao", "Consignação", [{ from: 0, pct: 0, fixed: 0, ship: 0 }],
-      { payPct: 0.99, extraPct: 5, note: "Como revenda, mais 5% de risco (perda, avaria, estoque parado no ponto)." }),
+      { payPct: 0.99, sellerPct: SELLER_DEFAULT, extraPct: 5, note: "Como revenda, mais 5% de risco (perda, avaria, estoque parado no ponto)." }),
     ch("manual", "Venda direta", [{ from: 0, pct: 0, fixed: 0, ship: 0 }],
-      { payPct: 0.99, ships: false, note: "WhatsApp, Instagram, eventos e feiras. Pix 0,99%; maquininha de cartão: ajuste o pagamento." }),
+      { payPct: 0.99, sellerPct: SELLER_DEFAULT, ships: false, note: "WhatsApp, Instagram, eventos e feiras. Pix 0,99%; maquininha de cartão: ajuste o pagamento." }),
   ];
 }
