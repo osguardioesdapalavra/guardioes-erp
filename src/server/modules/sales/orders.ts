@@ -87,15 +87,18 @@ const linesSchema = z.array(z.object({
   itemId: z.uuid("Escolha o item."),
   qty: z.coerce.number().int("Quantidade inteira.").min(1, "Quantidade mínima 1.").max(10000),
   unitPrice: linePrice,   // preço praticado no canal (ex.: Mercado Livre); vazio = catálogo
+  bonus: z.boolean().default(false),   // bonificação: sai sem custo ao cliente
 })).min(1, "Inclua pelo menos um item.").max(50)
-  .transform((ls) => {   // mesmo item duas vezes vira uma linha só (vale o primeiro preço informado)
-    const m = new Map<string, { qty: number; unitPrice: Cents | null }>();
+  .transform((ls) => {   // mesmo item duas vezes vira uma linha só (vale o primeiro preço informado); vendido e bonificado ficam separados
+    const m = new Map<string, { itemId: string; bonus: boolean; qty: number; unitPrice: Cents | null }>();
     for (const l of ls) {
-      const cur = m.get(l.itemId);
-      m.set(l.itemId, { qty: (cur?.qty ?? 0) + l.qty, unitPrice: cur?.unitPrice ?? l.unitPrice ?? null });
+      const k = `${l.itemId}|${l.bonus ? 1 : 0}`;
+      const cur = m.get(k);
+      m.set(k, { itemId: l.itemId, bonus: l.bonus, qty: (cur?.qty ?? 0) + l.qty, unitPrice: cur?.unitPrice ?? l.unitPrice ?? null });
     }
-    return [...m].map(([itemId, v]) => ({ itemId, ...v }));
-  });
+    return [...m.values()];
+  })
+  .refine((ls) => ls.some((l) => !l.bonus), "Bonificação acompanha uma venda: inclua pelo menos um item vendido.");
 const dayField = z.string().trim().nullish().transform((v) => (v ? v : null))
   .refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data inválida.");
 
@@ -195,14 +198,15 @@ type PriceTable = typeof priceTables.$inferSelect;
  * tabela é por faixas e o pedido alcança uma faixa; senão o catálogo. Preço digitado na linha vale (marketplace, negociação);
  * o que ficar abaixo da referência conta como desconto. Cortesia: tudo a R$ 0.
  */
-async function priceLines(tx: Tx, lines: { itemId: string; qty: number; unitPrice?: Cents | null }[],
+async function priceLines(tx: Tx, lines: { itemId: string; qty: number; unitPrice?: Cents | null; bonus?: boolean }[],
   opts: { table?: PriceTable | null; courtesy?: boolean } = {}) {
   const rows = await tx.select().from(items).where(inArray(items.id, lines.map((l) => l.itemId)));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const packs = opts.table?.mode === "faixas" ? await packsOf(tx, lines.map((l) => l.itemId)) : new Map<string, number>();
-  const totalPacks = lines.reduce((a, l) => a + (packs.get(l.itemId) ?? 0) * l.qty, 0);
+  // a faixa da tabela conta só o que foi vendido (bonificação não empurra o preço para baixo)
+  const totalPacks = lines.filter((l) => !l.bonus).reduce((a, l) => a + (packs.get(l.itemId) ?? 0) * l.qty, 0);
   const perPack = opts.table?.mode === "faixas" ? tierPrice(opts.table.tiers, totalPacks) : null;
-  let subtotal = 0n, belowCatalog = 0n;
+  let subtotal = 0n, belowCatalog = 0n, bonusValue = 0n;
   const priced = lines.map((l) => {
     const it = byId.get(l.itemId);
     if (!it) throw new DomainError("not_found", "Item do pedido não encontrado.");
@@ -210,6 +214,14 @@ async function priceLines(tx: Tx, lines: { itemId: string; qty: number; unitPric
     if (!it.sellable) throw new DomainError("invalid_state", `${it.sku} não está marcado como vendável.`);
     const tablePrice = perPack !== null && (packs.get(l.itemId) ?? 0) > 0 ? perPack * BigInt(packs.get(l.itemId)!) : null;
     const reference = tablePrice ?? (it.price === null ? null : parseMoney(it.price));
+    if (l.bonus) {
+      // valor de referência para a nota de bonificação: o preço praticado do mesmo item vendido no pedido, senão a referência
+      const sold = lines.find((x) => x.itemId === l.itemId && !x.bonus);
+      const ref = sold?.unitPrice ?? reference ?? 0n;
+      bonusValue += ref * BigInt(l.qty);
+      return { itemId: l.itemId, description: `${it.sku} · ${it.name} (bonificação)`, qty: l.qty, unitPrice: "0.00", total: "0.00",
+        bonus: true, refPrice: toDecimalString(ref) };
+    }
     if (reference === null && (l.unitPrice === null || l.unitPrice === undefined) && !opts.courtesy) {
       throw new DomainError("invalid_state", `${it.sku} está sem preço no catálogo: informe o preço na linha.`);
     }
@@ -217,10 +229,18 @@ async function priceLines(tx: Tx, lines: { itemId: string; qty: number; unitPric
     if (!opts.courtesy && reference !== null && unit < reference) belowCatalog += (reference - unit) * BigInt(l.qty);
     const total = unit * BigInt(l.qty);
     subtotal += total;
-    return { itemId: l.itemId, description: `${it.sku} · ${it.name}`, qty: l.qty, unitPrice: toDecimalString(unit), total: toDecimalString(total) };
+    return { itemId: l.itemId, description: `${it.sku} · ${it.name}`, qty: l.qty, unitPrice: toDecimalString(unit), total: toDecimalString(total),
+      bonus: false, refPrice: null };
   });
   const tableInfo = opts.table ? { id: opts.table.id, tabela: opts.table.name, pacotinhos: totalPacks, precoPacotinho: perPack === null ? null : toDecimalString(perPack) } : null;
-  return { priced, subtotal, belowCatalog, tableInfo };
+  return { priced, subtotal, belowCatalog, tableInfo, bonusValue };
+}
+
+/** Bonificação: só em venda e faturada, e só quem pode conceder desconto. */
+function checkBonus(ctx: TenantCtx, modality: string, lines: { bonus?: boolean }[]) {
+  if (!lines.some((l) => l.bonus)) return;
+  if (modality !== "venda" && modality !== "faturada") throw new DomainError("validation", "Bonificação vale para venda e pedido faturado.");
+  if (!can(ctx, "sales.discount")) throw new DomainError("forbidden", "Bonificação precisa de quem pode conceder descontos.");
 }
 
 /** Tabela do pedido: a escolhida, senão a do cliente, senão a padrão (Varejo). */
@@ -360,8 +380,9 @@ export async function createOrder(actor: Actor, input: OrderInput) {
       assertLotOpen(lot, ctx.timezone);
       if (await paidCount(tx, lot.id) >= lot.capacity) throw new DomainError("invalid_state", `O lote "${lot.name}" está esgotado.`);
     }
+    checkBonus(ctx, d.modality, d.lines);
     const table = d.modality === "cortesia" ? null : await tableFor(tx, ctx.orgId, d.priceTableId, d.customerId);
-    const { priced, subtotal, belowCatalog, tableInfo } = await priceLines(tx, d.lines, { table, courtesy: d.modality === "cortesia" });
+    const { priced, subtotal, belowCatalog, tableInfo, bonusValue } = await priceLines(tx, d.lines, { table, courtesy: d.modality === "cortesia" });
     const discount = d.modality === "cortesia" ? 0n : d.discount;
     checkDiscount(ctx, subtotal, discount, belowCatalog);
     const total = subtotal - discount + d.shipping;
@@ -376,14 +397,14 @@ export async function createOrder(actor: Actor, input: OrderInput) {
         orgId: ctx.orgId, number, kind: d.kind, channel: d.channel, lotId: d.lotId, unitId: d.unitId,
         modality: d.modality, customerId: d.customerId, sellerId: d.sellerId,
         priceDetail: { origem: "erp", modalidade: d.modality, ...(tableInfo ? { tabelaPreco: tableInfo } : {}),
-          ...(d.modality === "cortesia" ? { cortesia: d.courtesyReason } : {}) },
+          ...(d.modality === "cortesia" ? { cortesia: d.courtesyReason } : {}), ...(bonusValue > 0n ? { bonificacao: toDecimalString(bonusValue) } : {}) },
         customerName: d.customerName, customerEmail: d.customerEmail, customerPhone: d.customerPhone,
         customerDoc: d.customerDoc, shippingAddress: d.shippingAddress,
         subtotal: toDecimalString(subtotal), discount: toDecimalString(discount), shipping: toDecimalString(d.shipping),
         total: toDecimalString(total), externalRef: d.externalRef, createdBy: ctx.userId,
         paymentDueOn: d.modality === "faturada" ? d.paymentDueOn : null,
         ...(d.modality === "faturada" ? { priceDetail: { origem: "erp", modalidade: d.modality, ...(tableInfo ? { tabelaPreco: tableInfo } : {}),
-          prazoDias: d.paymentDays ?? (await customerDays(tx, d.customerId)) } } : {}),
+          prazoDias: d.paymentDays ?? (await customerDays(tx, d.customerId)), ...(bonusValue > 0n ? { bonificacao: toDecimalString(bonusValue) } : {}) } } : {}),
         notes: [d.modality === "cortesia" ? `Cortesia: ${d.courtesyReason}` : null, d.notes,
           d.alreadyDelivered && !d.takeStock ? "Entregue antes do controle de estoque: o estoque não foi baixado." : null].filter(Boolean).join(" ") || null,
         ...(d.soldOn && d.soldOn !== today ? { createdAt: localNoon(d.soldOn, ctx.timezone) } : {}),
@@ -444,8 +465,9 @@ export async function updateOrder(actor: Actor, orderId: string, input: OrderUpd
     if (o.status !== "aberto") throw new DomainError("invalid_state", "Só dá para editar pedido aguardando pagamento.");
     await loadUnit(tx, d.unitId);
     await checkCustomer(tx, d.customerId);
+    checkBonus(ctx, o.modality, d.lines);
     const table = await tableFor(tx, ctx.orgId, d.priceTableId, d.customerId ?? o.customerId);
-    const { priced, subtotal, belowCatalog } = await priceLines(tx, d.lines, { table });
+    const { priced, subtotal, belowCatalog, bonusValue } = await priceLines(tx, d.lines, { table });
     checkDiscount(ctx, subtotal, d.discount, belowCatalog);
     const total = subtotal - d.discount + d.shipping;
     const holds = o.kind === "pronta_entrega" && o.modality !== "faturada";
@@ -457,6 +479,7 @@ export async function updateOrder(actor: Actor, orderId: string, input: OrderUpd
       customerDoc: d.customerDoc, shippingAddress: d.shippingAddress, notes: d.notes,
       subtotal: toDecimalString(subtotal), discount: toDecimalString(d.discount), shipping: toDecimalString(d.shipping),
       total: toDecimalString(total),
+      priceDetail: { ...((o.priceDetail ?? {}) as Record<string, unknown>), bonificacao: bonusValue > 0n ? toDecimalString(bonusValue) : undefined },
     }).where(eq(orders.id, o.id)).returning();
     if (holds) await reserveForOrder(tx, ctx, order);
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.updated", entityType: "order", entityId: o.id,

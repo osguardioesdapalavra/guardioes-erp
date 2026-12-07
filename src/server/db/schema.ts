@@ -348,6 +348,9 @@ export const orderItems = erp.table("order_items", {
   qty: integer("qty").notNull(),
   unitPrice: numeric("unit_price", { precision: 14, scale: 2 }).notNull(),
   total: numeric("total", { precision: 14, scale: 2 }).notNull(),
+  /** 0040: bonificação (R$ 0, fora da meta) e o valor de referência para a nota de bonificação */
+  bonus: boolean("bonus").notNull().default(false),
+  refPrice: numeric("ref_price", { precision: 14, scale: 2 }),
 });
 
 export const orderEvents = erp.table("order_events", {

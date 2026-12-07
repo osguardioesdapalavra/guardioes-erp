@@ -22,7 +22,7 @@ export type OrderFormInitial = {
   id?: string; kind: "pre_venda" | "pronta_entrega"; channel: string; lotId: string | null; unitId: string;
   modality?: OrderModality; customerId?: string | null; priceTableId?: string | null; sellerId?: string | null;
   customerName: string; customerEmail: string; customerPhone: string; customerDoc: string;
-  address: Record<string, string>; lines: { itemId: string; qty: number; unitPrice?: string }[];
+  address: Record<string, string>; lines: { itemId: string; qty: number; unitPrice?: string; bonus?: boolean }[];
   discount: string; shipping: string; externalRef: string; notes: string;
 };
 
@@ -60,8 +60,8 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
   const [addrKey, setAddrKey] = useState(0);
   const [addr, setAddr] = useState(initial.address);
   const [rows, setRows] = useState(initial.lines.length
-    ? initial.lines.map((l) => ({ itemId: l.itemId, qty: String(l.qty), price: l.unitPrice ? l.unitPrice.replace(".", ",") : "" }))
-    : [{ itemId: "", qty: "1", price: "" }]);
+    ? initial.lines.map((l) => ({ itemId: l.itemId, qty: String(l.qty), price: l.unitPrice && !l.bonus ? l.unitPrice.replace(".", ",") : "", bonus: !!l.bonus }))
+    : [{ itemId: "", qty: "1", price: "", bonus: false }]);
   const [paid, setPaid] = useState(false);
   const [delivered, setDelivered] = useState(false);
   const today = new Date().toLocaleDateString("en-CA");
@@ -73,7 +73,8 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
 
   const table = tables.find((t) => t.id === tableId);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
-  const totalPacks = rows.reduce((a, r) => a + (byId.get(r.itemId)?.packs ?? 0) * (Number(r.qty) || 0), 0);
+  const totalPacks = rows.filter((r) => !r.bonus).reduce((a, r) => a + (byId.get(r.itemId)?.packs ?? 0) * (Number(r.qty) || 0), 0);
+  const bonusPacks = rows.filter((r) => r.bonus).reduce((a, r) => a + (byId.get(r.itemId)?.packs ?? 0) * (Number(r.qty) || 0), 0);
   const tier = modality === "cortesia" || modality === "consignacao" ? null : tierFor(table, totalPacks);
   const nextTier = table?.mode === "faixas" ? [...table.tiers].sort((a, b) => a.minQty - b.minQty).find((x) => x.minQty > totalPacks) : null;
   const refOf = (itemId: string) => {
@@ -82,13 +83,13 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
     if (tier && it.packs > 0) return toCents(tier.price.replace(".", ",")) * it.packs;
     return toCents((it.price ?? "0").replace(".", ","));
   };
-  const unitOf = (r: { itemId: string; price: string }) =>
-    modality === "cortesia" ? 0 : modality === "consignacao" ? toCents(packPrice) * (byId.get(r.itemId)?.packs ?? 0)
+  const unitOf = (r: { itemId: string; price: string; bonus?: boolean }) =>
+    modality === "cortesia" || r.bonus ? 0 : modality === "consignacao" ? toCents(packPrice) * (byId.get(r.itemId)?.packs ?? 0)
       : r.price.trim() ? toCents(r.price) : refOf(r.itemId);
   const subtotal = rows.reduce((s, r) => s + unitOf(r) * (Number(r.qty) || 0), 0);
   const simple = modality === "venda" || modality === "faturada";
   const total = simple ? subtotal - toCents(discount) + toCents(shipping) : modality === "cortesia" ? toCents(shipping) : subtotal;
-  const set = (i: number, patch: Partial<{ itemId: string; qty: string; price: string }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const set = (i: number, patch: Partial<{ itemId: string; qty: string; price: string; bonus: boolean }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   function pickModality(m: OrderModality) {
     setModality(m);
@@ -241,7 +242,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
       </div>
 
       <section className="card" style={{ marginTop: 16 }}>
-        <div className="card-head"><h2>Itens</h2>{totalPacks > 0 && <span className="muted small">{totalPacks} pacotinho(s)</span>}</div>
+        <div className="card-head"><h2>Itens</h2>{totalPacks > 0 && <span className="muted small">{totalPacks} pacotinho(s){bonusPacks > 0 ? ` + ${bonusPacks} em bonificação` : ""}</span>}</div>
         {items.length === 0 && <div className="alert warn">Nenhum item vendável com preço no catálogo.</div>}
         <div className="table-wrap"><table>
           <thead><tr><th>Item</th><th style={{ width: 90 }}>Qtd</th>{simple && <th style={{ width: 140 }}>Preço unit.</th>}{!simple && <th>Preço unit.</th>}<th>Total</th><th /></tr></thead>
@@ -257,6 +258,9 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
                     {items.map((o) => <option key={o.id} value={o.id}>{o.sku} · {o.name}</option>)}
                   </select>
                   {it && it.packs > 1 && <div className="muted small">{it.packs} pacotinhos</div>}
+                  <input type="hidden" name="lineBonus" value={r.bonus ? "1" : "0"} />
+                  {simple && <label className="check small" style={{ marginTop: 4 }}><input type="checkbox" checked={r.bonus} aria-label={`Bonificação ${i + 1}`}
+                    onChange={(e) => set(i, { bonus: e.target.checked, price: "" })} /> Bonificação (sem custo ao cliente)</label>}
                 </td>
                 <td>
                   <label className="sr-only" htmlFor={`lq-${i}`}>Quantidade {i + 1}</label>
@@ -264,8 +268,9 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
                 </td>
                 {simple ? (
                   <td><label className="sr-only" htmlFor={`lp-${i}`}>Preço {i + 1}</label>
-                    <input id={`lp-${i}`} name="linePrice" inputMode="decimal" value={r.price} onChange={(e) => set(i, { price: e.target.value })}
-                      placeholder={r.itemId ? money(refOf(r.itemId)) : "tabela"} /></td>
+                    {r.bonus ? <><span className="badge ok">grátis</span><input type="hidden" name="linePrice" value="" /></>
+                      : <input id={`lp-${i}`} name="linePrice" inputMode="decimal" value={r.price} onChange={(e) => set(i, { price: e.target.value })}
+                      placeholder={r.itemId ? money(refOf(r.itemId)) : "tabela"} />}</td>
                 ) : <td className="money muted">{r.itemId ? brl(p) : "—"}<input type="hidden" name="linePrice" value="" /></td>}
                 <td className="money">{r.itemId ? brl(p * (Number(r.qty) || 0)) : "—"}</td>
                 <td>{rows.length > 1 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={`Remover item ${i + 1}`}>Remover</button>}</td>
@@ -274,7 +279,8 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
           })}</tbody>
         </table></div>
         <div className="row" style={{ marginTop: 8 }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRows([...rows, { itemId: "", qty: "1", price: "" }])}>+ Adicionar item</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRows([...rows, { itemId: "", qty: "1", price: "", bonus: false }])}>+ Adicionar item</button>
+          {simple && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRows([...rows, { itemId: rows.find((r) => r.itemId && !r.bonus)?.itemId ?? "", qty: "1", price: "", bonus: true }])}>+ Bonificação</button>}
         </div>
         <div className="grid grid-3" style={{ marginTop: 12 }}>
           {simple && <Field name="discount" label="Desconto (R$)" inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value)}

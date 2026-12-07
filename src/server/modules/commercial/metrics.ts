@@ -52,7 +52,7 @@ export async function loadSales(tx: Tx, tz: string, from: string, to: string): P
   if (!orders.length) return [];
   const lines = (await tx.execute(sql`
     select oi.order_id, oi.item_id, sum(oi.qty)::int as qty from erp.order_items oi
-     where oi.order_id in (${sql.join(orders.map((o) => sql`${o.id}::uuid`), sql`, `)}) group by 1, 2`)) as unknown as { order_id: string; item_id: string; qty: number }[];
+     where not oi.bonus and oi.order_id in (${sql.join(orders.map((o) => sql`${o.id}::uuid`), sql`, `)}) group by 1, 2`)) as unknown as { order_id: string; item_id: string; qty: number }[];
   const packs = await packsOf(tx, lines.map((l) => l.item_id));
   const byOrder = new Map<string, number>();
   for (const l of lines) byOrder.set(l.order_id, (byOrder.get(l.order_id) ?? 0) + (packs.get(l.item_id) ?? 0) * l.qty);

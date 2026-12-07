@@ -217,3 +217,26 @@ describe("faturada: rascunho, sem estoque e faturamento (07/12)", () => {
     expect(await bal(unit)).toBe(0);
   });
 });
+
+describe("bonificação no pedido (07/12)", () => {
+  it("item bonificado: R$ 0, sai do estoque, fora da faixa da tabela e da meta; mesmo item vendido e bonificado", async () => {
+    const { actor, unit, id, bal } = await setup(100);
+    const o = (await createOrder(actor, { modality: "faturada", kind: "pronta_entrega", unitId: unit, channel: "revenda", customerName: "Posto Centro",
+      lines: [{ itemId: id("KIT-1"), qty: 10, unitPrice: "29,90" }, { itemId: id("KIT-1"), qty: 1, bonus: true }], paymentDays: 28 }))!;
+    expect(o.total).toBe("299.00");
+    expect((o.priceDetail as { bonificacao: string }).bonificacao).toBe("29.90");
+    const full = await getOrder(actor, o.id);
+    const bonus = full.lines.find((l) => l.line.bonus)!.line;
+    expect(bonus).toMatchObject({ qty: 1, unitPrice: "0.00", total: "0.00", refPrice: "29.90" });
+    // só bonificação não pode
+    await expect(createOrder(actor, { modality: "faturada", kind: "pronta_entrega", unitId: unit, customerName: "X",
+      lines: [{ itemId: id("KIT-1"), qty: 1, bonus: true }] })).rejects.toMatchObject({ code: "validation" });
+    // cortesia não leva bonificação
+    await expect(createOrder(actor, { modality: "cortesia", kind: "pronta_entrega", unitId: unit, customerName: "X", courtesyReason: "brinde",
+      lines: [{ itemId: id("KIT-1"), qty: 1 }, { itemId: id("KIT-1"), qty: 1, bonus: true }] })).rejects.toMatchObject({ code: "validation" });
+    // separa e envia: as 11 unidades saem do estoque
+    await advanceOrder(actor, o.id, "pronto");
+    await advanceOrder(actor, o.id, "enviado");
+    expect(await bal(unit)).toBe(89);
+  });
+});

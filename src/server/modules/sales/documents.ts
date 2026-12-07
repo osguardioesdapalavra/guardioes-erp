@@ -31,7 +31,7 @@ const REGIME: Record<string, string> = {
 
 type Party = { name: string; tradeName?: string | null; doc?: string | null; ie?: string | null; regime?: string | null;
   email?: string | null; phone?: string | null; address?: string | null; contact?: string | null };
-export type DocLine = { sku: string; name: string; qty: number; unitPrice?: string | null; total?: string | null;
+export type DocLine = { sku: string; name: string; qty: number; unitPrice?: string | null; total?: string | null; bonus?: boolean; refPrice?: string | null;
   before?: number; counted?: number; returned?: number; sold?: number; restock?: number };
 export type DocData = {
   kind: DocKind; title: string; number: string; issuedOn: string; emitter: Party; customer: Party; seller?: string | null;
@@ -93,7 +93,8 @@ async function buildTx(tx: Tx, tz: string, orderId: string, kind: DocKind, settl
   if (kind === "pedido") {
     const ls = await tx.select({ l: orderItems, sku: items.sku, name: items.name }).from(orderItems).innerJoin(items, eq(items.id, orderItems.itemId))
       .where(eq(orderItems.orderId, o.id)).orderBy(asc(items.sku));
-    return { ...base, lines: ls.map((x) => ({ sku: x.sku, name: x.name, qty: int(x.l.qty), unitPrice: money(x.l.unitPrice), total: money(x.l.total) })),
+    return { ...base, lines: ls.sort((a, b) => Number(a.l.bonus) - Number(b.l.bonus)).map((x) => ({ sku: x.sku, name: x.name, qty: int(x.l.qty),
+        unitPrice: money(x.l.unitPrice), total: money(x.l.total), bonus: x.l.bonus, refPrice: x.l.refPrice === null ? null : money(x.l.refPrice) })),
       subtotal: money(o.subtotal), discount: money(o.discount), shipping: money(o.shipping), total: money(o.total), terms };
   }
   if (kind === "romaneio") {
@@ -185,7 +186,9 @@ export function mailHtml(data: DocData, url: string) {
   const qty = data.lines.reduce((a, l) => a + l.qty, 0);
   const br = (d?: string | null) => (d ? d.split("-").reverse().join("/") : "");
   const rows: [string, string][] = data.kind === "pedido"
-    ? [["Pedido", data.number], ["Itens", `${qty} pacote(s)`], ["Total", brlTxt(data.total)], ...(data.terms.payment ? [["Pagamento", data.terms.payment] as [string, string]] : [])]
+    ? [["Pedido", data.number], ["Itens", data.lines.filter((l) => !l.bonus).map((l) => `${l.qty} × ${l.name}`).join(", ")],
+      ...(data.lines.some((l) => l.bonus) ? [["Bonificação", data.lines.filter((l) => l.bonus).map((l) => `${l.qty} × ${l.name} (grátis)`).join(", ")] as [string, string]] : []),
+      ["Total", brlTxt(data.total)], ...(data.terms.payment ? [["Pagamento", data.terms.payment] as [string, string]] : [])]
     : data.kind === "termo" ? [["Preço por pacote", brlTxt(data.consign?.packPrice)], ["Acerto", data.consign?.rule ?? ""],
       ["Pagamento", data.consign?.paymentDays ? `${data.consign.paymentDays} dias após o acerto` : "no acerto"]]
     : data.kind === "romaneio" ? [["Pacotes em consignação", String(qty)], ["Valor em consignação", brlTxt(data.total)]]

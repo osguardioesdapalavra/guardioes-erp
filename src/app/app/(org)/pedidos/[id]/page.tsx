@@ -39,6 +39,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: t.timezone });
   const next = nextStatuses(o.status, o.kind, o.modality);
   const draft = o.modality === "faturada" && o.status === "aberto";
+  const bonusLines = d.lines.map((x) => x.line).filter((l) => l.bonus);
   const prazo = Number((o.priceDetail as { prazoDias?: number } | null)?.prazoDias ?? d.customer?.paymentDays ?? 28) || 28;
   // venda já entregue que não baixou estoque (antiga, planilha do ML): dá para cancelar o lançamento e lançar de novo
   const stockless = (o.status === "enviado" || o.status === "entregue") && !d.reservations.some((x) => x.r.status === "consumida");
@@ -73,7 +74,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div className="table-wrap"><table>
             <thead><tr><th>Item</th><th>Qtd</th><th>Preço</th><th>Total</th></tr></thead>
             <tbody>{d.lines.map(({ line: l }) => (
-              <tr key={l.id}><td>{l.description}</td><td>{l.qty}</td><td className="money">{formatBRL(parseMoney(l.unitPrice))}</td><td className="money">{formatBRL(parseMoney(l.total))}</td></tr>
+              <tr key={l.id}><td>{l.description.replace(" (bonificação)", "")}{l.bonus && <> <span className="badge ok">bonificação</span></>}</td><td>{l.qty}</td>
+                <td className="money">{l.bonus ? <span className="muted small">ref. {formatBRL(parseMoney(l.refPrice ?? "0"))}</span> : formatBRL(parseMoney(l.unitPrice))}</td>
+                <td className="money">{formatBRL(parseMoney(l.total))}</td></tr>
             ))}</tbody>
             <tfoot>
               <tr><td colSpan={3}>Subtotal</td><td className="money">{formatBRL(parseMoney(o.subtotal))}</td></tr>
@@ -82,6 +85,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               <tr><td colSpan={3}><b>{o.modality === "consignacao" ? "Valor levado (preço negociado)" : "Total"}</b></td><td className="money"><b>{formatBRL(parseMoney(o.total))}</b></td></tr>
             </tfoot>
           </table></div>
+          {bonusLines.length > 0 && <p className="muted small" style={{ marginTop: 8 }}>Bonificação: {bonusLines.reduce((a, l) => a + l.qty, 0)} item(ns),
+            valor de referência {formatBRL(bonusLines.reduce((a, l) => a + parseMoney(l.refPrice ?? "0") * BigInt(l.qty), 0n))}. Sai do estoque e entra no custo; fora da meta e da comissão.</p>}
           {o.modality === "faturada" && o.paymentDueOn && !o.paidAt && <p className="muted small" style={{ marginTop: 8 }}>Faturada: vence em {o.paymentDueOn.split("-").reverse().join("/")}. Recebeu? Registre abaixo ou no Financeiro.</p>}
           {o.paidAt && <p className="muted small" style={{ marginTop: 8 }}>Pago em {fmt.format(o.paidAt)} · {o.paymentMethod}{o.paymentRef && ` · ${o.paymentRef}`}</p>}
           {o.trackingCode && <p className="muted small">Rastreio: <span className="mono">{o.trackingCode}</span></p>}
@@ -124,6 +129,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               {o.invoicedOn
                 ? <p className="small">NF <b>{o.invoiceNumber}</b> de {o.invoicedOn.split("-").reverse().join("/")} · vence {o.paymentDueOn?.split("-").reverse().join("/") ?? "—"}.</p>
                 : <p className="muted small">Emitiu a nota e o boleto no Asaas? Registre aqui: o vencimento vira a receber no Financeiro.</p>}
+              {bonusLines.length > 0 && <div className="alert warn small">Este pedido tem bonificação: emita também a <b>nota de remessa em bonificação</b> (CFOP 5910 dentro de SC, 6910 fora),
+                com {bonusLines.map((l) => `${l.qty} × ${l.description.replace(" (bonificação)", "")} a ${formatBRL(parseMoney(l.refPrice ?? "0"))}`).join("; ")}. Confirme o CFOP com o contador.</div>}
               {o.invoicedOn
                 ? <details><summary className="small">Corrigir</summary><InvoiceForm orderId={o.id} today={todayIn(t.timezone)} days={prazo}
                     initial={{ number: o.invoiceNumber ?? "", on: o.invoicedOn, due: o.paymentDueOn }} /></details>

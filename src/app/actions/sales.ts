@@ -19,8 +19,9 @@ const actorOf = async () => {
 /** Linhas do formulário: listas paralelas lineItem[] e lineQty[]; linhas vazias são ignoradas. */
 function lines(f: FormData) {
   const ids = f.getAll("lineItem").map(String), qtys = f.getAll("lineQty").map(String), prices = f.getAll("linePrice").map(String);
-  return ids.map((itemId, i) => ({ itemId, qty: qtys[i], unitPrice: prices[i] ?? "" })).filter((l) => l.itemId)
-    .map((l) => ({ itemId: l.itemId, qty: Number(l.qty || "1"), unitPrice: l.unitPrice }));
+  const bonus = f.getAll("lineBonus").map(String);
+  return ids.map((itemId, i) => ({ itemId, qty: qtys[i], unitPrice: prices[i] ?? "", bonus: bonus[i] === "1" })).filter((l) => l.itemId)
+    .map((l) => ({ itemId: l.itemId, qty: Number(l.qty || "1"), unitPrice: l.bonus ? "" : l.unitPrice, bonus: l.bonus }));
 }
 
 function orderFields(f: FormData): OrderInput {

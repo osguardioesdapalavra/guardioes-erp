@@ -96,7 +96,7 @@ async function salesBlock(tx: Tx, ctx: TenantCtx, tz: string, today: string, mon
   const mix = await rows<{ name: string; qty: number; v: string }>(tx, sql`
     select i.name, sum(oi.qty)::int as qty, coalesce(sum(oi.total), 0)::text as v
     from erp.order_items oi join erp.orders o on o.id = oi.order_id join erp.items i on i.id = oi.item_id
-    where o.status in ${paidSt} and ${localDay} >= ${monthStart}::date
+    where o.status in ${paidSt} and ${localDay} >= ${monthStart}::date and not oi.bonus
     group by i.name order by qty desc, i.name limit 6`);
   const awaiting = await rows<{ id: string; number: number; customer_name: string; total: string; days: number }>(tx, sql`
     select o.id, o.number, o.customer_name, o.total::text, (${today}::date - (o.created_at at time zone ${tz})::date) as days

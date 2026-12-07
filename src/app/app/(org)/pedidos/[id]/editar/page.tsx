@@ -32,7 +32,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           initial={{ id: o.id, kind: o.kind, modality: o.modality, customerId: o.customerId, sellerId: o.sellerId,
             priceTableId: ((o.priceDetail as { tabelaPreco?: { id?: string } } | null)?.tabelaPreco?.id) ?? null, channel: o.channel, lotId: o.lotId, unitId: o.unitId,
             customerName: o.customerName, customerEmail: o.customerEmail ?? "", customerPhone: o.customerPhone ?? "", customerDoc: o.customerDoc ?? "",
-            address: o.shippingAddress as Record<string, string>, lines: d.lines.map((l) => ({ itemId: l.line.itemId, qty: l.line.qty, unitPrice: l.line.unitPrice })),
+            address: o.shippingAddress as Record<string, string>, lines: d.lines.map((l) => ({ itemId: l.line.itemId, qty: l.line.qty, unitPrice: l.line.unitPrice, bonus: l.line.bonus })),
             discount: dec(o.discount), shipping: dec(o.shipping), externalRef: o.externalRef ?? "", notes: o.notes ?? "" }} />
       )}
     </>

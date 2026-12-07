@@ -86,6 +86,9 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByLabel("Item 1").selectOption({ label: "KIT-1 · 1 Blind Box" });
   await page.getByLabel("Quantidade 1").fill("30");
   await expect(page.getByLabel("Prazo de pagamento (dias)")).toHaveValue("15");
+  await page.getByRole("button", { name: "+ Bonificação" }).click();
+  await expect(page.getByLabel("Bonificação 2")).toBeChecked();
+  await expect(page.getByText("30 pacotinho(s) + 1 em bonificação")).toBeVisible();
   await page.getByRole("button", { name: "Salvar rascunho" }).click();
   await expect(page.getByRole("heading", { name: /Pedido P0000\d/ })).toContainText("Rascunho");
   await page.getByRole("button", { name: "Confirmar pedido" }).click();
@@ -95,6 +98,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await fat.getByLabel("Número da nota fiscal").fill("321");
   await fat.getByRole("button", { name: "Faturar" }).click();
   await expect(page.getByRole("heading", { name: "Faturado", exact: true })).toBeVisible();
+  await expect(page.getByText("nota de remessa em bonificação")).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/39-pedido-faturado.png`, fullPage: true });
 
   await page.goto("/app/clientes");

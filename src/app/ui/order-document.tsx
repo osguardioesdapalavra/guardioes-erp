@@ -51,7 +51,7 @@ function Clauses({ d }: { d: DocData }) {
 }
 
 export function OrderDocument({ d }: { d: DocData }) {
-  const qty = d.lines.reduce((a, l) => a + l.qty, 0);
+  const qty = d.lines.filter((l) => !l.bonus).reduce((a, l) => a + l.qty, 0);
   return (
     <article className="doc">
       <header className="doc-head">
@@ -76,7 +76,8 @@ export function OrderDocument({ d }: { d: DocData }) {
         <table className="doc-table">
           <thead><tr><th>Código</th><th>Produto</th><th className="num">Qtd.</th><th className="num">Unitário</th><th className="num">Total</th></tr></thead>
           <tbody>{d.lines.map((l) => (
-            <tr key={l.sku}><td className="mono">{l.sku}</td><td>{l.name}</td><td className="num">{l.qty}</td><td className="num">{brl(l.unitPrice)}</td><td className="num">{brl(l.total)}</td></tr>
+            <tr key={`${l.sku}-${l.bonus ? 1 : 0}`}><td className="mono">{l.sku}</td><td>{l.name}{l.bonus && <b> · bonificação</b>}</td><td className="num">{l.qty}</td>
+              <td className="num">{l.bonus ? <span className="doc-muted">grátis</span> : brl(l.unitPrice)}</td><td className="num">{l.bonus ? "R$ 0,00" : brl(l.total)}</td></tr>
           ))}</tbody>
           <tfoot>
             {d.kind === "pedido" && Number(d.discount) > 0 && <tr><td colSpan={4}>Desconto</td><td className="num">− {brl(d.discount)}</td></tr>}
@@ -111,6 +112,10 @@ export function OrderDocument({ d }: { d: DocData }) {
           {d.seller && <><dt>Vendedor</dt><dd>{d.seller}</dd></>}
           <dt>Faturamento</dt><dd>Nota fiscal eletrônica emitida na saída da mercadoria{d.emitter.regime ? `. Empresa optante pelo ${d.emitter.regime}` : ""}. Produto: estatueta colecionável decorativa (NCM 3926.40.00), não destinada a menores de 14 anos.</dd>
         </dl>
+      )}
+      {d.kind === "pedido" && d.lines.some((l) => l.bonus) && (
+        <p className="doc-notes"><b>Bonificação:</b> {d.lines.filter((l) => l.bonus).map((l) => `${l.qty} × ${l.name}`).join(", ")}, sem custo, enviada junto com o pedido
+          (segue com nota de remessa em bonificação).</p>
       )}
       {d.kind === "romaneio" && d.consign && (
         <p className="doc-muted">Mercadoria em consignação conforme o termo assinado. Preço por pacote {brl(d.consign.packPrice)}; acerto {d.consign.rule.toLowerCase()}.
