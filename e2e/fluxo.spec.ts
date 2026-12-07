@@ -169,8 +169,14 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
   await expect(page).toHaveURL(/\/app$/);
 
   // catálogo vazio numa organização nova (a Coleção Origem entra pela instalação, não por botão)
-  await page.getByRole("link", { name: "Catálogo", exact: true }).click();
+  // o catálogo agora mora em Cadastros › Produtos; a busca do topo também leva lá
+  await page.locator(".side").getByRole("link", { name: "Cadastros" }).click();
+  await expect(page.getByRole("heading", { name: "Funcionários" })).toBeVisible();
+  await page.getByRole("link", { name: "Produtos", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Catálogo vazio" })).toBeVisible();
+  await page.getByRole("combobox", { name: /Buscar pedido/ }).fill("novo pedido");
+  await expect(page.getByRole("option", { name: "Novo pedido" })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: /Coleção Origem/ })).toHaveCount(0);
 
   // novo filamento em gramas

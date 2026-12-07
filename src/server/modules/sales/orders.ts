@@ -675,7 +675,7 @@ export async function listOrders(actor: Actor, f: OrderFilter = {}) {
       lotName: presaleLots.name,
       itemsCount: sql<number>`(select coalesce(sum(qty), 0)::int from erp.order_items oi where oi.order_id = orders.id)`,
     }).from(orders).leftJoin(presaleLots, eq(presaleLots.id, orders.lotId))
-      .where(where.length ? and(...where) : undefined).orderBy(desc(orders.number)).limit(500);
+      .where(where.length ? and(...where) : undefined).orderBy(desc(orders.createdAt), desc(orders.number)).limit(500);
   });
 }
 

@@ -535,7 +535,7 @@ export async function listEntries(actor: Actor, f: EntryFilter = {}) {
         left join erp.fin_accounts a on a.id = e.account_id
         left join erp.orders o on o.id = e.order_id
        where ${where}
-       order by (e.status = 'liquidado'), coalesce(case when e.status = 'liquidado' then e.settled_on end, e.due_on), e.created_at
+       order by coalesce(o.created_at, e.created_at) desc, e.created_at desc   -- o mais recente sempre no topo (pedido do Daniel em 07/12)
        limit 1000`) as unknown as {
       id: string; direction: "receber" | "pagar"; status: "aberto" | "liquidado"; description: string; category: string; counterparty: string | null;
       amount: string; fee: string; due_on: string; settled_on: string | null; account_id: string | null; account_name: string | null;

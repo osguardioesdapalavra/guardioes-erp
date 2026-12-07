@@ -676,3 +676,24 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .nav-sec { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
 .nav-sec .nav-label { margin-top: 4px; }
 @media (max-width: 860px) { .cmd-kbd { display: none; } .cmd input { padding-right: 10px; } }
+.notices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.notices li { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--navy-2, #3949ab); border-radius: 10px; }
+.notices li.urgent { border-left-color: var(--danger, #c62828); }
+.notices li b { display: block; margin-top: 6px; }
+.notices li small { color: var(--text-2); }
+.shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.shortcuts a { display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-weight: 700; color: var(--navy); text-decoration: none; }
+.shortcuts a:hover { border-color: var(--navy); background: color-mix(in srgb, var(--yellow) 16%, #fff); }
+.today { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 900px) { .today { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.today .box { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: #fff; }
+.today .box h3 { margin: 0 0 8px; font-size: 14px; }
+.today .box ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.today .box li { display: flex; justify-content: space-between; gap: 8px; }
+.today .box li b { color: var(--navy); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 99px; margin-right: 6px; background: #9aa3c7; }
+.dot.g { background: var(--green, #2e7d32); } .dot.b { background: #3949ab; } .dot.r { background: var(--danger, #c62828); } .dot.y { background: #e59a3a; }
+.cad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.cad-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: #fff; }
+.cad-card h2 { margin: 0; font-size: 18px; }
+.cad-card p { margin: 0; color: var(--text-2); font-size: 14px; flex: 1; }

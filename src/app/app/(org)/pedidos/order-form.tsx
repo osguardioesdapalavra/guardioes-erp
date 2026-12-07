@@ -231,7 +231,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
             <div className="field">
               <label htmlFor="f-seller">Vendedor</label>
               <select id="f-seller" name="sellerId" value={sellerId} onChange={(e) => setSellerId(e.target.value)}>
-                <option value="">Sem vendedor (loja online ou venda sua)</option>
+                <option value="">Sem vendedor (atendimento da empresa)</option>
                 {sellers.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.kind})</option>)}
               </select>
               <span className="help">Conta na meta e na comissão dele. Vem do cliente quando ele tem vendedor responsável.</span>

@@ -68,7 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
       <div className="page-head">
         <div>
           <h1>Pedidos</h1>
-          <p>Varejo (site, marketplaces, amigos), revenda faturada, consignação e cortesia num lugar só.</p>
+          <p>Varejo (site, marketplaces e venda direta), revenda faturada, consignação e cortesia num lugar só.</p>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {manage && <Link className="btn btn-accent" href="/app/pedidos/novo">Novo pedido</Link>}

@@ -6,13 +6,19 @@ import { CashFlowChart, CurveChart, GoalBar, HBars, InOutChart, SplitBar, brl0, 
 import { financeInsights } from "@/server/modules/insights/finance-insights";
 import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
-import { formatBRL, parseMoney } from "@/server/lib/money";
+import { formatBRL } from "@/server/lib/money";
 import { loadDashboard, weekTable, type Pace } from "@/server/modules/insights/dashboard";
 import { commercialMonth, dashboardGoal } from "@/server/modules/commercial/commercial";
+import { myNotices } from "@/server/modules/workspace/notices";
+import { todaySummary } from "@/server/modules/workspace/today";
+import { myShortcuts } from "@/server/modules/workspace/prefs";
+import { saveShortcutsAction } from "@/app/actions/workspace";
+import { ActionForm, Submit } from "@/app/ui/forms";
+import { Modal } from "@/app/ui/modal";
 import { dailyOf, METRICS, monthEnd } from "@/server/modules/commercial/metrics";
 import { orgOverview } from "@/server/modules/organizations/organizations";
 import { productionDemand } from "@/server/modules/sales/orders";
-import { CHANNEL_FILTER_LABEL, formatOrderNumber, type ChannelFilter } from "@/server/modules/sales/format";
+import { CHANNEL_FILTER_LABEL, type ChannelFilter } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 
 export const metadata = { title: "Painel" };
@@ -33,11 +39,12 @@ export default async function Painel() {
     after(async () => { try { if (await shouldAutoSync(actor)) await syncFromSite(actor); } catch { /* aparece na tela de pedidos */ } });
   }
   const finOk = can(t, "finance.read");
-  const [d, ov, demand, fin, fi, com] = await Promise.all([
+  const [d, ov, demand, fin, fi, com, notices, td, sc] = await Promise.all([
     loadDashboard(t), orgOverview(t), salesOk ? productionDemand(t) : Promise.resolve({ orders: 0, rows: [] }),
     finOk ? financeOverview(t).then((x) => x.totals) : Promise.resolve(null),
     finOk ? financeInsights(t, { weeks: 8, months: 4, historyDays: 30 }) : Promise.resolve(null),
     salesOk ? commercialMonth(t) : Promise.resolve(null),
+    myNotices(t), todaySummary(t), myShortcuts(t),
   ]);
   const rs = (c: bigint) => Number(c) / 100;
   const MON = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -59,27 +66,12 @@ export default async function Painel() {
   const growth = com ? pct(com.totals.faturamento, com.prev.faturamento) : null;
   const monthName = new Intl.DateTimeFormat("pt-BR", { month: "long", timeZone: "UTC" }).format(new Date(`${d.monthStart}T12:00:00Z`));
 
-  const alerts: { tone: "danger" | "warn" | "ok"; title: string; text: string; href: string; cta: string }[] = [];
-  if (s) {
-    for (const o of s.awaiting.filter((x) => x.days >= 2)) alerts.push({ tone: o.days >= 5 ? "danger" : "warn",
-      title: `Pedido aguardando pagamento há ${o.days} dias`, text: `${formatOrderNumber(o.number)} · ${o.customer_name} · ${formatBRL(parseMoney(o.total))}`,
-      href: `/app/pedidos/${o.id}`, cta: "Abrir" });
-    if (s.month.toMake) alerts.push({ tone: "warn", title: `${s.month.toMake} pedido(s) pago(s) para produzir ou separar`,
-      text: missingRows.length ? `Falta produzir: ${missingRows.slice(0, 3).map((r) => `${r.sku} ${fmtNum(Number(r.missing))}`).join(" · ")}` : "O estoque livre cobre tudo: dá para separar.",
-      href: "/app/pedidos?status=pago", cta: "Ver" });
-    if (s.month.ready) alerts.push({ tone: "warn", title: `${s.month.ready} pedido(s) separado(s) esperando envio`, text: "Gerar as etiquetas em lote, imprimir e postar.",
-      href: "/app/envios/etiquetas", cta: "Etiquetas" });
-  }
-  if (fin?.recLateN) alerts.push({ tone: "danger", title: `${fin.recLateN} recebimento(s) vencido(s)`, text: `${formatBRL(fin.recLate)} para cobrar ou dar baixa.`,
-    href: "/app/financeiro?st=vencidos&d=receber", cta: "Ver" });
-  if (fin?.payLateN) alerts.push({ tone: "danger", title: `${fin.payLateN} conta(s) a pagar vencida(s)`, text: `${formatBRL(fin.payLate)} em aberto.`,
-    href: "/app/financeiro?st=vencidos&d=pagar", cta: "Ver" });
-  if (d.stock?.low) alerts.push({ tone: "danger", title: `${d.stock.low} item(ns) abaixo do estoque mínimo`, text: "Repor antes que trave a produção ou a separação.",
-    href: "/app/estoque?baixo=1", cta: "Ver" });
+  // Pendências = os avisos não lidos da pessoa (os mesmos do sininho), mais o alerta de caixa da previsão
+  const alerts: { tone: "danger" | "warn" | "ok"; title: string; text: string; href: string; cta: string }[] =
+    notices.filter((n) => !n.read).map((n) => ({ tone: n.urgent ? "danger" : "warn", title: n.title, text: n.text, href: n.href, cta: n.cta }));
   if (fi?.firstNegative) alerts.unshift({ tone: "danger", title: `Caixa fica negativo na semana de ${ddmm(fi.firstNegative.from)}`,
     text: `Saldo previsto ${formatBRL(fi.firstNegative.balance)}. Antecipe recebimentos ou segure pagamentos.`, href: "/app/financeiro/visao", cta: "Ver" });
-  if (d.purchases?.drafts) alerts.push({ tone: "warn", title: `${d.purchases.drafts} nota(s) de compra em rascunho`, text: "Ligar os itens e lançar para atualizar estoque e custo.",
-    href: "/app/compras?status=rascunho", cta: "Lançar" });
+  const soldToday = com ? com.rows.filter((r) => r.day === d.today) : [];
 
   return (
     <>
@@ -89,6 +81,45 @@ export default async function Painel() {
           <p>Como está o negócio hoje, {ddmm(d.today)}. Tudo aqui vem dos registros do sistema.</p>
         </div>
       </div>
+
+      {sc.chosen.length > 0 && (
+        <section className="row" style={{ justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 14, flexWrap: "wrap" }} aria-label="Atalhos">
+          <nav className="shortcuts">{sc.chosen.map((a) => <Link key={a.key} href={a.href}>{a.label}</Link>)}</nav>
+          <Modal trigger="Editar atalhos" triggerClass="btn btn-ghost btn-sm" title="Seus atalhos" size="md">
+            <ActionForm action={saveShortcutsAction}>
+              <p className="muted small">Escolha até 12. Cada pessoa tem os seus; só aparecem os do que o seu acesso permite.</p>
+              <div className="checks">{sc.options.map((o) => (
+                <label key={o.key} className="check"><input type="checkbox" name="shortcut" value={o.key} defaultChecked={sc.chosen.some((c) => c.key === o.key)} /> {o.label}</label>
+              ))}</div>
+              <div><Submit>Salvar atalhos</Submit></div>
+            </ActionForm>
+          </Modal>
+        </section>
+      )}
+
+      <section className="card" style={{ marginBottom: 16 }} aria-label="Resumo de hoje">
+        <div className="card-head"><h2>Resumo de hoje</h2><Link className="muted small" href="/app/avisos">{alerts.length ? `${alerts.length} aviso(s)` : "Avisos"}</Link></div>
+        <div className="today">
+          {td.orders && <div className="box"><h3><Link href="/app/pedidos">Pedidos</Link></h3><ul>
+            <li><span><i className="dot g" />Novos hoje</span><b>{td.orders.novos}</b></li>
+            <li><span><i className="dot b" />Em andamento</span><b>{td.orders.andamento}</b></li>
+            <li><span><i className="dot y" />Prontos para enviar</span><b>{td.orders.enviar}</b></li>
+            <li><span><i className="dot r" />Cancelados hoje</span><b>{td.orders.cancelados}</b></li></ul></div>}
+          {com && <div className="box"><h3><Link href="/app/comercial">Vendido hoje</Link></h3><ul>
+            <li><span>Pacotes</span><b>{fmtNum(soldToday.reduce((a, r) => a + r.packs, 0))}</b></li>
+            <li><span>Faturamento</span><b>{formatBRL(soldToday.reduce((a, r) => a + r.net, 0n))}</b></li>
+            <li><span>Pedidos confirmados</span><b>{soldToday.length}</b></li></ul></div>}
+          {td.money && <div className="box"><h3><Link href="/app/financeiro">Dinheiro de hoje</Link></h3><ul>
+            <li><span><i className="dot g" />A receber hoje</span><b>{formatBRL(td.money.rec)}</b></li>
+            {td.money.recLate > 0n && <li><span><i className="dot r" />Recebimento vencido</span><b>{formatBRL(td.money.recLate)}</b></li>}
+            <li><span><i className="dot y" />A pagar hoje</span><b>{formatBRL(td.money.pay)}</b></li>
+            {td.money.payLate > 0n && <li><span><i className="dot r" />Conta vencida</span><b>{formatBRL(td.money.payLate)}</b></li>}</ul></div>}
+          {td.prod && <div className="box"><h3><Link href="/app/producao">Produção de hoje</Link></h3><ul>
+            <li><span><i className="dot g" />Peças boas</span><b>{td.prod.good}</b></li>
+            <li><span><i className="dot b" />Bandejas</span><b>{td.prod.trays}{td.prod.printing ? ` (${td.prod.printing} imprimindo)` : ""}</b></li>
+            <li><span><i className="dot r" />Falhas</span><b>{td.prod.failed}</b></li></ul></div>}
+        </div>
+      </section>
 
       {s && com && (
         <section className="card dash-hero" aria-label="Meta do mês">

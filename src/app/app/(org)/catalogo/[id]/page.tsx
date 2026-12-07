@@ -29,12 +29,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const totalOnHand = d.balances.reduce((s, b) => s + Number(b.onHand), 0);
   return (
     <>
-      <div className="crumbs"><Link href="/app/catalogo">Catálogo</Link> / {i.sku}</div>
+      <div className="crumbs"><Link href="/app/cadastros">Cadastros</Link> / <Link href="/app/catalogo">Produtos</Link> / {i.sku}</div>
       <div className="page-head">
         <div>
           <h1>{i.name}</h1>
           <p><span className="mono">{i.sku}</span> · {KIND_LABEL[i.kind]}{i.sellable ? " · vendável" : ""}
-            {i.price ? ` · ${formatBRL(parseMoney(i.price))}` : ""}{i.archivedAt && <> · <span className="badge warn">Arquivado</span></>}</p>
+            {i.price ? ` · ${formatBRL(parseMoney(i.price))}` : ""}{i.archivedAt && <> · <span className="badge warn">Arquivado</span></>}
+            {i.kind === "produto" && can(t, "production.read") && <> · <Link href={`/app/producao/fichas#item-${i.id}`}>ficha técnica de impressão</Link></>}</p>
         </div>
         {manage && (
           <ActionForm action={archiveItemAction} className="row" confirm={i.archivedAt ? undefined : "Arquivar este item? Ele some das listas, o histórico fica."}>

@@ -32,7 +32,7 @@ export function CommandBar({ actions }: { actions: Action[] }) {
   }, []);
 
   useEffect(() => {
-    if (q.trim().length < 2) { setHits([]); return; }
+    if (q.trim().length < 2) return;
     const id = setTimeout(() => start(async () => setHits(await searchAction(q))), 180);
     return () => clearTimeout(id);
   }, [q]);
@@ -42,7 +42,7 @@ export function CommandBar({ actions }: { actions: Action[] }) {
     const list = n ? actions.filter((a) => norm(`${a.label} ${a.words}`).includes(n) || n.split(" ").every((w) => norm(`${a.label} ${a.words}`).includes(w))) : actions;
     return list.slice(0, n ? 5 : 6).map((a) => ({ group: "Fazer", label: a.label, sub: "", href: a.href }));
   }, [q, actions]);
-  const items = [...acts, ...hits];
+  const items = [...acts, ...(q.trim().length >= 2 ? hits : [])];
   const go = (h: Hit) => { setOpen(false); setQ(""); input.current?.blur(); router.push(h.href); };
 
   return (

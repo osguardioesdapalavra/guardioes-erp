@@ -14,8 +14,8 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
 export const KIND_LABEL: Record<OrderKind, string> = { pre_venda: "Pré-venda", pronta_entrega: "Pronta entrega" };
 export const CHANNEL_LABEL: Record<OrderChannel, string> = {
   site: "Site", mercado_livre: "Mercado Livre", amazon: "Amazon", shopee: "Shopee", tiktok: "TikTok Shop",
-  ponto_venda: "Consignado (ponto de venda)", revenda: "Revenda (lojista)", manual: "Direto (amigos e conhecidos)",
-  instagram: "Instagram", whatsapp: "WhatsApp", evento: "Evento", outro: "Outro",
+  ponto_venda: "Consignado (ponto de venda)", revenda: "Revenda (lojista)", manual: "Venda direta",
+  instagram: "Instagram", whatsapp: "WhatsApp", evento: "Eventos e feiras", outro: "Outro",
 };
 
 /**
@@ -25,7 +25,7 @@ export const CHANNEL_LABEL: Record<OrderChannel, string> = {
  */
 export const CHANNEL_GROUPS = [
   { label: "Vendas digitais", channels: ["site", "site_embaixador", "mercado_livre", "amazon", "shopee", "tiktok"] },
-  { label: "Direto com você", channels: ["manual", "whatsapp", "instagram", "evento"] },
+  { label: "Venda direta", channels: ["manual", "whatsapp", "instagram", "evento"] },
   { label: "Atacado e PDV", channels: ["revenda", "ponto_venda"] },
   { label: "Outros", channels: ["outro"] },
 ] as const;
@@ -42,7 +42,7 @@ export const MODALITY_LABEL: Record<OrderModality, string> = {
   venda: "Venda", faturada: "Faturada (a prazo)", consignacao: "Consignação", cortesia: "Cortesia",
 };
 export const MODALITY_HELP: Record<OrderModality, string> = {
-  venda: "Cliente paga na compra. Site, marketplaces, amigos e conhecidos.",
+  venda: "Cliente paga na compra: site, marketplaces, WhatsApp, Instagram, eventos e venda direta.",
   faturada: "Revendedor leva agora e paga no vencimento. Vira a receber no Financeiro.",
   consignacao: "A mercadoria fica no cliente e continua sua. No acerto, o que vendeu vira venda e a receber.",
   cortesia: "Brinde, doação ou permuta: R$ 0, sai do estoque e fica registrado o motivo.",

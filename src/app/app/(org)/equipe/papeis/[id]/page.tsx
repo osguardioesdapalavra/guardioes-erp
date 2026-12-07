@@ -6,14 +6,18 @@ import { NoAccess } from "@/app/ui/no-access";
 import { listRoles } from "@/server/modules/access/team";
 import { can } from "@/server/modules/access/context";
 import { PERMISSIONS, type Permission } from "@/server/modules/access/permissions";
+import { menuFor } from "@/server/modules/access/menu";
 import { requireTenant } from "@/server/web/session";
 
+// na mesma ordem do menu: Gestão, Operação, Cadastros e Sistema
 const GROUPS: { title: string; prefix: string[] }[] = [
-  { title: "Fundação", prefix: ["org.", "company.", "team.", "roles.", "audit."] },
-  { title: "Comercial", prefix: ["crm.", "catalog.", "sales."] },
-  { title: "Estoque e compras", prefix: ["inventory.", "purchasing.", "costs."] },
-  { title: "Fábrica 3D", prefix: ["engineering.", "production.", "quality.", "maintenance."] },
-  { title: "Financeiro, fiscal e operação", prefix: ["finance.", "fiscal.", "shipping.", "integrations.", "reports."] },
+  { title: "Gestão · Financeiro e custos", prefix: ["finance.", "costs.", "fiscal.", "reports."] },
+  { title: "Gestão · Comercial, pedidos e Embaixadores", prefix: ["sales.", "crm."] },
+  { title: "Operação · Envios", prefix: ["shipping."] },
+  { title: "Operação · Produção", prefix: ["production.", "engineering.", "quality.", "maintenance."] },
+  { title: "Operação · Estoque e compras", prefix: ["inventory.", "purchasing."] },
+  { title: "Cadastros · Produtos", prefix: ["catalog."] },
+  { title: "Sistema · Empresa, equipe e auditoria", prefix: ["org.", "company.", "team.", "roles.", "audit.", "integrations."] },
 ];
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
@@ -32,6 +36,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <div><h1>{role.name}</h1><p>{role.description}</p></div>
       </div>
       {role.key === "admin" && <div className="alert warn" style={{ marginBottom: 14 }}>O Administrador sempre tem todas as permissões.</div>}
+      <section className="card" style={{ marginBottom: 14 }}>
+        <div className="card-head"><h2>O que essa pessoa vê no menu</h2></div>
+        <p>{menuFor((p) => has.has(p)).map((g) => `${g.label ? `${g.label}: ` : ""}${g.items.map((i) => i.label).join(", ")}`).join(" · ") || "Só o Painel."}</p>
+        <p className="muted small">Sai do menu tudo o que o papel não pode ver. Dentro das telas, os botões de alterar só aparecem com a permissão de alterar.</p>
+      </section>
       <section className="card">
         <ActionForm action={rolePermissionsAction}>
           <input type="hidden" name="roleId" value={role.id} />

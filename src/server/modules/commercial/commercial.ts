@@ -206,7 +206,7 @@ export async function monthTx(tx: Tx, ctx: TenantCtx, month?: string) {
   });
   const bySeller = groupBy(rows, (r) => r.sellerId ?? "", from).map((g) => {
     const s = sl.find((x) => x.id === g.key);
-    return { ...g, seller: s ?? null, name: s?.name ?? "Sem vendedor (loja online e diretas)",
+    return { ...g, seller: s ?? null, name: s?.name ?? "Sem vendedor (lojas online e atendimento da empresa)",
       commission: s ? (g.faturamento * BigInt(Math.round(Number(s.commissionPct) * 100))) / 10000n : 0n,
       goal: goalsP.find((p) => p.goal.scope === "vendedor" && p.goal.scopeRef === g.key) ?? null };
   });

@@ -9,11 +9,7 @@ export default async function Page() {
   const t = await requireTenant();
   const cards = [
     { href: "/app/empresas", title: "Empresas e unidades", text: "CNPJ, regime e as unidades de onde sai o estoque (ateliê, depósito).", ok: can(t, "company.read") },
-    { href: "/app/equipe", title: "Equipe e papéis", text: "Convidar pessoas, suspender acessos e ajustar o que cada papel pode fazer.", ok: can(t, "team.read") },
-    { href: "/app/configuracoes/precos", title: "Tabelas de preço", text: "Varejo (catálogo) e Revenda por faixas de quantidade. Edite quando negociar.", ok: can(t, "sales.read") },
-    { href: "/app/clientes", title: "Clientes", text: "Cadastro único: pessoa física, revendedores e pontos de consignado.", ok: can(t, "sales.read") },
-    { href: "/app/pedidos/lotes", title: "Lotes de pré-venda", text: "Capacidade, datas e encerramento de cada lote.", ok: can(t, "sales.read") },
-    { href: "/app/fornecedores", title: "Fornecedores", text: "Quem vende para você: gráfica, filamento, embalagens.", ok: can(t, "purchasing.read") },
+    { href: "/app/equipe", title: "Equipe e papéis", text: "Quem entra no sistema e o que cada papel vê e pode fazer (o menu de cada pessoa segue o papel).", ok: can(t, "team.read") },
     { href: "/app/expedicao", title: "Expedição", text: "Envelope ou caixa por pedido, e até quantos itens cabem no envelope.", ok: can(t, "sales.read") },
     { href: "/app/integracoes", title: "Integrações", text: "Melhor Envio (frete e etiquetas) e outras contas que o ERP usa.", ok: can(t, "sales.read") },
     { href: "/app/organizacao", title: "Organização", text: "Nome, fuso horário e moeda.", ok: can(t, "org.manage") },
@@ -25,7 +21,7 @@ export default async function Page() {
       <div className="page-head">
         <div>
           <h1>Configurações</h1>
-          <p>Cadastros e ajustes que você mexe de vez em quando.</p>
+          <p>Ajustes do sistema. Produtos, clientes, fornecedores, funcionários e tabelas de preço ficam em <Link href="/app/cadastros">Cadastros</Link>.</p>
         </div>
       </div>
       <div className="settings-grid">
