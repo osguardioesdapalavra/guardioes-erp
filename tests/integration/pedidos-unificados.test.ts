@@ -9,7 +9,7 @@ import { createCustomer, getCustomer, listCustomers, updateCustomer } from "@/se
 import { financeOverview } from "@/server/modules/finance/finance";
 import { listBalances, moveStock } from "@/server/modules/inventory/inventory";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
-import { advanceOrder, cancelOrder, createOrder, getOrder, listOrders, markPaid, orderFormOptions } from "@/server/modules/sales/orders";
+import { advanceOrder, cancelOrder, confirmDraft, createOrder, invoiceOrder, getOrder, listOrders, markPaid, orderFormOptions } from "@/server/modules/sales/orders";
 import { statusLabel } from "@/server/modules/sales/format";
 import { listPriceTables, savePriceTable, tierPrice } from "@/server/modules/sales/pricing";
 import { addDays, todayIn } from "@/server/lib/dates";
@@ -88,8 +88,6 @@ describe("faturada e cortesia", () => {
   it("faturada: confirmada sem pagar, a receber no vencimento, separa e envia; recebe depois sem mudar o fluxo", async () => {
     const { actor, unit, id } = await setup();
     const due = addDays(today, 30);
-    await expect(createOrder(actor, { modality: "faturada", kind: "pronta_entrega", unitId: unit, customerName: "Loja X", lines: [{ itemId: id("KIT-1"), qty: 2 }] }))
-      .rejects.toMatchObject({ code: "validation" });
     const o = (await createOrder(actor, { modality: "faturada", kind: "pronta_entrega", unitId: unit, channel: "revenda", customerName: "Loja X",
       lines: [{ itemId: id("KIT-1"), qty: 2 }], paymentDueOn: due }))!;
     expect(o).toMatchObject({ status: "pago", modality: "faturada", paidAt: null, paymentDueOn: due });
@@ -185,5 +183,37 @@ describe("site · Embaixador", () => {
     await admin`update erp.orders set partner_id = ${p.id} where id = ${b.id}`;
     expect((await listOrders(actor, { channel: "site_embaixador" })).map((x) => x.order.id)).toEqual([b.id]);
     expect((await listOrders(actor, { channel: "site" })).map((x) => x.order.id)).toEqual([a.id]);
+  });
+});
+
+describe("faturada: rascunho, sem estoque e faturamento (07/12)", () => {
+  it("lança sem estoque, salva rascunho, confirma, fatura com nota e vira a receber", async () => {
+    const { actor, unit, id, pac, bal } = await setup(0);
+    // sem estoque: rascunho e pedido confirmado entram (o estoque só é separado em "Separar para envio")
+    const draft = (await createOrder(actor, { modality: "faturada", kind: "pronta_entrega", unitId: unit, channel: "revenda", customerName: "Posto Centro",
+      lines: [{ itemId: id("KIT-1"), qty: 20 }], paymentDays: 28, draft: true }))!;
+    expect(draft).toMatchObject({ status: "aberto", paymentDueOn: null });
+    expect(statusLabel(draft.status, draft.modality)).toBe("Rascunho");
+    expect((draft.priceDetail as { prazoDias: number }).prazoDias).toBe(28);
+    await expect(createOrder(actor, { modality: "venda", kind: "pronta_entrega", unitId: unit, customerName: "X", lines: [{ itemId: id("KIT-1"), qty: 1 }], draft: true }))
+      .rejects.toMatchObject({ code: "validation" });
+    await expect(invoiceOrder(actor, draft.id, { invoiceNumber: "1", invoicedOn: today, dueOn: today })).rejects.toMatchObject({ code: "invalid_state" });
+    const ok = await confirmDraft(actor, draft.id);
+    expect(ok).toMatchObject({ status: "pago", paymentDueOn: null });
+    await expect(confirmDraft(actor, draft.id)).rejects.toMatchObject({ code: "invalid_state" });
+
+    // faturar: nota + vencimento; vencimento antes da nota é recusado
+    await expect(invoiceOrder(actor, draft.id, { invoiceNumber: "123", invoicedOn: today, dueOn: addDays(today, -1) })).rejects.toMatchObject({ code: "validation" });
+    const inv = await invoiceOrder(actor, draft.id, { invoiceNumber: "123", invoicedOn: today, dueOn: addDays(today, 28) });
+    expect(inv).toMatchObject({ invoiceNumber: "123", invoicedOn: today, paymentDueOn: addDays(today, 28) });
+    const fixed = await invoiceOrder(actor, draft.id, { invoiceNumber: "124", invoicedOn: today, dueOn: addDays(today, 30) });
+    expect(fixed.invoiceNumber).toBe("124");
+
+    // separar sem estoque avisa; com estoque separa
+    await expect(advanceOrder(actor, draft.id, "pronto")).rejects.toMatchObject({ code: "invalid_state" });
+    await moveStock(actor, { itemId: pac, unitId: unit, kind: "entrada", qty: 20, reason: "produção" });
+    await advanceOrder(actor, draft.id, "pronto");
+    await advanceOrder(actor, draft.id, "enviado");
+    expect(await bal(unit)).toBe(0);
   });
 });

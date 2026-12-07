@@ -124,11 +124,13 @@ export const orderSchema = customerSchema.extend({
   // venda que já foi entregue antes do controle de estoque: entra como entregue e NÃO mexe no estoque
   alreadyDelivered: z.boolean().default(false),
   paymentDueOn: dayField,                 // entregue sem pagamento: vencimento do a receber
+  paymentDays: z.coerce.number().int().min(0, "Prazo inválido.").max(180, "Prazo de até 180 dias.").nullish(),  // faturada: prazo após a nota
+  draft: z.boolean().default(false),      // faturada: salvar como rascunho (sem confirmar nem separar estoque)
   takeStock: z.boolean().default(false),  // entregue agora: tira do estoque (venda antiga, antes da contagem: não)
 });
 export type OrderInput = z.input<typeof orderSchema>;
 
-export const orderUpdateSchema = orderSchema.omit({ kind: true, modality: true, courtesyReason: true, channel: true, lotId: true, externalRef: true, soldOn: true, payment: true, alreadyDelivered: true, paymentDueOn: true, takeStock: true });
+export const orderUpdateSchema = orderSchema.omit({ kind: true, modality: true, courtesyReason: true, channel: true, lotId: true, externalRef: true, soldOn: true, payment: true, alreadyDelivered: true, paymentDueOn: true, takeStock: true, draft: true });
 export type OrderUpdateInput = z.input<typeof orderUpdateSchema>;
 
 // ---------------------------------------------------------------- apoio
@@ -336,8 +338,9 @@ export async function createOrder(actor: Actor, input: OrderInput) {
   if (d.modality !== "venda" && d.kind !== "pronta_entrega") throw new DomainError("validation", "Faturada e cortesia são de pronta entrega.");
   if (d.modality === "faturada") {
     if (d.payment) throw new DomainError("validation", "Faturada é paga depois. Já foi pago? Escolha Venda.");
-    if (!d.paymentDueOn) throw new DomainError("validation", "Faturada: informe o vencimento.", { paymentDueOn: "Informe o vencimento." });
+    if (d.draft && d.alreadyDelivered) throw new DomainError("validation", "Rascunho ainda não foi entregue.");
   }
+  if (d.draft && d.modality !== "faturada") throw new DomainError("validation", "Rascunho vale para pedido faturado (atacado).");
   if (d.modality === "cortesia") {
     if (d.payment) throw new DomainError("validation", "Cortesia não tem pagamento.");
     if (!d.courtesyReason || d.courtesyReason.length < 3) {
@@ -379,26 +382,32 @@ export async function createOrder(actor: Actor, input: OrderInput) {
         subtotal: toDecimalString(subtotal), discount: toDecimalString(discount), shipping: toDecimalString(d.shipping),
         total: toDecimalString(total), externalRef: d.externalRef, createdBy: ctx.userId,
         paymentDueOn: d.modality === "faturada" ? d.paymentDueOn : null,
+        ...(d.modality === "faturada" ? { priceDetail: { origem: "erp", modalidade: d.modality, ...(tableInfo ? { tabelaPreco: tableInfo } : {}),
+          prazoDias: d.paymentDays ?? (await customerDays(tx, d.customerId)) } } : {}),
         notes: [d.modality === "cortesia" ? `Cortesia: ${d.courtesyReason}` : null, d.notes,
           d.alreadyDelivered && !d.takeStock ? "Entregue antes do controle de estoque: o estoque não foi baixado." : null].filter(Boolean).join(" ") || null,
         ...(d.soldOn && d.soldOn !== today ? { createdAt: localNoon(d.soldOn, ctx.timezone) } : {}),
       }).returning());
     } catch (e) { fromPg(e, `Já existe pedido com a referência ${d.externalRef} neste canal.`); }
     await tx.insert(orderItems).values(priced.map((p) => ({ ...p, orgId: ctx.orgId, orderId: order.id })));
-    if (d.kind === "pronta_entrega" && (!d.alreadyDelivered || d.takeStock)) await reserveForOrder(tx, ctx, order);
+    // faturada (atacado) não separa estoque ao lançar: pode ser vendida antes de produzir; separa em "Separar para envio"
+    const reserveNow = d.kind === "pronta_entrega" && (d.modality === "faturada" ? d.alreadyDelivered && d.takeStock : !d.alreadyDelivered || d.takeStock);
+    if (reserveNow) await reserveForOrder(tx, ctx, order);
     if (d.alreadyDelivered && d.takeStock) {   // entregue na hora: a reserva vira baixa
       for (const r of await activeReservations(tx, order.id)) await closeReservationInTx(tx, ctx, r.id, "consumida", `Entrega do pedido ${formatOrderNumber(number)}`);
     }
-    await logEvent(tx, ctx, order.id, null, "aberto", d.alreadyDelivered ? (d.takeStock ? "Entregue na hora: estoque baixado." : "Venda anterior ao controle de estoque.")
-      : d.kind === "pronta_entrega" ? "Estoque reservado." : null);
+    await logEvent(tx, ctx, order.id, null, "aberto", d.draft ? "Rascunho salvo." : d.alreadyDelivered ? (d.takeStock ? "Entregue na hora: estoque baixado." : "Venda anterior ao controle de estoque.")
+      : reserveNow ? "Estoque reservado." : null);
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.created", entityType: "order", entityId: order.id,
       data: { number, kind: d.kind, modality: d.modality, total: toDecimalString(total), soldOn: d.soldOn }, ip: actor.ip });
+    if (d.draft) return order;
     if (d.modality !== "venda") {   // faturada e cortesia: confirmadas na hora, seguem para separação e envio sem pagamento
       const when = d.soldOn && d.soldOn !== today ? localNoon(d.soldOn, ctx.timezone) : new Date();
       const done = d.alreadyDelivered;
       const [o2] = await tx.update(orders).set({ status: done ? "entregue" : "pago", ...(done ? { shippedAt: when, deliveredAt: when } : {}) })
         .where(eq(orders.id, order.id)).returning();
-      const msg = d.modality === "faturada" ? `Faturada: vence em ${d.paymentDueOn!.split("-").reverse().join("/")}.` : `Cortesia: ${d.courtesyReason}.`;
+      const msg = d.modality === "faturada" ? (d.paymentDueOn ? `Faturada: vence em ${d.paymentDueOn.split("-").reverse().join("/")}.` : "Pedido confirmado. Fature quando emitir a nota.")
+        : `Cortesia: ${d.courtesyReason}.`;
       await logEvent(tx, ctx, order.id, "aberto", done ? "entregue" : "pago", done ? `${msg} Entregue na hora.` : msg);
       return o2;
     }
@@ -439,7 +448,8 @@ export async function updateOrder(actor: Actor, orderId: string, input: OrderUpd
     const { priced, subtotal, belowCatalog } = await priceLines(tx, d.lines, { table });
     checkDiscount(ctx, subtotal, d.discount, belowCatalog);
     const total = subtotal - d.discount + d.shipping;
-    if (o.kind === "pronta_entrega") await releaseAll(tx, ctx, o.id);
+    const holds = o.kind === "pronta_entrega" && o.modality !== "faturada";
+    if (holds) await releaseAll(tx, ctx, o.id);
     await tx.delete(orderItems).where(eq(orderItems.orderId, o.id));
     await tx.insert(orderItems).values(priced.map((p) => ({ ...p, orgId: ctx.orgId, orderId: o.id })));
     const [order] = await tx.update(orders).set({
@@ -448,9 +458,55 @@ export async function updateOrder(actor: Actor, orderId: string, input: OrderUpd
       subtotal: toDecimalString(subtotal), discount: toDecimalString(d.discount), shipping: toDecimalString(d.shipping),
       total: toDecimalString(total),
     }).where(eq(orders.id, o.id)).returning();
-    if (o.kind === "pronta_entrega") await reserveForOrder(tx, ctx, order);
+    if (holds) await reserveForOrder(tx, ctx, order);
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.updated", entityType: "order", entityId: o.id,
       data: { total: toDecimalString(total) }, ip: actor.ip });
+    return order;
+  });
+}
+
+async function customerDays(tx: Tx, customerId: string | null) {
+  if (!customerId) return 28;
+  const [c] = await tx.select({ d: customers.paymentDays }).from(customers).where(eq(customers.id, customerId));
+  return c?.d || 28;
+}
+
+/** Rascunho do pedido faturado vira pedido confirmado (segue para produção/separação). */
+export async function confirmDraft(actor: Actor, orderId: string) {
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const o = await lockOrder(tx, orderId);
+    if (o.modality !== "faturada" || o.status !== "aberto") throw new DomainError("invalid_state", "Só rascunho de pedido faturado pode ser confirmado.");
+    const [order] = await tx.update(orders).set({ status: "pago" }).where(eq(orders.id, o.id)).returning();
+    await logEvent(tx, ctx, o.id, "aberto", "pago", "Pedido confirmado. Fature quando emitir a nota.");
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.confirmed", entityType: "order", entityId: o.id, data: {}, ip: actor.ip });
+    return order;
+  });
+}
+
+export const invoiceSchema = z.object({
+  invoiceNumber: z.string().trim().min(1, "Informe o número da nota.").max(30),
+  invoicedOn: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida."),
+  dueOn: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe o vencimento."),
+});
+
+/** Faturar: registra a nota (emitida no Asaas) e o vencimento do boleto; vira a receber no Financeiro. Pode corrigir depois. */
+export async function invoiceOrder(actor: Actor, orderId: string, input: z.input<typeof invoiceSchema>) {
+  const d = parseOrThrow(invoiceSchema, input);
+  if (d.dueOn < d.invoicedOn) throw new DomainError("validation", "O vencimento não pode ser antes da nota.", { dueOn: "Antes da nota." });
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const o = await lockOrder(tx, orderId);
+    if (o.modality !== "faturada") throw new DomainError("invalid_state", "Faturar vale para pedido faturado.");
+    if (o.status === "aberto") throw new DomainError("invalid_state", "Confirme o rascunho antes de faturar.");
+    if (o.status === "cancelado") throw new DomainError("invalid_state", "Pedido cancelado.");
+    if (o.paidAt) throw new DomainError("invalid_state", "Pedido já recebido: o faturamento não pode mudar.");
+    if (d.invoicedOn > todayIn(ctx.timezone)) throw new DomainError("validation", "A data da nota não pode ser no futuro.", { invoicedOn: "Data no futuro." });
+    const [order] = await tx.update(orders).set({ invoiceNumber: d.invoiceNumber, invoicedOn: d.invoicedOn, paymentDueOn: d.dueOn })
+      .where(eq(orders.id, o.id)).returning();
+    const br = (x: string) => x.split("-").reverse().join("/");
+    await logEvent(tx, ctx, o.id, o.status as OrderStatus, o.status as OrderStatus,
+      `${o.invoiceNumber ? "Faturamento corrigido" : "Faturado"}: NF ${d.invoiceNumber} de ${br(d.invoicedOn)}, vence em ${br(d.dueOn)}.`);
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.invoiced", entityType: "order", entityId: o.id,
+      data: { invoiceNumber: d.invoiceNumber, invoicedOn: d.invoicedOn, dueOn: d.dueOn, previous: o.invoiceNumber }, ip: actor.ip });
     return order;
   });
 }

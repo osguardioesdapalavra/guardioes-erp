@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { advanceOrderAction, cancelOrderAction, payOrderAction } from "@/app/actions/sales";
+import { advanceOrderAction, cancelOrderAction, confirmDraftAction, payOrderAction } from "@/app/actions/sales";
+import { InvoiceForm } from "./invoice-form";
+import { todayIn } from "@/server/lib/dates";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
@@ -36,6 +38,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const o = d.order;
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: t.timezone });
   const next = nextStatuses(o.status, o.kind, o.modality);
+  const draft = o.modality === "faturada" && o.status === "aberto";
+  const prazo = Number((o.priceDetail as { prazoDias?: number } | null)?.prazoDias ?? d.customer?.paymentDays ?? 28) || 28;
   // venda já entregue que não baixou estoque (antiga, planilha do ML): dá para cancelar o lançamento e lançar de novo
   const stockless = (o.status === "enviado" || o.status === "entregue") && !d.reservations.some((x) => x.r.status === "consumida");
   const canCancel = next.includes("cancelado") || stockless;
@@ -56,7 +60,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <div className="crumbs"><Link href="/app/pedidos">Pedidos</Link> / {formatOrderNumber(o.number)}</div>
       <div className="page-head">
         <div>
-          <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <StatusBadge status={o.status} modality={o.modality} /></h1>
+          <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} /></h1>
           <p>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{d.lot && <> · {d.lot.name}</>} · {channelLabel(o)}
             {d.parent && <> · acerto do <Link href={`/app/pedidos/${d.parent.id}`}>consignado {formatOrderNumber(d.parent.number)}</Link></>}{o.externalRef && <> · {o.externalRef}</>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
         </div>
@@ -102,7 +106,31 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
       {(next.length > 0 || stockless || (o.modality === "faturada" && !o.paidAt && o.status !== "cancelado")) && o.modality !== "consignacao" && (
         <div className="grid grid-3" style={{ marginTop: 16 }}>
-          {(next.includes("pago") || (o.modality === "faturada" && !o.paidAt && o.status !== "cancelado")) && can(t, "sales.manage") && (
+          {draft && can(t, "sales.manage") && (
+            <section className="card">
+              <div className="card-head"><h2>Rascunho</h2></div>
+              <p className="muted small">Ainda não é pedido: não conta na meta nem separa estoque. Confira (ou edite) e confirme quando o cliente fechar.</p>
+              <ActionForm action={confirmDraftAction}>
+                <input type="hidden" name="id" value={o.id} />
+                <label className="check"><input type="checkbox" name="sendDoc" defaultChecked={!!(d.customer?.email ?? o.customerEmail)} /> Enviar pedido de venda ao cliente</label>
+                <div className="row" style={{ gap: 8 }}><Submit>Confirmar pedido</Submit>
+                  <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link></div>
+              </ActionForm>
+            </section>
+          )}
+          {o.modality === "faturada" && !draft && o.status !== "cancelado" && !o.paidAt && can(t, "sales.manage") && (
+            <section className="card">
+              <div className="card-head"><h2>{o.invoicedOn ? "Faturado" : "Faturar"}</h2></div>
+              {o.invoicedOn
+                ? <p className="small">NF <b>{o.invoiceNumber}</b> de {o.invoicedOn.split("-").reverse().join("/")} · vence {o.paymentDueOn?.split("-").reverse().join("/") ?? "—"}.</p>
+                : <p className="muted small">Emitiu a nota e o boleto no Asaas? Registre aqui: o vencimento vira a receber no Financeiro.</p>}
+              {o.invoicedOn
+                ? <details><summary className="small">Corrigir</summary><InvoiceForm orderId={o.id} today={todayIn(t.timezone)} days={prazo}
+                    initial={{ number: o.invoiceNumber ?? "", on: o.invoicedOn, due: o.paymentDueOn }} /></details>
+                : <InvoiceForm orderId={o.id} today={todayIn(t.timezone)} days={prazo} />}
+            </section>
+          )}
+          {(next.includes("pago") || (o.modality === "faturada" && !draft && !o.paidAt && o.status !== "cancelado")) && can(t, "sales.manage") && (
             <section className="card">
               <div className="card-head"><h2>Registrar pagamento</h2></div>
               <ActionForm action={payOrderAction}>

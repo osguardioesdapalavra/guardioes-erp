@@ -334,6 +334,9 @@ export const orders = erp.table("orders", {
   parentOrderId: uuid("parent_order_id"),
   /** 0033: vendedor (herda o responsável pelo cliente quando não informado) */
   sellerId: uuid("seller_id"),
+  /** 0039: nota fiscal (emitida no Asaas): número e data; o vencimento sai daqui */
+  invoiceNumber: text("invoice_number"),
+  invoicedOn: date("invoiced_on"),
 });
 
 export const orderItems = erp.table("order_items", {

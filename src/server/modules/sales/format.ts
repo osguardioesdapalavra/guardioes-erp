@@ -55,6 +55,7 @@ export function statusLabel(status: OrderStatus, modality: OrderModality = "vend
       enviado: "Em consignação", entregue: "Encerrado", cancelado: "Cancelado" } as const)[status];
   }
   if ((modality === "faturada" || modality === "cortesia") && status === "pago") return "Confirmado";
+  if (modality === "faturada" && status === "aberto") return "Rascunho";
   return STATUS_LABEL[status];
 }
 
@@ -66,6 +67,11 @@ export const STATUS_TONE: Record<OrderStatus, string> = {
 export function statusTone(status: OrderStatus, modality: OrderModality = "venda") {
   if (modality === "consignacao" && status === "enviado") return "info";
   return STATUS_TONE[status];
+}
+
+/** Pedido faturado confirmado sem nota registrada: "não faturado". */
+export function awaitingInvoice(status: OrderStatus, modality: OrderModality, invoicedOn?: string | null) {
+  return modality === "faturada" && !invoicedOn && status !== "aberto" && status !== "cancelado";
 }
 
 /** Pago/confirmado mas ainda não saiu: mostra "não enviado" em vermelho embaixo da situação. */
@@ -89,7 +95,8 @@ export const PAID_STATUSES: OrderStatus[] = ["pago", "em_producao", "pronto", "e
 
 export function nextStatuses(status: OrderStatus, kind: OrderKind, modality: OrderModality = "venda"): OrderStatus[] {
   if (modality === "consignacao") return [];   // remessa, acerto e encerramento têm ações próprias
-  return FLOW[status].filter((s) => s !== "em_producao" || kind === "pre_venda");
+  if (modality === "faturada" && status === "aberto") return ["cancelado"];   // rascunho: confirmar tem ação própria
+  return FLOW[status].filter((s) => s !== "em_producao" || kind === "pre_venda" || modality === "faturada");
 }
 
 export function formatOrderNumber(n: number) {

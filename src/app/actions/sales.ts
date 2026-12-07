@@ -4,7 +4,7 @@ import { autoSendDocument } from "@/server/modules/sales/documents";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
-  advanceOrder, cancelOrder, createLot, createOrder, markPaid, updateLot, updateOrder, type OrderInput,
+  confirmDraft, invoiceOrder, advanceOrder, cancelOrder, createLot, createOrder, markPaid, updateLot, updateOrder, type OrderInput,
 } from "@/server/modules/sales/orders";
 import type { OrderStatus } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
@@ -44,7 +44,9 @@ function orderFields(f: FormData): OrderInput {
     alreadyDelivered: f.get("alreadyDelivered") === "on",
     takeStock: f.get("alreadyDelivered") === "on" && f.get("oldSale") !== "on",
     paymentDueOn: f.get("paid") === "on" && str(f, "modality") !== "faturada" ? "" : str(f, "paymentDueOn"),
-  };
+    paymentDays: str(f, "paymentDays") || null,
+    draft: str(f, "draft") === "1",
+  } as OrderInput;
 }
 
 export async function createOrderAction(state: FormState, f: FormData): Promise<FormState> {
@@ -53,9 +55,29 @@ export async function createOrderAction(state: FormState, f: FormData): Promise<
   try {
     const actor = await actorOf();
     id = (await createOrder(actor, orderFields(f)))!.id;
-    if (f.get("sendDoc") === "on") await autoSendDocument(actor, id, "pedido");
+    if (f.get("sendDoc") === "on" && str(f, "draft") !== "1") await autoSendDocument(actor, id, "pedido");
   } catch (e) { return toFormState(e); }
   redirect(`/app/pedidos/${id}`);
+}
+
+export async function confirmDraftAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const actor = await actorOf();
+    const id = str(f, "id");
+    await confirmDraft(actor, id);
+    const sent = f.get("sendDoc") === "on" ? await autoSendDocument(actor, id, "pedido") : null;
+    revalidatePath(`/app/pedidos/${id}`); revalidatePath("/app/pedidos");
+    return { ok: true, message: `Pedido confirmado.${sent ? ` Pedido de venda enviado para ${sent}.` : ""}`, at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function invoiceOrderAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const id = str(f, "id");
+    await invoiceOrder(await actorOf(), id, { invoiceNumber: str(f, "invoiceNumber"), invoicedOn: str(f, "invoicedOn"), dueOn: str(f, "dueOn") });
+    for (const p of [`/app/pedidos/${id}`, "/app/pedidos", "/app/financeiro", "/app"]) revalidatePath(p);
+    return { ok: true, message: "Faturado: o a receber já está no Financeiro.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
 }
 
 export async function updateOrderAction(_: FormState, f: FormData): Promise<FormState> {

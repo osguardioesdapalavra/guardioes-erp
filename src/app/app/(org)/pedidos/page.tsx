@@ -159,7 +159,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         <div className="row" style={{ flexWrap: "wrap", marginBottom: 10 }}>
           <Link className={`btn btn-sm ${!status ? "btn-primary" : "btn-ghost"}`} href={qs({ status: undefined })}>Todos ({all})</Link>
           {ORDER_STATUSES.map((s) => (
-            <Link key={s} className={`btn btn-sm ${status === s ? "btn-primary" : "btn-ghost"}`} href={qs({ status: s })}>{STATUS_LABEL[s]} ({count(s)})</Link>
+            <Link key={s} className={`btn btn-sm ${status === s ? "btn-primary" : "btn-ghost"}`} href={qs({ status: s })}>{aba === "atacado" && s === "aberto" ? "Rascunhos" : STATUS_LABEL[s]} ({count(s)})</Link>
           ))}
         </div>
         {rows.length === 0 ? (
@@ -177,7 +177,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                 <td>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{lotName && <div className="muted small">{lotName}</div>}</td>
                 <td>{itemsCount}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
-                <td><StatusBadge status={o.status} modality={o.modality} /></td>
+                <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} /></td>
                 <td>{fmt.format(o.createdAt)}{o.paidAt && <div className="muted small">pago {fmt.format(o.paidAt)}</div>}</td>
               </tr>
             ))}</tbody>

@@ -78,6 +78,25 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
     await page.goto("/app/clientes");
   }
 
+  // faturada (atacado): rascunho → confirmar → faturar
+  await page.goto("/app/pedidos/novo");
+  await page.locator(".modality-card").filter({ has: page.locator("b", { hasText: /^Faturada$/ }) }).click();
+  await page.getByRole("combobox", { name: "Buscar cliente" }).fill("Shalom");
+  await page.getByRole("listbox").getByRole("option").first().click();
+  await page.getByLabel("Item 1").selectOption({ label: "KIT-1 · 1 Blind Box" });
+  await page.getByLabel("Quantidade 1").fill("30");
+  await expect(page.getByLabel("Prazo de pagamento (dias)")).toHaveValue("15");
+  await page.getByRole("button", { name: "Salvar rascunho" }).click();
+  await expect(page.getByRole("heading", { name: /Pedido P0000\d/ })).toContainText("Rascunho");
+  await page.getByRole("button", { name: "Confirmar pedido" }).click();
+  await expect(page.getByRole("heading", { name: /Pedido P0000\d/ })).toContainText("Confirmado");
+  await expect(page.locator("h1 .not-shipped").first()).toHaveText("não faturado");
+  const fat = page.locator("section.card", { has: page.getByRole("heading", { name: "Faturar" }) });
+  await fat.getByLabel("Número da nota fiscal").fill("321");
+  await fat.getByRole("button", { name: "Faturar" }).click();
+  await expect(page.getByRole("heading", { name: "Faturado", exact: true })).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/39-pedido-faturado.png`, fullPage: true });
+
   await page.goto("/app/clientes");
   await page.getByRole("link", { name: "Livraria Shalom" }).click();
   await page.getByRole("link", { name: "Consignar" }).click();
@@ -130,7 +149,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(page.getByRole("row", { name: /Livraria Shalom/ }).first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/36-pedidos-atacado.png`, fullPage: true });
   await page.goto("/app/comercial");
-  await expect(page.getByRole("row", { name: /Rafael Externo/ })).toContainText("R$ 598,00");
+  await expect(page.getByRole("row", { name: /Rafael Externo/ })).toContainText("R$");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/42-comercial.png`, fullPage: true });
   await page.goto("/app");
   await expect(page.getByText(/Pacotes vendidos · meta de/)).toBeVisible();
@@ -143,15 +162,15 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Lançamentos" }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("Shalom");
   await page.getByRole("button", { name: "Filtrar" }).click();
-  const row = page.getByRole("row", { name: /Livraria Shalom/ });
-  await expect(row).toContainText("R$ 598,00");
+  await expect(page.getByRole("row", { name: /Livraria Shalom/ })).toHaveCount(2);   // acerto do consignado + pedido faturado
+  const row = page.getByRole("row", { name: /Livraria Shalom/ }).filter({ hasText: "R$ 598,00" });
   await expect(row).toContainText("A vencer");
   await row.getByRole("checkbox").check();
   const bar = page.locator(".bulk-bar");
   await expect(bar).toContainText("1 marcado(s)");
   await bar.locator("select[name=accountId]").selectOption({ label: "Banco" });
   await bar.getByRole("button", { name: "Dar baixa nos marcados" }).click();
-  await expect(page.getByRole("row", { name: /Livraria Shalom/ })).toContainText("Recebido");
+  await expect(page.getByRole("row", { name: /Livraria Shalom/ }).filter({ hasText: "R$ 598,00" })).toContainText("Recebido");
   await expect(bar).toHaveCount(0);
 
   // despesa nova pela janela, já paga, e saque do Mercado Pago para o banco

@@ -58,7 +58,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 <td><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link></td>
                 <td>{MODALITY_LABEL[o.modality]}</td><td>{channelLabel(o)}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
-                <td><StatusBadge status={o.status} modality={o.modality} /></td>
+                <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} /></td>
                 <td>{fmt.format(o.createdAt)}</td>
               </tr>
             ))}</tbody>

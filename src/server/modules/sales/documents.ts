@@ -125,9 +125,9 @@ async function buildTx(tx: Tx, tz: string, orderId: string, kind: DocKind, settl
 /** condições padrão sugeridas na tela (o Daniel edita antes de gerar) */
 export async function documentDefaults(actor: Actor, orderId: string) {
   return runAs(actor, "sales.read", async (tx) => {
-    const [o] = await tx.select({ customerId: orders.customerId, due: orders.paymentDueOn, createdAt: orders.createdAt, shipping: orders.shipping }).from(orders).where(eq(orders.id, orderId));
+    const [o] = await tx.select({ customerId: orders.customerId, shipping: orders.shipping, pd: orders.priceDetail }).from(orders).where(eq(orders.id, orderId));
     const [c] = o?.customerId ? await tx.select({ days: customers.paymentDays }).from(customers).where(eq(customers.id, o.customerId)) : [];
-    const days = c?.days || 28;
+    const days = Number((o?.pd as { prazoDias?: number } | null)?.prazoDias ?? 0) || c?.days || 28;
     return {
       payment: `Boleto bancário com vencimento em ${days} dias após a emissão da nota fiscal.`,
       delivery: "Até 10 dias úteis após a confirmação do pedido.",

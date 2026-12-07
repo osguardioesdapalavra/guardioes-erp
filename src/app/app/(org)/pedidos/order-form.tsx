@@ -36,7 +36,6 @@ const toCents = (v: string) => {
 const money = (c: number) => (c / 100).toFixed(2).replace(".", ",");
 const tierFor = (t: Table | undefined, packs: number) =>
   t?.mode === "faixas" ? [...t.tiers].sort((a, b) => b.minQty - a.minQty).find((x) => packs >= x.minQty) ?? null : null;
-const plusDays = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };
 
 const CARDS: { value: OrderModality; title: string }[] = [
   { value: "venda", title: "Venda" }, { value: "faturada", title: "Faturada" },
@@ -70,7 +69,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
   const [shipping, setShipping] = useState(initial.shipping);
   const revenda = tables.find((t) => t.mode === "faixas");
   const [packPrice, setPackPrice] = useState(cust?.consignPrice ? cust.consignPrice.replace(".", ",") : revenda?.tiers[0]?.price.replace(".", ",") ?? "");
-  const [due, setDue] = useState(plusDays(cust?.paymentDays || 30));
+  const [days, setDays] = useState(String(cust?.paymentDays || 28));
 
   const table = tables.find((t) => t.id === tableId);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
@@ -110,7 +109,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
     if (c.priceTableId) setTableId(c.priceTableId);
     if (c.sellerId) setSellerId(c.sellerId);
     if (c.consignPrice) setPackPrice(c.consignPrice.replace(".", ","));
-    setDue(plusDays(c.paymentDays || 30));
+    setDays(String(c.paymentDays || 28));
     if (!editing && c.defaultModality !== modality && c.defaultModality !== "venda" && modality === "venda") pickModality(c.defaultModality as OrderModality);
   }
   const customerOptions = useMemo(() => customers.map((c) => ({
@@ -289,7 +288,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
 
       {!editing && modality !== "consignacao" && (
         <section className="card" style={{ marginTop: 16 }}>
-          <div className="card-head"><h2>{modality === "venda" ? "Data e pagamento" : modality === "faturada" ? "Data e vencimento" : "Data"}</h2></div>
+          <div className="card-head"><h2>{modality === "venda" ? "Data e pagamento" : modality === "faturada" ? "Data e prazo" : "Data"}</h2></div>
           <div className="grid grid-3">
             <Field name="soldOn" label="Data da venda" type="date" defaultValue={today} max={today} help="Para lançar vendas que já aconteceram." />
             {modality === "venda" && (
@@ -298,8 +297,9 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
                 <span className="help">Registra o pagamento junto. Senão, registre depois na tela do pedido.</span>
               </div>
             )}
-            {modality === "faturada" && <Field name="paymentDueOn" label="Vencimento" type="date" required value={due} onChange={(e) => setDue(e.target.value)}
-              help="Vira um a receber no Financeiro com essa data." />}
+            {modality === "faturada" && <Field name="paymentDays" label="Prazo de pagamento (dias)" inputMode="numeric" value={days}
+              onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))}
+              help="Contados da nota fiscal. O vencimento é calculado quando você faturar." />}
             {modality === "faturada" && !editing && (
               <div className="field" style={{ justifyContent: "end" }}>
                 <label className="check"><input type="checkbox" name="sendDoc" defaultChecked /> Enviar pedido de venda ao cliente</label>
@@ -344,7 +344,8 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
       </section>
 
       <div className="row" style={{ marginTop: 16 }}>
-        <Submit>{editing ? "Salvar pedido" : modality === "consignacao" ? "Criar consignação e registrar remessa" : "Criar pedido"}</Submit>
+        <Submit>{editing ? "Salvar pedido" : modality === "consignacao" ? "Criar consignação e registrar remessa" : modality === "faturada" ? "Confirmar pedido" : "Criar pedido"}</Submit>
+        {!editing && modality === "faturada" && <button type="submit" name="draft" value="1" className="btn btn-ghost">Salvar rascunho</button>}
       </div>
     </ActionForm>
   );
