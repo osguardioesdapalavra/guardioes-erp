@@ -12,6 +12,7 @@ import { getOrder } from "@/server/modules/sales/orders";
 import {
   channelLabel, formatOrderNumber, KIND_LABEL, MODALITY_LABEL, nextStatuses, statusLabel, STATUS_TONE, PAYMENT_METHODS, } from "@/server/modules/sales/format";
 import { ConsignmentPanel } from "./consignment-panel";
+import { DocumentsPanel } from "./documents-panel";
 import { requireTenant } from "@/server/web/session";
 import { LabelDialog } from "../../envios/labels";
 
@@ -95,6 +96,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       </div>
 
       {o.modality === "consignacao" && <ConsignmentPanel orderId={o.id} />}
+      {o.modality !== "cortesia" && o.status !== "cancelado" && (o.modality !== "venda" || o.channel === "manual" || o.channel === "revenda" || o.channel === "ponto_venda") &&
+        <DocumentsPanel orderId={o.id} modality={o.modality} email={d.customer?.email ?? o.customerEmail} phone={d.customer?.whatsapp ?? d.customer?.phone ?? o.customerPhone} />}
 
       {(next.length > 0 || stockless || (o.modality === "faturada" && !o.paidAt && o.status !== "cancelado")) && o.modality !== "consignacao" && (
         <div className="grid grid-3" style={{ marginTop: 16 }}>

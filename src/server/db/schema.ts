@@ -1150,3 +1150,25 @@ export const pricingScenarios = erp.table("pricing_scenarios", {
   archivedAt: ts("archived_at"),
 });
 Object.assign(tables, { pricing_scenarios: pricingScenarios });
+
+export const orderDocuments = erp.table("order_documents", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  orderId: uuid("order_id").notNull(),
+  settlementId: uuid("settlement_id"),
+  kind: text("kind").$type<"pedido" | "termo" | "romaneio" | "acerto">().notNull(),
+  token: text("token").notNull(),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+  sentTo: citext("sent_to"),
+  sentAt: ts("sent_at"),
+  viewedAt: ts("viewed_at"),
+  acceptedAt: ts("accepted_at"),
+  acceptedName: text("accepted_name"),
+  acceptedDoc: text("accepted_doc"),
+  acceptedIp: text("accepted_ip"),
+  acceptedUa: text("accepted_ua"),
+  supersededAt: ts("superseded_at"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+Object.assign(tables, { order_documents: orderDocuments });

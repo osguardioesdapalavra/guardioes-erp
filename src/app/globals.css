@@ -751,3 +751,44 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .sim-ch input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: none; }
 .sim-ch summary .muted { flex: 1; min-width: 200px; }
 .sim-table tr.pct-row td, .sim-table tr.pct-row th { background: var(--surface-2); padding-top: 3px; padding-bottom: 3px; }
+
+/* ---------- documentos do pedido (pedido de venda, termo, romaneios) */
+.doc-page { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+.doc-page.staff { padding: 0; margin: 0; }
+.doc-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.doc { background: #fff; color: #1c2033; border: 1px solid var(--line); border-radius: 14px; padding: 32px; font-size: 14px; line-height: 1.5; }
+.doc-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; border-bottom: 3px solid var(--navy); padding-bottom: 14px; }
+.doc-brand { font-family: "Baloo 2", system-ui; font-size: 26px; font-weight: 800; color: var(--navy); line-height: 1.1; }
+.doc-title { text-align: right; font-weight: 800; font-size: 18px; color: var(--navy); }
+.doc-muted { color: #5b6178; font-size: 12.5px; font-weight: 600; }
+.doc-parties { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 18px 0; }
+.doc-party { background: #f6f7fb; border-radius: 10px; padding: 12px 14px; font-size: 13px; }
+.doc-label { text-transform: uppercase; letter-spacing: .06em; font-size: 11px; font-weight: 800; color: #5b6178; margin-bottom: 4px; }
+.doc-strong { font-weight: 800; font-size: 15px; }
+.doc-table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; }
+.doc-table th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: #5b6178; border-bottom: 2px solid #d9dceb; padding: 6px 8px; }
+.doc-table td { border-bottom: 1px solid #eceef6; padding: 7px 8px; }
+.doc-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.doc-table .doc-total td { font-weight: 800; font-size: 15px; border-top: 2px solid #1c2033; border-bottom: 0; }
+.doc-terms { display: grid; grid-template-columns: 120px 1fr; gap: 6px 12px; margin: 12px 0; }
+.doc-terms dt { font-weight: 800; color: #5b6178; } .doc-terms dd { margin: 0; }
+.doc-clauses { padding-left: 20px; display: grid; gap: 8px; margin: 8px 0 16px; }
+.doc-notes { background: #fffbe6; border-radius: 8px; padding: 8px 12px; }
+.doc-sign { margin-top: 18px; }
+.doc-accept { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.doc-accept h2 { margin-top: 0; }
+.doc-accepted { background: var(--ok-bg); color: var(--ok); border-radius: 12px; padding: 14px 18px; font-size: 15px; }
+.doc-sign-lines { grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 56px; text-align: center; font-size: 12.5px; }
+.doc-list { display: grid; gap: 10px; }
+.doc-item { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.doc-item-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.doc-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.doc-manual { background: var(--surface-2); border-radius: 10px; padding: 12px; }
+@media (max-width: 640px) { .doc { padding: 18px; } .doc-parties { grid-template-columns: 1fr; } .doc-head { flex-direction: column; } .doc-title { text-align: left; } }
+@media print {
+  .doc-page { padding: 0; max-width: none; }
+  .doc { border: 0; padding: 0; border-radius: 0; }
+  .doc-party, .doc-notes { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .doc-accepted { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .doc-accept { display: none !important; }
+}

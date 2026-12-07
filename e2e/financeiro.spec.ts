@@ -96,6 +96,36 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await acerto.getByRole("button", { name: "Registrar acerto" }).click();
   await expect(page.locator(".toast-tx").last()).toContainText("20 vendido(s), R$ 598,00 a receber");
   if (SHOTS) { await page.reload(); await page.screenshot({ path: `${SHOTS}/35-consignado-no-pedido.png`, fullPage: true }); }
+
+  // documentos: termo de consignação → link do cliente → aceite
+  const orderUrl = page.url();
+  const docs = page.locator("section.card", { has: page.getByRole("heading", { name: "Documentos para o cliente" }) });
+  await docs.locator(".doc-item", { hasText: "Termo de consignação" }).getByRole("button", { name: /Gerar/ }).click();
+  const gen = page.locator("dialog[open]");
+  await gen.getByLabel("Enviar para o e-mail").fill("compras@shalom.com");
+  await gen.getByRole("button", { name: /Gerar/ }).click();
+  await expect(gen.getByRole("link", { name: "WhatsApp" })).toBeVisible();
+  await gen.getByRole("button", { name: "Fechar" }).click();
+  await page.reload();
+  const termo = docs.locator(".doc-item", { hasText: "Termo de consignação" });
+  await termo.getByRole("link", { name: "Ver / imprimir" }).click();
+  await expect(page.locator(".doc-title")).toContainText("Termo de consignação");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/37-termo-consignacao.png`, fullPage: true });
+  await page.goto(orderUrl);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await termo.getByRole("button", { name: "Copiar link" }).click();
+  const pub = await page.evaluate(() => navigator.clipboard.readText());
+  expect(pub).toMatch(/\/d\/[A-Za-z0-9_-]{32}$/);
+  await page.goto(pub);
+  await expect(page.getByRole("heading", { name: "Confirmar" })).toBeVisible();
+  await page.getByLabel("Seu nome completo").fill("Ana da Livraria");
+  await page.getByLabel(/Li o termo/).check();
+  await page.getByRole("button", { name: "Estou de acordo" }).click();
+  await expect(page.locator(".doc-accepted")).toContainText("Ana da Livraria");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/38-termo-aceito-cliente.png`, fullPage: true });
+  await page.goto(orderUrl);
+  await expect(termo.locator(".badge")).toContainText("Aceito por Ana da Livraria");
+
   await page.goto("/app/pedidos?aba=atacado");
   await expect(page.getByRole("row", { name: /Livraria Shalom/ }).first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/36-pedidos-atacado.png`, fullPage: true });
