@@ -175,6 +175,54 @@ function mailText(data: DocData, url: string) {
     `Qualquer dúvida, é só responder este e-mail${data.emitter.phone ? ` ou chamar no WhatsApp ${data.emitter.phone}` : ""}.\n\nObrigado pela parceria!\n${who}`;
 }
 
+const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const brlTxt = (v?: string | null) => (v ? `R$ ${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "");
+
+/** e-mail com a cara da marca: faixa azul, resumo, botão amarelo, rodapé com contato (tabelas e estilo inline: funciona no Gmail/Outlook) */
+export function mailHtml(data: DocData, url: string) {
+  const who = data.emitter.tradeName || data.emitter.name;
+  const first = (data.customer.contact || data.customer.name).split(" ")[0];
+  const qty = data.lines.reduce((a, l) => a + l.qty, 0);
+  const br = (d?: string | null) => (d ? d.split("-").reverse().join("/") : "");
+  const rows: [string, string][] = data.kind === "pedido"
+    ? [["Pedido", data.number], ["Itens", `${qty} pacote(s)`], ["Total", brlTxt(data.total)], ...(data.terms.payment ? [["Pagamento", data.terms.payment] as [string, string]] : [])]
+    : data.kind === "termo" ? [["Preço por pacote", brlTxt(data.consign?.packPrice)], ["Acerto", data.consign?.rule ?? ""],
+      ["Pagamento", data.consign?.paymentDays ? `${data.consign.paymentDays} dias após o acerto` : "no acerto"]]
+    : data.kind === "romaneio" ? [["Pacotes em consignação", String(qty)], ["Valor em consignação", brlTxt(data.total)]]
+    : [["Acerto de", br(data.consign?.settledOn)], ["Vendidos", String(data.lines.reduce((a, l) => a + (l.sold ?? 0), 0))], ["A pagar", brlTxt(data.total)],
+      ...(data.consign?.due ? [["Vencimento", br(data.consign.due)] as [string, string]] : [])];
+  const intro = data.kind === "pedido" ? "Segue o seu pedido de venda. Confira os itens e as condições e confirme pelo botão abaixo."
+    : data.kind === "termo" ? "Segue o termo da nossa parceria em consignação. Leia com calma e, se estiver tudo certo, confirme pelo botão abaixo."
+    : data.kind === "romaneio" ? "Segue a lista da mercadoria que deixamos com você. Confira as quantidades e confirme o recebimento."
+    : "Segue o resultado do nosso acerto. Confira os números e confirme pelo botão abaixo.";
+  const cta = data.kind === "pedido" ? "Ver e confirmar o pedido" : data.kind === "romaneio" ? "Conferir e confirmar" : data.kind === "termo" ? "Ler e aceitar o termo" : "Conferir o acerto";
+  const phone = data.emitter.phone?.replace(/\D/g, "");
+  return `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#f4f2ec;font-family:Arial,Helvetica,sans-serif;color:#1c2033">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f2ec;padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden">
+<tr><td style="background:#13206b;padding:22px 28px">
+  <div style="font-size:22px;font-weight:800;color:#ffc928;letter-spacing:.3px">${esc(who)}</div>
+  <div style="font-size:13px;color:#cfd6ff;margin-top:2px">${esc(data.title)}${data.kind === "termo" ? "" : ` · ${esc(data.number)}`}</div>
+</td></tr>
+<tr><td style="padding:26px 28px 8px">
+  <p style="margin:0 0 12px;font-size:17px;font-weight:700">Olá, ${esc(first)}!</p>
+  <p style="margin:0 0 18px;font-size:15px;line-height:1.55;color:#3a4060">${intro}</p>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f7fb;border-radius:12px">
+    ${rows.map(([k, v]) => `<tr><td style="padding:9px 14px;font-size:13px;color:#5b6178">${esc(k)}</td><td style="padding:9px 14px;font-size:14px;font-weight:700;text-align:right">${esc(v)}</td></tr>`).join("")}
+  </table>
+</td></tr>
+<tr><td align="center" style="padding:22px 28px 6px">
+  <a href="${esc(url)}" style="display:inline-block;background:#ffc928;color:#13206b;font-weight:800;font-size:16px;text-decoration:none;padding:14px 28px;border-radius:999px">${cta}</a>
+  <p style="margin:12px 0 0;font-size:12px;color:#5b6178">No link você também baixa o documento em PDF.</p>
+</td></tr>
+<tr><td style="padding:22px 28px 26px;font-size:13px;color:#5b6178;line-height:1.5">
+  Qualquer dúvida, é só responder este e-mail${phone ? ` ou chamar no <a href="https://wa.me/55${phone}" style="color:#13206b;font-weight:700">WhatsApp</a>` : ""}.<br>Obrigado pela parceria!<br><b style="color:#1c2033">${esc(who)}</b>
+</td></tr>
+</table>
+<p style="font-size:11px;color:#8a8fa5;margin:14px 0 0">${esc(data.emitter.name)}${data.emitter.doc ? ` · CNPJ ${esc(data.emitter.doc.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5"))}` : ""}</p>
+</td></tr></table></body></html>`;
+}
+
 /** envia por e-mail; sem provedor de e-mail configurado, devolve o texto pronto para enviar por conta própria */
 export async function sendDocument(actor: Actor, documentId: string, input: { to?: string | null }) {
   const to = parseOrThrow(z.email("E-mail do cliente inválido.").max(160), (input.to ?? "").trim());
@@ -188,13 +236,36 @@ export async function sendDocument(actor: Actor, documentId: string, input: { to
   const subject = `${data.title} ${data.kind === "termo" ? "" : `${data.number} `}· ${data.emitter.tradeName || data.emitter.name}`.replace(/\s+/g, " ");
   const text = mailText(data, url);
   if (!mailConfigured()) return { sent: false as const, to, subject, text, url };
-  await sendMail({ to, subject, text });
+  await sendMail({ to, subject, text, html: mailHtml(data, url) });
   await runAs(actor, "sales.manage", async (tx, ctx) => {
     await tx.update(orderDocuments).set({ sentTo: to, sentAt: new Date() }).where(eq(orderDocuments.id, documentId));
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.document.send", entityType: "order", entityId: prep.orderId,
       data: { kind: prep.kind, to }, ip: actor.ip });
   });
   return { sent: true as const, to, subject, text, url };
+}
+
+/**
+ * Envio automático (pedido de venda marcado no lançamento, romaneios de entrega e de acerto).
+ * Nunca derruba a operação: sem e-mail do cliente ou sem provedor, só não envia.
+ */
+export async function autoSendDocument(actor: Actor, orderId: string, kind: DocKind, opts: { settlementId?: string | null } = {}) {
+  try {
+    if (!mailConfigured()) return null;
+    const email = await runAs(actor, "sales.read", async (tx) => {
+      const [o] = await tx.select({ email: orders.customerEmail, customerId: orders.customerId }).from(orders).where(eq(orders.id, orderId));
+      const [c] = o?.customerId ? await tx.select({ email: customers.email }).from(customers).where(eq(customers.id, o.customerId)) : [];
+      return (c?.email ?? o?.email ?? null) as string | null;
+    });
+    if (!email) return null;
+    const terms = kind === "pedido" ? await documentDefaults(actor, orderId) : {};
+    const doc = await generateDocument(actor, orderId, { kind, settlementId: opts.settlementId ?? null, terms });
+    const r = await sendDocument(actor, doc.id, { to: email });
+    return r.sent ? r.to : null;
+  } catch (e) {
+    console.error("[documento automático]", kind, orderId, e);
+    return null;
+  }
 }
 
 /** marca como enviado por conta própria (WhatsApp/e-mail pessoal) */

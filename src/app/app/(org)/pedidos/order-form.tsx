@@ -300,6 +300,12 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
             )}
             {modality === "faturada" && <Field name="paymentDueOn" label="Vencimento" type="date" required value={due} onChange={(e) => setDue(e.target.value)}
               help="Vira um a receber no Financeiro com essa data." />}
+            {modality === "faturada" && !editing && (
+              <div className="field" style={{ justifyContent: "end" }}>
+                <label className="check"><input type="checkbox" name="sendDoc" defaultChecked /> Enviar pedido de venda ao cliente</label>
+                <span className="help">Vai por e-mail com as condições padrão, para o cliente confirmar. Precisa ter e-mail no cadastro.</span>
+              </div>
+            )}
           </div>
           {paid && modality === "venda" && (
             <div className="grid grid-3">

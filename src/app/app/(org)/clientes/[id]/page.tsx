@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { StatusBadge } from "@/app/ui/status-badge";
 import { notFound } from "next/navigation";
 import { updateCustomerAction } from "@/app/actions/customers";
 import { NoAccess } from "@/app/ui/no-access";
@@ -6,7 +7,7 @@ import { can } from "@/server/modules/access/context";
 import { isDomainError } from "@/server/lib/errors";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { customerSegments, getCustomer } from "@/server/modules/customers/customers";
-import { channelLabel, formatOrderNumber, MODALITY_LABEL, statusLabel, STATUS_TONE } from "@/server/modules/sales/format";
+import { channelLabel, formatOrderNumber, MODALITY_LABEL, } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 import { CustomerForm } from "../customer-form";
 import { listSellers } from "@/server/modules/commercial/commercial";
@@ -57,7 +58,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 <td><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link></td>
                 <td>{MODALITY_LABEL[o.modality]}</td><td>{channelLabel(o)}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
-                <td><span className={`badge ${STATUS_TONE[o.status]}`}>{statusLabel(o.status, o.modality)}</span></td>
+                <td><StatusBadge status={o.status} modality={o.modality} /></td>
                 <td>{fmt.format(o.createdAt)}</td>
               </tr>
             ))}</tbody>

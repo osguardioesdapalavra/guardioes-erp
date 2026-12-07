@@ -8,7 +8,7 @@ import { moveStock } from "@/server/modules/inventory/inventory";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { createOrder } from "@/server/modules/sales/orders";
 import {
-  acceptDocument, documentDefaults, documentForStaff, generateDocument, orderDocumentsList, publicDocument, sendDocument,
+  acceptDocument, autoSendDocument, documentDefaults, mailHtml, documentForStaff, generateDocument, orderDocumentsList, publicDocument, sendDocument,
 } from "@/server/modules/sales/documents";
 import { mailOutbox } from "@/server/modules/identity/mailer";
 import { addDays, todayIn } from "@/server/lib/dates";
@@ -47,7 +47,13 @@ describe("documentos do pedido", () => {
     expect(s.text).toContain(g.url);
     expect(mailOutbox.last("compras@posto.com")).toBeUndefined();
 
+    // automático sem provedor de e-mail: não envia e não quebra
+    expect(await autoSendDocument(actor, o.id, "pedido")).toBeNull();
     const pub = (await publicDocument(g.token))!;
+    const html = mailHtml({ ...pub.data, customer: { ...pub.data.customer, name: "<b>Hack</b> & Co" } }, g.url);
+    expect(html).toContain("Ver e confirmar o pedido");
+    expect(html).toContain("&lt;b&gt;Hack&lt;/b&gt;");
+    expect(html).toContain(g.url);
     expect(pub.data).toMatchObject({ kind: "pedido", title: "Pedido de venda", customer: { name: "Posto Bom Jesus Ltda", ie: "254123456" } });
     expect(pub.data.lines[0]).toMatchObject({ qty: 20 });
     expect(pub.data.terms.payment).toContain("28 dias");

@@ -3,7 +3,7 @@
  * vai para o log do servidor. Em produção um provedor real é obrigatório:
  * sem ele, convites e recuperação de senha não chegam a ninguém.
  */
-export type Mail = { to: string; subject: string; text: string };
+export type Mail = { to: string; subject: string; text: string; html?: string };
 
 const sent: Mail[] = [];   // usado pelos testes
 
@@ -37,7 +37,7 @@ async function sendViaResend(m: Mail) {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
     body: JSON.stringify({
-      from, to: [m.to], subject: m.subject, text: m.text,
+      from, to: [m.to], subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}),
       ...(process.env.MAIL_REPLY_TO ? { reply_to: process.env.MAIL_REPLY_TO } : {}),
     }),
     signal: AbortSignal.timeout(10_000),

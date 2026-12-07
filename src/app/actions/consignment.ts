@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createConsignment, restockConsignment, settleConsignment } from "@/server/modules/consignment/consignment";
 import { createCustomer } from "@/server/modules/customers/customers";
+import { autoSendDocument } from "@/server/modules/sales/documents";
 import { formatBRL } from "@/server/lib/money";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
@@ -41,6 +42,7 @@ export async function createConsignmentAction(_: FormState, f: FormData): Promis
       suggestedPrice: str(f, "suggestedPrice"), paymentDays: str(f, "paymentDays") || "0", settleRule: (str(f, "settleRule") || "mensal") as "mensal",
       soldOn: str(f, "soldOn"), notes: str(f, "notes"),
     } as never)).id;
+    await autoSendDocument(actor, id, "romaneio");
   } catch (e) { return toFormState(e); }
   touch();
   redirect(`/app/pedidos/${id}`);
@@ -51,9 +53,11 @@ export async function restockAction(_: FormState, f: FormData): Promise<FormStat
     const id = str(f, "id");
     const lines = linesOf(f, "qty").map((itemId) => ({ itemId, qty: str(f, `qty_${itemId}`) || "0" })).filter((l) => Number(l.qty) > 0);
     if (!lines.length) return { error: "Informe quantos pacotinhos vão.", at: Date.now() };
-    await restockConsignment(await actorOf(), id, { fromUnitId: str(f, "fromUnitId"), lines: lines as never, note: str(f, "note") });
+    const actor = await actorOf();
+    await restockConsignment(actor, id, { fromUnitId: str(f, "fromUnitId"), lines: lines as never, note: str(f, "note") });
+    const sent = await autoSendDocument(actor, id, "romaneio");
     touch(id);
-    return { ok: true, message: "Reposição registrada: o estoque passou para o cliente.", at: Date.now() };
+    return { ok: true, message: `Reposição registrada: o estoque passou para o cliente.${sent ? ` Romaneio enviado para ${sent}.` : ""}`, at: Date.now() };
   } catch (e) { return toFormState(e); }
 }
 
@@ -65,13 +69,15 @@ export async function settleAction(_: FormState, f: FormData): Promise<FormState
     }));
     if (lines.some((l) => l.counted.trim() === "")) return { error: "Preencha quanto sobrou de cada item (0 se acabou).", at: Date.now() };
     const paid = str(f, "paidNow") === "on";
-    const r = await settleConsignment(await actorOf(), id, {
+    const actor = await actorOf();
+    const r = await settleConsignment(actor, id, {
       settledOn: str(f, "settledOn"), homeUnitId: str(f, "homeUnitId"), lines: lines as never, notes: str(f, "notes"),
       paidNow: paid ? { paymentMethod: str(f, "paymentMethod") || "pix" } : null, close: str(f, "close") === "on",
     });
+    const sent = await autoSendDocument(actor, id, "acerto", { settlementId: r.settlementId });
     touch(id);
     const parts = [r.sold ? `${r.sold} vendido(s), ${formatBRL(r.total)}${paid ? " recebido" : " a receber"}` : "nada vendido desde a última visita",
       r.closed ? "consignação encerrada" : `${r.left} ficam no cliente`];
-    return { ok: true, at: Date.now(), message: `Acerto feito: ${parts.join("; ")}.` };
+    return { ok: true, at: Date.now(), message: `Acerto feito: ${parts.join("; ")}.${sent ? ` Romaneio enviado para ${sent}.` : ""}` };
   } catch (e) { return toFormState(e); }
 }

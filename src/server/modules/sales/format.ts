@@ -59,8 +59,19 @@ export function statusLabel(status: OrderStatus, modality: OrderModality = "vend
 }
 
 export const STATUS_TONE: Record<OrderStatus, string> = {
-  aberto: "warn", pago: "info", em_producao: "info", pronto: "info", enviado: "ok", entregue: "ok", cancelado: "danger",
+  aberto: "", pago: "info", em_producao: "info", pronto: "info", enviado: "warn", entregue: "ok", cancelado: "danger",
 };
+
+/** Cor da situação: pago azul, enviado (a caminho) amarelo, entregue verde. No consignado, "em consignação" fica azul. */
+export function statusTone(status: OrderStatus, modality: OrderModality = "venda") {
+  if (modality === "consignacao" && status === "enviado") return "info";
+  return STATUS_TONE[status];
+}
+
+/** Pago/confirmado mas ainda não saiu: mostra "não enviado" em vermelho embaixo da situação. */
+export function awaitingShipment(status: OrderStatus, modality: OrderModality = "venda") {
+  return modality !== "consignacao" && (status === "pago" || status === "em_producao" || status === "pronto");
+}
 
 /** Próximos status permitidos a partir de cada status. */
 export const FLOW: Record<OrderStatus, OrderStatus[]> = {

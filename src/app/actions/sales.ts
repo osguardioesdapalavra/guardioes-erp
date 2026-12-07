@@ -1,5 +1,6 @@
 "use server";
 
+import { autoSendDocument } from "@/server/modules/sales/documents";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
@@ -49,7 +50,11 @@ function orderFields(f: FormData): OrderInput {
 export async function createOrderAction(state: FormState, f: FormData): Promise<FormState> {
   if (str(f, "modality") === "consignacao") return createConsignmentAction(state, f);
   let id: string;
-  try { id = (await createOrder(await actorOf(), orderFields(f)))!.id; } catch (e) { return toFormState(e); }
+  try {
+    const actor = await actorOf();
+    id = (await createOrder(actor, orderFields(f)))!.id;
+    if (f.get("sendDoc") === "on") await autoSendDocument(actor, id, "pedido");
+  } catch (e) { return toFormState(e); }
   redirect(`/app/pedidos/${id}`);
 }
 

@@ -1,12 +1,13 @@
 import Link from "next/link";
+import { StatusBadge } from "@/app/ui/status-badge";
 import { NoAccess } from "@/app/ui/no-access";
 import { Modal } from "@/app/ui/modal";
 import { can } from "@/server/modules/access/context";
 import { formatBRL, parseMoney } from "@/server/lib/money";
 import { listLots, listOrders, orderSummary, productionDemand } from "@/server/modules/sales/orders";
 import {
-  CHANNEL_FILTER_LABEL, CHANNEL_GROUPS, channelLabel, formatOrderNumber, KIND_LABEL, MODALITY_LABEL, ORDER_MODALITIES, ORDER_STATUSES, statusLabel,
-  STATUS_LABEL, STATUS_TONE, type ChannelFilter, type OrderModality, type OrderStatus,
+  CHANNEL_FILTER_LABEL, CHANNEL_GROUPS, channelLabel, formatOrderNumber, KIND_LABEL, MODALITY_LABEL, ORDER_MODALITIES, ORDER_STATUSES,
+  STATUS_LABEL, type ChannelFilter, type OrderModality, type OrderStatus,
 } from "@/server/modules/sales/format";
 import { overdueConsignments } from "@/server/modules/consignment/consignment";
 import { getSiteSync } from "@/server/modules/sales/site-import";
@@ -176,7 +177,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                 <td>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{lotName && <div className="muted small">{lotName}</div>}</td>
                 <td>{itemsCount}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
-                <td><span className={`badge ${STATUS_TONE[o.status]}`}>{statusLabel(o.status, o.modality)}</span></td>
+                <td><StatusBadge status={o.status} modality={o.modality} /></td>
                 <td>{fmt.format(o.createdAt)}{o.paidAt && <div className="muted small">pago {fmt.format(o.paidAt)}</div>}</td>
               </tr>
             ))}</tbody>

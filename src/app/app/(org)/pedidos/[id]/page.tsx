@@ -10,7 +10,8 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { formatQty } from "@/server/lib/qty";
 import { getOrder } from "@/server/modules/sales/orders";
 import {
-  channelLabel, formatOrderNumber, KIND_LABEL, MODALITY_LABEL, nextStatuses, statusLabel, STATUS_TONE, PAYMENT_METHODS, } from "@/server/modules/sales/format";
+  channelLabel, formatOrderNumber, KIND_LABEL, MODALITY_LABEL, nextStatuses, statusLabel, PAYMENT_METHODS, } from "@/server/modules/sales/format";
+import { StatusBadge } from "@/app/ui/status-badge";
 import { ConsignmentPanel } from "./consignment-panel";
 import { DocumentsPanel } from "./documents-panel";
 import { requireTenant } from "@/server/web/session";
@@ -55,7 +56,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <div className="crumbs"><Link href="/app/pedidos">Pedidos</Link> / {formatOrderNumber(o.number)}</div>
       <div className="page-head">
         <div>
-          <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <span className={`badge ${STATUS_TONE[o.status]}`}>{statusLabel(o.status, o.modality)}</span></h1>
+          <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <StatusBadge status={o.status} modality={o.modality} /></h1>
           <p>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{d.lot && <> · {d.lot.name}</>} · {channelLabel(o)}
             {d.parent && <> · acerto do <Link href={`/app/pedidos/${d.parent.id}`}>consignado {formatOrderNumber(d.parent.number)}</Link></>}{o.externalRef && <> · {o.externalRef}</>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
         </div>
