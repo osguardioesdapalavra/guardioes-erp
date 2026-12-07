@@ -2,11 +2,17 @@ import Link from "next/link";
 import { logoutAction, switchOrgAction } from "@/app/actions/auth";
 import { BottomNav, NavLink } from "@/app/ui/nav";
 import { can } from "@/server/modules/access/context";
+import { actionsFor, menuFor } from "@/server/modules/access/menu";
+import { CommandBar } from "@/app/ui/command-bar";
+import { NoticeBell } from "@/app/ui/notice-bell";
 import { requireTenant } from "@/server/web/session";
 
 export default async function OrgLayout({ children }: { children: React.ReactNode }) {
   const t = await requireTenant();
   const orgs = t.orgs;
+  const menu = menuFor((p) => can(t, p));
+  const flat = menu.flatMap((g) => g.items);
+  const actions = actionsFor((p) => can(t, p)).map((a) => ({ key: a.key, label: a.label, href: a.href, words: a.words }));
   const current = orgs.find((o) => o.id === t.orgId);
   return (
     <div className="shell">
@@ -17,16 +23,12 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
           <span><b>{process.env.APP_NAME ?? "ERP 3D"}</b><small>Gestão para fábricas 3D</small></span>
         </Link>
         <nav className="nav nav-group" aria-label="Principal">
-          <NavLink href="/app" exact>Painel</NavLink>
-          {can(t, "finance.read") && <NavLink href="/app/financeiro/visao" match="/app/financeiro">Financeiro</NavLink>}
-          {can(t, "sales.read") && <NavLink href="/app/comercial">Comercial</NavLink>}
-          {can(t, "sales.read") && <NavLink href="/app/pedidos">Pedidos</NavLink>}
-          {can(t, "sales.read") && <NavLink href="/app/envios">Envios</NavLink>}
-          {can(t, "production.read") && <NavLink href="/app/producao">Produção</NavLink>}
-          {can(t, "inventory.read") && <NavLink href="/app/estoque">Estoque</NavLink>}
-          {can(t, "purchasing.read") && <NavLink href="/app/compras">Compras</NavLink>}
-          {can(t, "sales.read") && <NavLink href="/app/influenciadores">Embaixadores</NavLink>}
-          {can(t, "catalog.read") && <NavLink href="/app/catalogo">Catálogo</NavLink>}
+          {menu.map((g, gi) => (
+            <div key={gi} className="nav-sec">
+              {g.label && <div className="nav-label">{g.label}</div>}
+              {g.items.map((i) => <NavLink key={i.key} href={i.href} exact={i.exact} match={i.match}>{i.label}</NavLink>)}
+            </div>
+          ))}
         </nav>
       </aside>
       <div className="main">
@@ -44,7 +46,9 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
               </form>
             )}
           </div>
+          <CommandBar actions={actions} />
           <div className="top-actions">
+            <NoticeBell />
             <Link href="/app/configuracoes" className="btn btn-ghost btn-sm gear" aria-label="Configurações" title="Configurações">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <circle cx="12" cy="12" r="3" />
@@ -58,21 +62,9 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
         </header>
         <main className="content">{children}</main>
         <BottomNav
-          main={[
-            { href: "/app", label: "Painel", exact: true, icon: "painel" },
-            ...(can(t, "sales.read") ? [{ href: "/app/pedidos", label: "Pedidos", icon: "pedidos" }] : []),
-            ...(can(t, "production.read") ? [{ href: "/app/producao", label: "Produção", icon: "producao" }] : []),
-            ...(can(t, "finance.read") ? [{ href: "/app/financeiro/visao", match: "/app/financeiro", label: "Financeiro", icon: "financeiro" }] : []),
-          ]}
-          more={[
-            ...(can(t, "sales.read") ? [{ href: "/app/comercial", label: "Comercial", icon: "" }] : []),
-            ...(can(t, "sales.read") ? [{ href: "/app/envios", label: "Envios", icon: "" }] : []),
-            ...(can(t, "inventory.read") ? [{ href: "/app/estoque", label: "Estoque", icon: "" }] : []),
-            ...(can(t, "purchasing.read") ? [{ href: "/app/compras", label: "Compras", icon: "" }] : []),
-            ...(can(t, "sales.read") ? [{ href: "/app/influenciadores", label: "Embaixadores", icon: "👑" }] : []),
-            ...(can(t, "catalog.read") ? [{ href: "/app/catalogo", label: "Catálogo", icon: "" }] : []),
-            { href: "/app/configuracoes", label: "Configurações", icon: "" },
-          ]}
+          main={flat.filter((i) => ["painel", "pedidos", "producao", "financeiro"].includes(i.key)).map((i) => ({ href: i.href, label: i.label, exact: i.exact, match: i.match, icon: i.icon ?? "" }))}
+          more={[...flat.filter((i) => !["painel", "pedidos", "producao", "financeiro"].includes(i.key)).map((i) => ({ href: i.href, label: i.label, match: i.match, icon: "" })),
+            { href: "/app/avisos", label: "Avisos", icon: "" }, { href: "/app/configuracoes", label: "Configurações", icon: "" }]}
         />
       </div>
     </div>

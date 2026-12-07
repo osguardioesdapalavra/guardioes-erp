@@ -4,14 +4,18 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
-export function NavLink({ href, children, exact = false, match }: { href: string; children: React.ReactNode; exact?: boolean; match?: string }) {
+const under = (path: string, base: string) => path === base || path.startsWith(`${base}/`);
+/** Ex.: o link abre a visão geral, mas fica aceso em todo o financeiro; Cadastros fica aceso em produtos, clientes… */
+const isOn = (path: string, href: string, exact?: boolean, match?: string | string[]) =>
+  exact ? path === href : (Array.isArray(match) ? match : [match ?? href]).some((b) => under(path, b));
+
+export function NavLink({ href, children, exact = false, match }: { href: string; children: React.ReactNode; exact?: boolean; match?: string | string[] }) {
   const path = usePathname();
-  const base = match ?? href;   // ex.: o link abre a visão geral, mas fica aceso em todo o financeiro
-  const active = exact ? path === href : path === base || path.startsWith(`${base}/`);
+  const active = isOn(path, href, exact, match);
   return <Link href={href} aria-current={active ? "page" : undefined}>{children}</Link>;
 }
 
-type NavItem = { href: string; label: string; exact?: boolean; match?: string; icon: string };
+type NavItem = { href: string; label: string; exact?: boolean; match?: string | string[]; icon: string };
 
 const ICONS: Record<string, React.ReactNode> = {
   painel: <path d="M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z" />,
@@ -28,7 +32,7 @@ const Icon = ({ name }: { name: string }) => (
 export function BottomNav({ main, more }: { main: NavItem[]; more: NavItem[] }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
-  const on = (i: NavItem) => (i.exact ? path === i.href : path === (i.match ?? i.href) || path.startsWith(`${i.match ?? i.href}/`));
+  const on = (i: NavItem) => isOn(path, i.href, i.exact, i.match);
   const moreOn = more.some(on);
   return (
     <>

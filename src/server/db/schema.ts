@@ -1101,3 +1101,39 @@ export const sellerCommissions = erp.table("seller_commissions", {
 });
 
 Object.assign(tables, { price_tables: priceTables, customers, sellers, goals, seller_commissions: sellerCommissions });
+
+// ---------------------------------------------------------------- funcionários, atalhos e avisos (0034)
+export const employees = erp.table("employees", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  name: text("name").notNull(),
+  jobTitle: text("job_title"),
+  department: text("department"),
+  doc: text("doc"),
+  phone: text("phone"),
+  email: citext("email"),
+  hiredOn: date("hired_on", { mode: "string" }),
+  leftOn: date("left_on", { mode: "string" }),
+  status: text("status").$type<"ativo" | "afastado" | "desligado">().notNull().default("ativo"),
+  userId: uuid("user_id"),
+  sellerId: uuid("seller_id"),
+  notes: text("notes"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const userPrefs = erp.table("user_prefs", {
+  orgId: uuid("org_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  shortcuts: text("shortcuts").array().notNull().default([]),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const noticeReads = erp.table("notice_reads", {
+  orgId: uuid("org_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  noticeKey: text("notice_key").notNull(),
+  readAt: ts("read_at").notNull().defaultNow(),
+});
+
+Object.assign(tables, { employees, user_prefs: userPrefs, notice_reads: noticeReads });
