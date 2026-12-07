@@ -36,6 +36,7 @@ npx playwright test e2e/producao.spec.ts
 npx playwright test e2e/ml.spec.ts
 npx playwright test e2e/financeiro.spec.ts
 npx playwright test e2e/influenciadores.spec.ts
+npx playwright test e2e/preco.spec.ts
 echo "↻ reiniciando o servidor para testar persistência…"
 stop; start
 npx playwright test e2e/persistencia.spec.ts

@@ -181,7 +181,7 @@ export const RESULT_GROUP: Record<string, "deducao" | "variavel" | "fixa" | "inv
 };
 const groupOf = (cat: string) => RESULT_GROUP[cat] ?? "fixa";
 
-async function monthResultTx(tx: Tx, tz: string, month: string) {
+export async function monthResultTx(tx: Tx, tz: string, month: string) {
   const start = monthStart(month), end = monthEnd(month);
   const inMonth = sql`(o.paid_at at time zone ${tz})::date between ${start}::date and ${end}::date`;
   const [s] = await tx.execute(sql`

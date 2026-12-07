@@ -238,7 +238,7 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
   await expect(page).toHaveURL(/\/app$/);
 
   // lote com capacidade 2
-  await page.getByRole("link", { name: "Pedidos", exact: true }).click();
+  await page.getByLabel("Principal").getByRole("link", { name: "Pedidos", exact: true }).click();
   await page.getByRole("link", { name: "Lotes", exact: true }).click();
   const novo = page.locator("section", { has: page.getByRole("heading", { name: "Novo lote" }) });
   await novo.getByLabel("Nome").fill("Lote Fundador");

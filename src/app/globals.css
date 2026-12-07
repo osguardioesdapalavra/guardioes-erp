@@ -697,3 +697,56 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 .cad-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: #fff; }
 .cad-card h2 { margin: 0; font-size: 18px; }
 .cad-card p { margin: 0; color: var(--text-2); font-size: 14px; flex: 1; }
+
+/* ---------- formação de preço e custos ---------- */
+.sim-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 14px; }
+.sim-bar select { min-width: 220px; }
+.sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 16px; }
+.sim-field { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.sim-field:last-of-type { border-bottom: 0; }
+.sim-label { font-weight: 700; font-size: 14px; }
+.sim-hint { font-size: 12px; color: var(--text-2); }
+.sim-total { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--navy); }
+.num-in { display: inline-flex; align-items: center; gap: 4px; background: #fffbe6; border: 1px solid var(--line); border-radius: 8px; padding: 2px 6px; }
+.num-in:focus-within { border-color: var(--navy); box-shadow: 0 0 0 2px var(--focus, rgba(27,45,149,.15)); }
+.num-in input { border: 0; background: transparent; padding: 4px 0; text-align: right; font: inherit; font-variant-numeric: tabular-nums; min-width: 0; outline: none; }
+.num-in .affix { font-size: 12px; color: var(--text-2); font-weight: 700; }
+.sim-break { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 10px; font-size: 12px; color: var(--text-2); font-weight: 700; }
+.sim-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 6px; }
+.pill-btn { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; cursor: pointer; color: var(--text); }
+.pill-btn:hover { border-color: var(--navy); }
+.seg-tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.seg-tabs button { border: 0; background: var(--surface); padding: 6px 14px; font-weight: 700; cursor: pointer; color: var(--text-2); }
+.seg-tabs button.on { background: var(--navy); color: #fff; }
+.sim-table th[scope="row"] { text-align: left; font-weight: 600; white-space: nowrap; position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.sim-table td, .sim-table th { padding: 6px 10px; }
+.sim-table td.num, .sim-table th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sim-table tr.strong th, .sim-table tr.strong td { font-weight: 800; }
+.sim-table tr.price-row td, .sim-table tr.price-row th { background: var(--surface-2); }
+.sim-table tr.result td, .sim-table tr.result th { font-weight: 800; font-size: 15px; border-top: 2px solid var(--line); border-bottom: 2px solid var(--line); }
+.sim-table td.pos { color: var(--ok); background: var(--ok-bg); }
+.sim-table td.mid { color: var(--warn); background: var(--warn-bg); }
+.sim-table td.neg, .sim-table .neg { color: var(--danger); }
+.sim-table td.neg { background: var(--danger-bg); }
+.link-btn { border: 0; background: none; padding: 0; font: inherit; color: var(--navy); text-decoration: underline; cursor: pointer; font-weight: 800; }
+.sim-insights { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.sim-insights li { padding: 8px 12px; border-radius: 8px; border-left: 4px solid var(--line); background: var(--surface-2); font-size: 14px; }
+.sim-insights li.bad { border-color: var(--danger); background: var(--danger-bg); }
+.sim-insights li.warn { border-color: var(--warn); background: var(--warn-bg); }
+.sim-insights li.good { border-color: var(--ok); background: var(--ok-bg); }
+.sim-ch { border-top: 1px solid var(--line); padding: 8px 0; }
+.sim-ch summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; cursor: pointer; list-style: none; }
+.sim-ch summary::-webkit-details-marker { display: none; }
+.sim-ch summary::before { content: "▸"; color: var(--text-2); }
+.sim-ch[open] summary::before { content: "▾"; }
+.sim-ch-pcts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 18px; margin-top: 8px; }
+.table.compact td, .table.compact th { padding: 5px 8px; }
+.table td.num, .table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.cost-bar { display: flex; height: 14px; border-radius: 999px; overflow: hidden; gap: 2px; background: var(--surface); }
+.cost-bar .seg { min-width: 3px; }
+.s0 { --c: #b57edc; } .s1 { --c: #1b2d95; } .s2 { --c: #f2b705; } .s3 { --c: #e5484d; } .s4 { --c: #2bb3a3; } .s5 { --c: #f08a24; } .s6 { --c: #6b7280; }
+.cost-bar .seg { background: var(--c); }
+.dot.s0, .dot.s1, .dot.s2, .dot.s3, .dot.s4, .dot.s5, .dot.s6 { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.sim-ch summary label, .sim-ch-pcts label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.sim-ch input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; flex: none; }
+.sim-ch summary .muted { flex: 1; min-width: 200px; }

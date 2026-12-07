@@ -1137,3 +1137,16 @@ export const noticeReads = erp.table("notice_reads", {
 });
 
 Object.assign(tables, { employees, user_prefs: userPrefs, notice_reads: noticeReads });
+
+export const pricingScenarios = erp.table("pricing_scenarios", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  name: text("name").notNull(),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+  isMain: boolean("is_main").notNull().default(false),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+  archivedAt: ts("archived_at"),
+});
+Object.assign(tables, { pricing_scenarios: pricingScenarios });
