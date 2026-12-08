@@ -30,7 +30,7 @@ import { brandHtml, brandText, type BrandMail } from "./mail";
 
 export const PORTAL_COOKIE = "gp_lojista";
 const SESSION_DAYS = 30;
-const LINK_DAYS = { criar: 7, redefinir: 1 } as const;
+const LINK_DAYS = { criar: 3, redefinir: 1 } as const;
 
 /** endereço público do portal (no site). Os links de senha vão no #, que não aparece em log de servidor. */
 export function portalUrl(hash = "") {
@@ -139,13 +139,19 @@ export const applicationSchema = z.object({
   website: z.string().max(0, "Campo inválido.").optional(),   // armadilha para robôs: fica escondido no formulário
 });
 
-export async function submitApplication(orgId: string, input: unknown, meta: RequestMeta) {
+export async function submitApplication(orgId: string, input: unknown, meta: RequestMeta, opts: { lookup?: boolean } = {}) {
   const d = parseOrThrow(applicationSchema, input);
+  // confere de novo na Receita (o navegador pode mentir); se a consulta cair, segue com o que a loja informou
+  if (opts.lookup !== false && process.env.NODE_ENV !== "test") {
+    const info = await cnpjLookup(d.cnpj).catch(() => null);
+    if (info && !info.active) throw new DomainError("validation", `Este CNPJ está ${info.status?.toLowerCase() ?? "inativo"} na Receita. Para revender, o CNPJ precisa estar ativo.`);
+    if (info) d.cnpjStatus = info.status;
+  }
   const out = await inScope({ orgId }, async (tx) => {
     if (meta.ip) {
       const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(resellerApplications)
         .where(and(eq(resellerApplications.ip, meta.ip), gt(resellerApplications.createdAt, sql`now() - interval '1 hour'`)));
-      if (n >= 5) throw new DomainError("rate_limited", "Muitos cadastros deste endereço. Tente de novo mais tarde.");
+      if (n >= 20) throw new DomainError("rate_limited", "Muitos cadastros deste endereço. Tente de novo mais tarde.");
     }
     const [open] = await tx.select({ id: resellerApplications.id }).from(resellerApplications)
       .where(and(eq(resellerApplications.cnpj, d.cnpj), inArray(resellerApplications.status, ["novo", "em_analise"]))).limit(1);
@@ -238,7 +244,7 @@ async function welcomeMail(tx: Tx, to: string, name: string, token: string, opts
     paragraphs: ["Que alegria ter a sua loja com a gente! O cadastro foi aprovado e o Portal do Lojista já está liberado.",
       "Crie sua senha pelo botão abaixo. Depois é só entrar, escolher os produtos e mandar o pedido: os preços já aparecem com a sua condição."],
     rows: [["Formas de pagamento", pay], ["Pedido mínimo", `${opts.min} pacotinhos`]] as [string, string][],
-    cta: { label: "Criar minha senha", url: portalUrl(`senha=${token}`), note: "O link vale por 7 dias." } } satisfies BrandMail };
+    cta: { label: "Criar minha senha", url: portalUrl(`senha=${token}`), note: "O link vale por 72 horas. Se expirar, use \"Esqueci a senha\" no portal." } } satisfies BrandMail };
 }
 
 export async function approveApplication(actor: Actor, id: string, input: z.input<typeof approveSchema>) {
@@ -383,7 +389,7 @@ export async function setPortalUserStatus(actor: Actor, portalUserId: string, st
 
 // ---------------------------------------------------------------- login do lojista
 
-const LIMIT_EMAIL = 8, LIMIT_IP = 30;
+const LIMIT_EMAIL = 8, LIMIT_IP = 100;   // por IP é folgado: atrás do proxy vários lojistas podem chegar com o mesmo endereço
 
 async function openPortalSession(tx: Tx, orgId: string, userId: string, meta: RequestMeta) {
   const token = newToken();
@@ -394,9 +400,11 @@ async function openPortalSession(tx: Tx, orgId: string, userId: string, meta: Re
 }
 
 export async function portalLogin(orgId: string, input: { email?: unknown; password?: unknown }, meta: RequestMeta) {
-  const email = String(input.email ?? "").trim().toLowerCase().slice(0, 160);
+  const login = String(input.email ?? "").trim().toLowerCase().slice(0, 160);
+  const cnpj = login.includes("@") ? null : normalizeCnpj(login);
+  const email = login;
   const password = String(input.password ?? "").slice(0, 200);
-  const key = `portal:${email}`;
+  const key = `portal:${cnpj && cnpj.length === 14 ? cnpj : email}`;
   const r = await inScope({ orgId }, async (tx) => {
     const since = sql`now() - interval '15 minutes'`;
     const [{ n: byEmail }] = await tx.select({ n: sql<number>`count(*)::int` }).from(authAttempts)
@@ -408,11 +416,14 @@ export async function portalLogin(orgId: string, input: { email?: unknown; passw
       blocked = n >= LIMIT_IP;
     }
     if (blocked) return { error: new DomainError("rate_limited", "Muitas tentativas. Aguarde 15 minutos ou use \"Esqueci a senha\".") };
+    // por CNPJ: o primeiro acesso da loja que já criou a senha
     const [u] = await tx.select({ u: portalUsers, enabled: customers.portalEnabled, archived: customers.archivedAt }).from(portalUsers)
-      .innerJoin(customers, eq(customers.id, portalUsers.customerId)).where(eq(portalUsers.email, email)).limit(1);
+      .innerJoin(customers, eq(customers.id, portalUsers.customerId))
+      .where(cnpj && cnpj.length === 14 ? and(eq(customers.doc, cnpj), sql`${portalUsers.passwordHash} is not null`) : eq(portalUsers.email, email))
+      .orderBy(asc(portalUsers.createdAt)).limit(1);
     const ok = u?.u.passwordHash ? await verifyPassword(password, u.u.passwordHash) : (await dummyVerify(password), false);
     await tx.insert(authAttempts).values({ email: key, ip: meta.ip ?? null, success: !!ok });
-    if (!ok || !u) return { error: new DomainError("unauthenticated", "E-mail ou senha incorretos.") };
+    if (!ok || !u) return { error: new DomainError("unauthenticated", "CNPJ/e-mail ou senha incorretos.") };
     if (u.u.status !== "ativo" || !u.enabled || u.archived) return { error: new DomainError("forbidden", "Seu acesso ao portal está pausado. Fale com a gente pelo WhatsApp.") };
     return { session: await openPortalSession(tx, orgId, u.u.id, meta) };
   });
@@ -550,7 +561,7 @@ export async function portalOrder(s: PortalSession, orderId: string) {
   return inScope({ orgId: s.orgId }, async (tx) => {
     const [o] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.customerId, s.customerId)));
     if (!o) throw new DomainError("not_found", "Pedido não encontrado.");
-    const lines = await tx.select({ description: orderItems.description, qty: orderItems.qty, unitPrice: orderItems.unitPrice, total: orderItems.total, bonus: orderItems.bonus })
+    const lines = await tx.select({ itemId: orderItems.itemId, description: orderItems.description, qty: orderItems.qty, unitPrice: orderItems.unitPrice, total: orderItems.total, bonus: orderItems.bonus })
       .from(orderItems).where(eq(orderItems.orderId, o.id));
     const events = await tx.select({ to: orderEvents.toStatus, at: orderEvents.at }).from(orderEvents).where(eq(orderEvents.orderId, o.id)).orderBy(asc(orderEvents.at));
     const docs = await tx.select({ kind: orderDocuments.kind, token: orderDocuments.token, createdAt: orderDocuments.createdAt, acceptedAt: orderDocuments.acceptedAt })

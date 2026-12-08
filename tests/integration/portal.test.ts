@@ -99,6 +99,7 @@ describe("portal do lojista", () => {
     expect(await resolvePortalSession(o.org.orgId, s1.token)).toMatchObject({ customerId: r.customerId, email: "marta@arca.com" });
 
     const s2 = await portalLogin(o.org.orgId, { email: " MARTA@arca.com ", password: "senha-forte-1" }, META);
+    expect((await portalLogin(o.org.orgId, { email: "11.222.333/0001-81", password: "senha-forte-1" }, META)).token).toBeTruthy();   // entra pelo CNPJ
     await expect(portalLogin(o.org.orgId, { email: "marta@arca.com", password: "errada-123" }, META)).rejects.toMatchObject({ code: "unauthenticated" });
     await portalLogout(o.org.orgId, s2.token);
     expect(await resolvePortalSession(o.org.orgId, s2.token)).toBeNull();

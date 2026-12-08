@@ -29,7 +29,8 @@ function fail(e: unknown) {
 
 function meta(req: Request) {
   const h = req.headers;
-  const ip = h.get("x-nf-client-connection-ip") || h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || null;
+  // via proxy do site, o primeiro endereço de x-forwarded-for é o do lojista
+  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-nf-client-connection-ip") || h.get("x-real-ip") || null;
   return { ip: ip && /^[0-9a-fA-F:.]+$/.test(ip) ? ip : null, userAgent: h.get("user-agent") };
 }
 
