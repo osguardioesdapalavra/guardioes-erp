@@ -51,7 +51,7 @@ export function ItemFields({ i = {} }: { i?: I }) {
         <label className="check"><input type="checkbox" name="portalVisible" defaultChecked={!!i.portalVisible} /> <span>Mostrar no portal (lojas compram com o preço da tabela delas)</span></label>
         <div className="grid grid-2" style={{ marginTop: 8 }}>
           <Field name="portalBlurb" label="Texto curto no portal" maxLength={300} defaultValue={i.portalBlurb ?? ""} placeholder="Ex.: Caixa display com 15 pacotinhos." />
-          <Field name="suggestedRetail" label="Preço sugerido ao consumidor (R$)" inputMode="decimal" defaultValue={br(i.suggestedRetail)} help="Aparece para a loja calcular a margem." />
+          <Field name="suggestedRetail" label="Preço sugerido ao consumidor por pacote (R$)" inputMode="decimal" defaultValue={br(i.suggestedRetail)} help="Por pacotinho (ex.: 39,90). O portal multiplica pela quantidade do item e mostra a margem da loja." />
         </div>
       </fieldset>
       <div className="field">

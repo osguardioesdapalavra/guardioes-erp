@@ -172,7 +172,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
               <div className="grid grid-2">
                 <Field name="packPrice" label="Preço por pacotinho (R$)" required inputMode="decimal" value={packPrice} onChange={(e) => setPackPrice(e.target.value)}
                   help="Negociado com o cliente. É o que ele paga por pacotinho vendido." />
-                <Field name="suggestedPrice" label="Preço sugerido ao consumidor (R$)" inputMode="decimal" placeholder="49,90" />
+                <Field name="suggestedPrice" label="Preço sugerido ao consumidor por pacote (R$)" inputMode="decimal" placeholder="39,90" />
               </div>
               <div className="grid grid-2">
                 <SelectField key={`sr-${customerId}`} name="settleRule" label="Acerto" defaultValue={cust?.settleRule ?? "mensal"}
