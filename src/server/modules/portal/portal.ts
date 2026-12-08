@@ -254,8 +254,8 @@ async function wholesaleTable(tx: Tx, orgId: string, wanted?: string | null) {
 }
 
 async function issueLink(tx: Tx, orgId: string, userId: string, kind: "criar" | "redefinir") {
+  // links anteriores continuam valendo até vencer (o mesmo acesso pode ir por e-mail e por WhatsApp); criar a senha usa todos
   const token = newToken();
-  await tx.update(portalTokens).set({ usedAt: new Date() }).where(and(eq(portalTokens.portalUserId, userId), isNull(portalTokens.usedAt)));
   await tx.insert(portalTokens).values({ orgId, portalUserId: userId, kind, tokenHash: hashToken(token),
     expiresAt: new Date(Date.now() + LINK_DAYS[kind] * 86400_000) });
   return token;
@@ -362,7 +362,7 @@ export async function customerPortal(actor: Actor, customerId: string) {
 
 export async function saveCustomerPortal(actor: Actor, customerId: string, input: z.input<typeof customerPortalSchema>) {
   const d = parseOrThrow(customerPortalSchema, input);
-  return runAs(actor, "crm.manage", async (tx, ctx) => {
+  const r = await runAs(actor, "crm.manage", async (tx, ctx) => {
     const [before] = await tx.select().from(customers).where(eq(customers.id, customerId)).for("update");
     if (!before) throw new DomainError("not_found", "Cliente não encontrado.");
     if (d.portalEnabled && !before.doc) throw new DomainError("validation", "Para liberar o portal, o cliente precisa de CPF ou CNPJ no cadastro.");
@@ -375,6 +375,48 @@ export async function saveCustomerPortal(actor: Actor, customerId: string, input
     }
     const changed = Object.fromEntries(Object.entries(d).filter(([k, v]) => (before as Record<string, unknown>)[k] !== v));
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "customer.portal_updated", entityType: "customer", entityId: customerId, data: changed, ip: actor.ip });
+    // ligou o portal agora e ninguém tem acesso ainda: cria o acesso com o e-mail do cadastro e manda os dados por e-mail
+    if (!d.portalEnabled || before.portalEnabled) return { invited: null as string | null, mail: null as Awaited<ReturnType<typeof welcomeMail>> | null };
+    const [any] = await tx.select({ id: portalUsers.id }).from(portalUsers).where(eq(portalUsers.customerId, customerId)).limit(1);
+    const email = before.email?.trim().toLowerCase();
+    if (any || !email) return { invited: null, mail: null };
+    const [taken] = await tx.select({ id: portalUsers.id }).from(portalUsers).where(eq(portalUsers.email, email)).limit(1);
+    if (taken) return { invited: null, mail: null };
+    const name = before.contactName || before.tradeName || before.name;
+    const [u] = await tx.insert(portalUsers).values({ orgId: ctx.orgId, customerId, email, name: name.slice(0, 120) }).returning();
+    const token = await issueLink(tx, ctx.orgId, u.id, "criar");
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "portal.user_invited", entityType: "customer", entityId: customerId, data: { email, auto: true }, ip: actor.ip });
+    return { invited: email, mail: await welcomeMail(tx, email, name, token, { credit: d.creditApproved, consign: d.consignApproved, min: d.minOrderPacks }) };
+  });
+  if (r.mail) await send(r.mail.to, r.mail.subject, r.mail.m);
+  return { invited: r.invited };
+}
+
+/**
+ * Mensagem pronta para mandar o acesso pelo WhatsApp do cliente. Quem ainda não criou a senha recebe um link novo
+ * (vale 72 h; o do e-mail continua valendo). Quem já tem senha recebe só o endereço e como entrar.
+ */
+export async function portalWhatsapp(actor: Actor, customerId: string, portalUserId: string) {
+  return runAs(actor, "crm.manage", async (tx, ctx) => {
+    const [c] = await tx.select().from(customers).where(eq(customers.id, customerId));
+    const [u] = await tx.select().from(portalUsers).where(and(eq(portalUsers.id, portalUserId), eq(portalUsers.customerId, customerId)));
+    if (!c || !u) throw new DomainError("not_found", "Acesso não encontrado.");
+    if (!c.portalEnabled || u.status !== "ativo") throw new DomainError("invalid_state", "O acesso ao portal está desligado ou bloqueado para este cliente.");
+    const phone = (c.whatsapp || c.phone || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+    if (phone.length < 10) throw new DomainError("validation", "Cadastre o WhatsApp do cliente (com DDD) para enviar por aqui.");
+    const store = c.tradeName || c.name;
+    const brand = brandName(await emitterTx(tx));
+    const portal = portalUrl().replace(/\/$/, "");
+    const lines = [`Olá, ${firstName(u.name)}! 🎉`, "", `A ${store} já tem acesso ao *Portal do Lojista* da ${brand}. Por lá você vê os preços da sua loja, faz pedidos e acompanha tudo.`, ""];
+    if (!u.passwordHash) {
+      const token = await issueLink(tx, ctx.orgId, u.id, "criar");
+      await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "portal.link_whatsapp", entityType: "customer", entityId: c.id, data: { email: u.email }, ip: actor.ip });
+      lines.push("1️⃣ Crie sua senha neste link (vale 72 horas):", portalUrl(`senha=${token}`), "", `2️⃣ Depois é só entrar em ${portal} com o CNPJ da loja ou o e-mail ${u.email}.`);
+    } else {
+      lines.push(`Entre em ${portal} com o CNPJ da loja ou o e-mail ${u.email} e a sua senha.`, "Se não lembrar a senha, toque em \"Esqueci a senha\".");
+    }
+    lines.push("", "Qualquer dúvida, é só me chamar por aqui!");
+    return { phone: `55${phone}`, text: lines.join("\n") };
   });
 }
 
@@ -512,7 +554,7 @@ export async function portalSetPassword(orgId: string, input: { token?: unknown;
     if (!t || t.usedAt || t.expiresAt < new Date()) throw new DomainError("validation", "Este link expirou ou já foi usado. Peça um novo em \"Esqueci a senha\".");
     const [u] = await tx.select().from(portalUsers).where(eq(portalUsers.id, t.portalUserId));
     if (!u || u.status !== "ativo") throw new DomainError("forbidden", "Seu acesso ao portal está pausado. Fale com a gente pelo WhatsApp.");
-    await tx.update(portalTokens).set({ usedAt: new Date() }).where(eq(portalTokens.id, t.id));
+    await tx.update(portalTokens).set({ usedAt: new Date() }).where(and(eq(portalTokens.portalUserId, u.id), isNull(portalTokens.usedAt)));
     await tx.update(portalUsers).set({ passwordHash: hash }).where(eq(portalUsers.id, u.id));
     await tx.update(portalSessions).set({ revokedAt: new Date() }).where(and(eq(portalSessions.portalUserId, u.id), isNull(portalSessions.revokedAt)));
     await audit(tx, { orgId, actorUserId: null, action: "portal.password_set", entityType: "customer", entityId: u.customerId, data: { email: u.email }, ip: meta.ip });

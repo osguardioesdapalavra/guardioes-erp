@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
-  approveApplication, confirmPortalRequest, invitePortalUser, markInReview, rejectApplication, saveCustomerPortal, setPortalUserStatus,
+  approveApplication, confirmPortalRequest, invitePortalUser, markInReview, portalWhatsapp, rejectApplication, saveCustomerPortal, setPortalUserStatus,
 } from "@/server/modules/portal/portal";
 import { cancelOrder } from "@/server/modules/sales/orders";
 import { notifyCanceled } from "@/server/modules/sales/documents";
@@ -41,12 +41,12 @@ export async function reviewApplicationAction(_: FormState, f: FormData): Promis
 export async function saveCustomerPortalAction(_: FormState, f: FormData): Promise<FormState> {
   try {
     const id = str(f, "id");
-    await saveCustomerPortal(await actorOf(), id, {
+    const r = await saveCustomerPortal(await actorOf(), id, {
       portalEnabled: on(f, "portalEnabled"), creditApproved: on(f, "creditApproved"), consignApproved: on(f, "consignApproved"), portalPdv: on(f, "portalPdv"),
       minOrderPacks: str(f, "minOrderPacks") || "30", creditLimit: str(f, "creditLimit") || null,
     });
     revalidatePath(`/app/clientes/${id}`);
-    return { ok: true, message: "Condições do portal salvas.", at: Date.now() };
+    return { ok: true, message: r.invited ? `Portal liberado. Os dados de acesso foram enviados para ${r.invited}.` : "Condições do portal salvas.", at: Date.now() };
   } catch (e) { return toFormState(e); }
 }
 
@@ -88,4 +88,10 @@ export async function refusePortalOrderAction(_: FormState, f: FormData): Promis
     revalidatePath(`/app/pedidos/${id}`); revalidatePath("/app/pedidos"); revalidatePath("/app");
     return { ok: true, message: "Pedido recusado. O lojista foi avisado.", at: Date.now() };
   } catch (e) { return toFormState(e); }
+}
+
+/** devolve o endereço do WhatsApp com a mensagem pronta (o botão abre em outra aba) */
+export async function portalWhatsappAction(customerId: string, portalUserId: string): Promise<{ phone?: string; text?: string; error?: string }> {
+  try { return await portalWhatsapp(await actorOf(), customerId, portalUserId); }
+  catch (e) { const s = toFormState(e); return { error: s?.error ?? "Não deu para montar a mensagem." }; }
 }

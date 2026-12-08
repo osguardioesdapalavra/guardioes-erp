@@ -6,10 +6,11 @@ import { moveStock } from "@/server/modules/inventory/inventory";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { mailOutbox } from "@/server/modules/identity/mailer";
 import { getOrder, markPaid } from "@/server/modules/sales/orders";
+import { createCustomer } from "@/server/modules/customers/customers";
 import {
   approveApplication, applicationDetail, brandName, confirmPortalRequest, customerPortal, invitePortalUser, listApplications, orgBySlug, portalAwaiting, portalCatalog,
   portalCreateOrder, portalForgot, portalLogin, portalLogout, portalMe, portalOrder, portalOrders, portalSetPassword, publicInfo, rejectApplication,
-  registrationStatus, resolvePortalSession, saveCustomerPortal, setPortalUserStatus, submitApplication,
+  registrationStatus, resolvePortalSession, saveCustomerPortal, setPortalUserStatus, submitApplication, portalWhatsapp,
 } from "@/server/modules/portal/portal";
 import { adminSql, CNPJ_OK, makeOrg, resetDb } from "../helpers";
 
@@ -214,5 +215,33 @@ describe("portal do lojista", () => {
     const list = await portalOrders(sess);
     expect(list.find((x) => x.id === p.id)!.stage.key).toBe("convertido");
     expect(list.find((x) => x.id === remessaId)!.stage.key).toBe("enviado");
+  });
+
+  it("cadastro direto no ERP: ligar o portal envia o acesso por e-mail; WhatsApp com mensagem pronta", async () => {
+    const o = await setup();
+    const c = await createCustomer(o.actor, { person: "pj", name: "Livraria Shalom Ltda", tradeName: "Livraria Shalom", doc: "11444777000161",
+      email: "Compras@Shalom.com", contactName: "Rute Lima", whatsapp: "(47) 98888-7777" });
+    const r = await saveCustomerPortal(o.actor, c.id, { portalEnabled: true, creditApproved: false, consignApproved: false, minOrderPacks: 30 });
+    expect(r.invited).toBe("compras@shalom.com");
+    const mail = mailOutbox.last("compras@shalom.com")!;
+    expect(mail.subject).toContain("Parabéns");
+    // salvar de novo não manda outro e-mail
+    mailOutbox.clear();
+    expect((await saveCustomerPortal(o.actor, c.id, { portalEnabled: true, creditApproved: true, consignApproved: false, minOrderPacks: 30 })).invited).toBeNull();
+    expect(mailOutbox.all()).toHaveLength(0);
+
+    const { users } = await customerPortal(o.actor, c.id);
+    const w = await portalWhatsapp(o.actor, c.id, users[0].id);
+    expect(w.phone).toBe("5547988887777");
+    expect(w.text).toContain("Livraria Shalom");
+    const tok = /#senha=([A-Za-z0-9_-]+)/.exec(w.text)![1];
+    // o link do e-mail e o do WhatsApp valem os dois; criar a senha por um usa os dois
+    const emailTok = /#senha=([A-Za-z0-9_-]+)/.exec(mail.text)![1];
+    await portalSetPassword(o.org.orgId, { token: tok, password: "senha-forte-9" }, META);
+    await expect(portalSetPassword(o.org.orgId, { token: emailTok, password: "senha-forte-8" }, META)).rejects.toMatchObject({ code: "validation" });
+    // com senha: a mensagem só explica como entrar
+    const w2 = await portalWhatsapp(o.actor, c.id, users[0].id);
+    expect(w2.text).not.toContain("#senha=");
+    expect(w2.text).toContain("Esqueci a senha");
   });
 });

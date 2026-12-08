@@ -1,5 +1,6 @@
 import { invitePortalUserAction, portalUserStatusAction, saveCustomerPortalAction } from "@/app/actions/portal";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
+import { WhatsButton } from "./whats-button";
 import type { customers } from "@/server/db/schema";
 import { customerPortal } from "@/server/modules/portal/portal";
 import type { Actor } from "@/server/modules/access/context";
@@ -22,7 +23,7 @@ export async function PortalCard({ actor, c, manage, approved }: { actor: Actor;
         <ActionForm action={saveCustomerPortalAction}>
           <input type="hidden" name="id" value={c.id} />
           <div className="checks" style={{ marginBottom: 10 }}>
-            <label className="check"><input type="checkbox" name="portalEnabled" defaultChecked={c.portalEnabled} /> <span>Acesso ao portal<code>a loja entra, vê os preços dela e faz pedidos</code></span></label>
+            <label className="check"><input type="checkbox" name="portalEnabled" defaultChecked={c.portalEnabled} /> <span>Acesso ao portal<code>{c.portalEnabled ? "a loja entra, vê os preços dela e faz pedidos" : c.email ? `ao salvar, os dados de acesso vão para ${c.email}` : "cadastre o e-mail do cliente para enviar o acesso"}</code></span></label>
             <label className="check"><input type="checkbox" name="creditApproved" defaultChecked={c.creditApproved} /> <span>Faturado (boleto) liberado<code>crédito: desmarque para bloquear (ex.: atraso)</code></span></label>
             <label className="check"><input type="checkbox" name="consignApproved" defaultChecked={c.consignApproved} /> <span>Consignado liberado<code>precisa do preço por pacotinho no cadastro</code></span></label>
             <label className="check"><input type="checkbox" name="portalPdv" defaultChecked={c.portalPdv} /> <span>Pode pedir expositor (PDV)</span></label>
@@ -48,13 +49,15 @@ export async function PortalCard({ actor, c, manage, approved }: { actor: Actor;
               <td>{u.name}</td><td>{u.email}</td>
               <td>{u.status === "bloqueado" ? <span className="badge danger">Bloqueado</span> : u.hasPassword ? <span className="badge ok">Ativo</span> : <span className="badge warn">Falta criar a senha</span>}</td>
               <td>{u.lastLoginAt ? fmt.format(new Date(u.lastLoginAt)) : "—"}</td>
-              {manage && <td>
+              {manage && <td><div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
+                {u.status === "ativo" && c.portalEnabled && <WhatsButton customerId={c.id} portalUserId={u.id}
+                  disabled={(c.whatsapp || c.phone) ? null : "Cadastre o WhatsApp do cliente para enviar por aqui"} />}
                 <ActionForm action={portalUserStatusAction} inline>
                   <input type="hidden" name="id" value={c.id} /><input type="hidden" name="userId" value={u.id} />
                   <input type="hidden" name="status" value={u.status === "bloqueado" ? "ativo" : "bloqueado"} />
                   <Submit className="btn btn-ghost btn-sm" pendingText="…">{u.status === "bloqueado" ? "Desbloquear" : "Bloquear"}</Submit>
                 </ActionForm>
-              </td>}
+              </div></td>}
             </tr>
           ))}</tbody>
         </table></div>
