@@ -28,7 +28,7 @@ export async function ensurePriceTablesTx(tx: Tx, orgId: string) {
   if (rows.length) return rows;
   await tx.insert(priceTables).values([
     { orgId, name: "Varejo", mode: "catalogo", tiers: [], isDefault: true, notes: "Preço do catálogo (site, marketplaces, venda direta)." },
-    { orgId, name: "Revenda", mode: "faixas", tiers: [{ minQty: 30, price: "29.90" }, { minQty: 60, price: "27.90" }, { minQty: 100, price: "24.90" }],
+    { orgId, name: "Revenda", mode: "faixas", tiers: [{ minQty: 30, price: "25.90" }, { minQty: 60, price: "23.90" }, { minQty: 100, price: "19.90" }],
       notes: "Preço por pacotinho conforme o total do pedido. Abaixo da primeira faixa vale o preço do catálogo." },
   ]).onConflictDoNothing();
   return tx.select().from(priceTables).where(isNull(priceTables.archivedAt)).orderBy(asc(priceTables.name));

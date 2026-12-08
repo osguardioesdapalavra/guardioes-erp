@@ -171,9 +171,9 @@ describe("portal do lojista", () => {
     await expect(portalCreateOrder(sess, { modality: "faturado", lines: [{ itemId: o.id("KIT-3"), qty: 10 }] })).rejects.toMatchObject({ code: "forbidden" });
     await expect(portalCreateOrder(sess, { modality: "pix", lines: [{ itemId: o.id("KIT-6"), qty: 10 }] })).rejects.toMatchObject({ code: "validation" });   // não visível
 
-    const p = await portalCreateOrder(sess, { modality: "pix", lines: [{ itemId: o.id("KIT-3"), qty: 10 }] });   // 30 pacotinhos → faixa 29,90
+    const p = await portalCreateOrder(sess, { modality: "pix", lines: [{ itemId: o.id("KIT-3"), qty: 10 }] });   // 30 pacotinhos → faixa 25,90
     const ord = await portalOrder(sess, p.id);
-    expect(ord).toMatchObject({ total: "897.00", stage: { key: "aguardando" }, modality: "venda" });
+    expect(ord).toMatchObject({ total: "777.00", stage: { key: "aguardando" }, modality: "venda" });
     expect(mailOutbox.last("marta@arca.com")!.subject).toContain(`Recebemos o pedido ${p.number}`);
     expect(await portalAwaiting(o.actor)).toBe(1);
     const [res] = await adminSql()`select count(*)::int as n from erp.stock_reservations where ref_id = ${p.id}`;
@@ -191,11 +191,15 @@ describe("portal do lojista", () => {
     // libera faturado → pedido faturado confirmado vira "pago" (Confirmado), sem vencimento até faturar
     await saveCustomerPortal(o.actor, customerId, { portalEnabled: true, creditApproved: true, consignApproved: false, minOrderPacks: 30 });
     expect((await portalMe(sess)).terms.faturado).toBe(true);
-    const f = await portalCreateOrder(sess, { modality: "faturado", lines: [{ itemId: o.id("KIT-1"), qty: 60 }] });   // 60 → 27,90
-    expect((await portalOrder(sess, f.id)).total).toBe("1674.00");
+    const f = await portalCreateOrder(sess, { modality: "faturado", lines: [{ itemId: o.id("KIT-1"), qty: 60 }] });   // 60 → 23,90
+    expect((await portalOrder(sess, f.id)).total).toBe("1434.00");
     await confirmPortalRequest(o.actor, f.id);
     const g = await getOrder(o.actor, f.id);
     expect(g!.order).toMatchObject({ status: "pago", modality: "faturada", channel: "portal", paymentDueOn: null });
+
+    // 105 pacotinhos (7 caixas de 15) → R$ 19,90 cada = R$ 2.089,50
+    const big = await portalCreateOrder(sess, { modality: "pix", lines: [{ itemId: o.id("KIT-3"), qty: 35 }] });
+    expect((await portalOrder(sess, big.id)).total).toBe("2089.50");
 
     // pedido de outro cliente não aparece
     await expect(portalOrder(sess, "00000000-0000-0000-0000-000000000000")).rejects.toMatchObject({ code: "not_found" });

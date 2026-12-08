@@ -68,15 +68,15 @@ describe("revenda · tabela por faixas editável", () => {
     const mk = (lines: { itemId: string; qty: number }[]) => createOrder(actor, { kind: "pronta_entrega", unitId: unit, channel: "revenda",
       customerId: loja.id, customerName: loja.name, lines });
     const o30 = (await mk([{ itemId: id("KIT-1"), qty: 30 }]))!;
-    expect(o30.total).toBe("897.00");                                         // 30 × 29,90
-    const kits = (await mk([{ itemId: id("KIT-3"), qty: 20 }]))!;             // 60 pacotinhos → 27,90 × 3 por kit
-    expect(kits.total).toBe("1674.00");
+    expect(o30.total).toBe("777.00");                                         // 30 × 25,90 (tabela de 08/12/2026)
+    const kits = (await mk([{ itemId: id("KIT-3"), qty: 20 }]))!;             // 60 pacotinhos → 23,90 × 3 por kit
+    expect(kits.total).toBe("1434.00");
     const few = (await mk([{ itemId: id("KIT-1"), qty: 10 }]))!;              // abaixo da faixa → catálogo
     expect(few.total).toBe("499.00");
 
     await savePriceTable(actor, revenda.id, { name: "Revenda", mode: "faixas", tiers: [{ minQty: 30, price: "28,00" }, { minQty: 100, price: "24,90" }] });
     expect((await mk([{ itemId: id("KIT-1"), qty: 30 }]))!.total).toBe("840.00");
-    expect((await getOrder(actor, o30.id)).order.total).toBe("897.00");
+    expect((await getOrder(actor, o30.id)).order.total).toBe("777.00");
     await expect(savePriceTable(actor, null, { name: "revenda", mode: "faixas", tiers: [{ minQty: 5, price: "30" }] })).rejects.toMatchObject({ code: "conflict" });
     await expect(savePriceTable(actor, null, { name: "Promo", mode: "faixas", tiers: [] })).rejects.toMatchObject({ code: "validation" });
     const opt = await orderFormOptions(actor);

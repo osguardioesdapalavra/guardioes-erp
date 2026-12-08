@@ -606,7 +606,8 @@ export async function portalCatalog(s: PortalSession) {
     const packs = await packsOf(tx, visible.map((r) => r.id));
     return {
       table: table ? { name: table.name, mode: table.mode, tiers: table.mode === "faixas" ? table.tiers : [] } : null,
-      consignPackPrice: c.consignApproved ? c.consignPrice : null,
+      consignPackPrice: c.consignApproved
+        ? (c.consignPrice ?? (table?.mode === "faixas" ? [...table.tiers].sort((a, b) => a.minQty - b.minQty)[0]?.price ?? null : null)) : null,
       minOrderPacks: c.minOrderPacks,
       items: visible.map((r) => ({ id: r.id, sku: r.sku, name: r.name, blurb: r.blurb, packs: packs.get(r.id) ?? 0, catalogPrice: r.price,
         suggestedRetail: r.suggested, pdv: r.category === "PDV" })),

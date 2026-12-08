@@ -913,7 +913,13 @@ export async function createPortalOrderTx(tx: Tx, orgId: string, customerId: str
   let subtotal: Cents;
   let tableInfo: Record<string, unknown> | null = null;
   if (modality === "consignacao") {
-    const price = c.consignPrice ? parseMoney(c.consignPrice) : null;
+    // consignado (08/12/2026): preço fixo do cliente, se houver; senão a primeira faixa da tabela dele (hoje R$ 25,90)
+    let price = c.consignPrice ? parseMoney(c.consignPrice) : null;
+    if (price === null) {
+      const t = await tableFor(tx, orgId, c.priceTableId, c.id);
+      const first = t?.mode === "faixas" ? [...t.tiers].sort((a, b) => a.minQty - b.minQty)[0] : null;
+      price = first ? parseMoney(first.price) : null;
+    }
     if (price === null) throw new DomainError("invalid_state", "Preço do consignado não definido para a sua loja: fale com a gente.");
     const names = await tx.select({ id: items.id, sku: items.sku, name: items.name }).from(items).where(inArray(items.id, d.lines.map((l) => l.itemId)));
     priced = d.lines.map((l) => {
