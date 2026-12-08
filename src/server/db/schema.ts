@@ -834,6 +834,8 @@ export const coupons = erp.table("coupons", {
   kind: text("kind").notNull(),
   value: numeric("value", { precision: 10, scale: 2 }).notNull().default("0"),
   includesFreight: boolean("includes_freight").notNull().default(false),
+  /** 0042: % de desconto no frete (soma com o desconto no produto); 100 = frete grátis */
+  freightPct: numeric("freight_pct", { precision: 5, scale: 2 }).notNull().default("0"),
   kits: text("kits").array().notNull().default(sql`'{}'`),
   combinable: boolean("combinable").notNull().default(true),
   totalLimit: integer("total_limit"),

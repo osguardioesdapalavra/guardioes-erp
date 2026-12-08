@@ -114,7 +114,7 @@ export type SitePartner = {
   criado?: string; alterado?: string; token?: string; numero?: number | null; genero?: string | null;
 };
 export type SiteCoupon = {
-  codigo: string; tipo?: string; valor?: number; incluiFrete?: boolean; kits?: string[]; combina?: boolean; limiteTotal?: number | null;
+  codigo: string; tipo?: string; valor?: number; incluiFrete?: boolean; freteDesc?: number | null; kits?: string[]; combina?: boolean; limiteTotal?: number | null;
   porCliente?: number | string | null; inicio?: string | null; fim?: string | null; minimo?: number | null; maxDesconto?: number | null;
   nota?: string; ativo?: boolean; parceiro?: string | null;
 };
@@ -208,7 +208,7 @@ export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner
     const num = (x: unknown) => (x === null || x === undefined || x === "" || !Number.isFinite(Number(x)) ? null : Number(x));
     const v = {
       kind: ["porcentagem", "fixo", "frete"].includes(String(c.tipo)) ? String(c.tipo) : "porcentagem",
-      value: Math.max(0, Number(c.valor) || 0).toFixed(2), includesFreight: !!c.incluiFrete,
+      value: Math.max(0, Number(c.valor) || 0).toFixed(2), includesFreight: !!c.incluiFrete, freightPct: freightPctOf(c).toFixed(2),
       kits: (c.kits ?? []).map((x) => String(x).slice(0, 10)), combinable: c.combina !== false,
       totalLimit: num(c.limiteTotal) && Number(c.limiteTotal) > 0 ? Math.floor(Number(c.limiteTotal)) : null,
       perCustomer: c.porCliente === null || c.porCliente === undefined || c.porCliente === "" ? null : String(c.porCliente).slice(0, 20),
@@ -221,6 +221,23 @@ export async function importPartnersTx(tx: Tx, ctx: TenantCtx, list: SitePartner
     res.coupons++;
   }
   return res;
+}
+
+/** % de desconto no frete do cupom, igual à freteDescDe do site (cupons antigos: "incluiFrete" = mesma % do produto). */
+export function freightPctOf(c: Pick<SiteCoupon, "tipo" | "valor" | "incluiFrete" | "freteDesc">) {
+  if (c.tipo === "frete") return 100;
+  const clamp = (n: number) => Math.min(100, Math.max(0, Number.isFinite(n) ? n : 0));
+  if (c.freteDesc !== undefined && c.freteDesc !== null) return clamp(Number(c.freteDesc));
+  return c.incluiFrete && (c.tipo ?? "porcentagem") === "porcentagem" ? clamp(Number(c.valor) || 0) : 0;
+}
+
+/** Rótulo do cupom como o cliente vê no site (rotuloCupom): "10% de desconto + frete grátis", "50% off no frete"… */
+export function couponLabel(c: { kind: string; value: string | number; freightPct: string | number }) {
+  const v = Number(c.value) || 0, fd = Number(c.freightPct) || 0, br = (x: number) => x.toFixed(2).replace(".", ",");
+  if (c.kind === "frete") return "Frete grátis";
+  const prod = v > 0 ? (c.kind === "fixo" ? `R$ ${br(v)} de desconto` : `${String(v).replace(".", ",")}% de desconto`) : "";
+  const fr = fd >= 100 ? "frete grátis" : fd > 0 ? `${String(fd).replace(".", ",")}% off no frete` : "";
+  return prod && fr ? `${prod} + ${fr}` : prod || (fr ? fr[0].toUpperCase() + fr.slice(1) : "Desconto");
 }
 
 /** Quem é o Embaixador de um pedido: cupom.parceiro (id do site) ou o código do cupom (atual ou antigo). */

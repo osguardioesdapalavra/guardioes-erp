@@ -21,6 +21,7 @@ import { addDays, daysBetween, todayIn } from "@/server/lib/dates";
 import { parseMoney, type Cents } from "@/server/lib/money";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import { syncFromOperations } from "@/server/modules/finance/finance";
+import { couponLabel } from "@/server/modules/marketing/partners";
 
 const VAL = sql`case when e.direction = 'receber' then e.amount - e.fee else e.amount + e.fee end`;
 const SIGNED = sql`case when e.direction = 'receber' then e.amount - e.fee else -(e.amount + e.fee) end`;
@@ -186,8 +187,10 @@ export async function monthResultTx(tx: Tx, tz: string, month: string) {
   const inMonth = sql`(o.paid_at at time zone ${tz})::date between ${start}::date and ${end}::date`;
   const [s] = await tx.execute(sql`
     select count(*)::int as n, coalesce(sum(o.total), 0)::text as gross,
+           coalesce(sum(o.discount), 0)::text as disc,
+           coalesce(sum(case when (o.price_detail->'cupom'->>'descFrete') ~ '^[0-9]+(\.[0-9]+)?$' then (o.price_detail->'cupom'->>'descFrete')::numeric else 0 end), 0)::text as dfrete,
            coalesce((select sum(e.fee) from erp.fin_entries e where e.order_id = any(array_agg(o.id)) and e.status <> 'cancelado'), 0)::text as fees
-      from erp.orders o where o.paid_at is not null and o.status <> 'cancelado' and ${inMonth}`) as unknown as [{ n: number; gross: string; fees: string }];
+      from erp.orders o where o.paid_at is not null and o.status <> 'cancelado' and ${inMonth}`) as unknown as [{ n: number; gross: string; disc: string; dfrete: string; fees: string }];
   // custo do que foi vendido: itens dos pedidos abertos até o estoque × custo médio atual
   const lines = await tx.execute(sql`
     select oi.item_id as "itemId", sum(oi.qty)::int as qty from erp.order_items oi join erp.orders o on o.id = oi.order_id
@@ -219,15 +222,18 @@ export async function monthResultTx(tx: Tx, tz: string, month: string) {
   const rec = cats.filter((c) => c.direction === "receber");
   const sum = (g: string) => pay.filter((p) => p.group === g).reduce((a, p) => a + p.v, 0n);
   const byCat = (g: string) => pay.filter((p) => p.group === g && p.v > 0n).sort((a, b) => (b.v > a.v ? 1 : -1)).map((p) => ({ category: p.category, v: p.v }));
-  const gross = parseMoney(s.gross), fees = parseMoney(s.fees);
+  // 08/12/2026: as vendas entram pelo preço cheio; o desconto no produto (cupons e descontos do pedido) vira dedução
+  // e o desconto no frete dado por cupom vira despesa variável ("frete subsidiado"). O resultado não muda.
+  const received = parseMoney(s.gross), disc = parseMoney(s.disc), dfrete = parseMoney(s.dfrete);
+  const gross = received + disc + dfrete, fees = parseMoney(s.fees);
   const otherIncome = rec.filter((r) => r.category !== "Aporte do sócio").reduce((a, r) => a + parseMoney(r.v), 0n);
   const contributions = rec.filter((r) => r.category === "Aporte do sócio").reduce((a, r) => a + parseMoney(r.v), 0n);
   const testCost = parseMoney(tests);
   // bandeja de produção que falhou inteira não vira estoque: o filamento e a máquina perdidos entram aqui
   const lossCost = parseMoney(losses);
-  const deductions = fees + sum("deducao");
+  const deductions = fees + sum("deducao") + disc;
   const net = gross + otherIncome - deductions;
-  const variable = sum("variavel");
+  const variable = sum("variavel") + dfrete;
   const contribution = net - cogs - variable;
   const fixed = sum("fixa") + testCost + lossCost;
   const result = contribution - fixed;
@@ -235,10 +241,11 @@ export async function monthResultTx(tx: Tx, tz: string, month: string) {
   const mcPct = revenue > 0n ? Number(contribution * 10000n / revenue) / 100 : null;
   const breakEven = mcPct && mcPct > 0 ? (fixed * 10000n) / BigInt(Math.round(mcPct * 100)) : null;   // receita que cobre as fixas
   return {
-    month, orders: s.n, packs, gross, otherIncome, fees, deductionsOther: byCat("deducao"), deductions, net, cogs,
-    variable, variableCats: byCat("variavel"), contribution, mcPct, fixed, fixedCats: [...byCat("fixa"), ...(testCost > 0n ? [{ category: "Testes e protótipos (filamento e máquina)", v: testCost }] : []),
+    month, orders: s.n, packs, gross, received, discounts: disc, freightSubsidy: dfrete, otherIncome, fees,
+    deductionsOther: [...(disc > 0n ? [{ category: "Descontos e cupons (no produto)", v: disc }] : []), ...byCat("deducao")], deductions, net, cogs,
+    variable, variableCats: [...(dfrete > 0n ? [{ category: "Frete subsidiado por cupom", v: dfrete }] : []), ...byCat("variavel")], contribution, mcPct, fixed, fixedCats: [...byCat("fixa"), ...(testCost > 0n ? [{ category: "Testes e protótipos (filamento e máquina)", v: testCost }] : []),
       ...(lossCost > 0n ? [{ category: "Perdas de produção (bandejas que falharam)", v: lossCost }] : [])],
-    result, breakEven, avgTicket: s.n ? gross / BigInt(s.n) : 0n,
+    result, breakEven, avgTicket: s.n ? received / BigInt(s.n) : 0n,
     below: { investments: sum("investimento"), investmentCats: byCat("investimento"), withdrawals: sum("retirada"), contributions, stockPurchases: sum("estoque") },
   };
 }
@@ -260,5 +267,38 @@ export async function monthResult(actor: Actor, monthIn?: string, trend = 6) {
       series.push({ m, revenue: r.gross + r.otherIncome, result: r.result, contribution: r.contribution });
     }
     return { today, month, cur, prev, series };
+  });
+}
+
+// ============================================================ cupons do site (desconto no produto e no frete)
+
+/**
+ * Quanto cada cupom deu no período (pedidos pagos): no produto (dedução da receita) e no frete (frete subsidiado).
+ * Os valores vêm do próprio pedido (price_detail.cupom), gravados pelo site no momento da compra.
+ */
+export async function couponReport(actor: Actor, monthIn?: string) {
+  return runAs(actor, "finance.read", async (tx, ctx) => {
+    const today = todayIn(ctx.timezone);
+    const month = monthIn && /^\d{4}-\d{2}$/.test(monthIn) ? monthIn : today.slice(0, 7);
+    const start = monthStart(month), end = monthEnd(month);
+    const num = (k: string) => sql.raw(`case when (o.price_detail->'cupom'->>'${k}') ~ '^[0-9]+(\\.[0-9]+)?$' then (o.price_detail->'cupom'->>'${k}')::numeric else 0 end`);
+    const rows = await tx.execute(sql`
+      select o.coupon_code as code, count(*)::int as orders,
+             coalesce(sum(${num("descProduto")}), 0)::text as product, coalesce(sum(${num("descFrete")}), 0)::text as freight,
+             coalesce(sum(o.total), 0)::text as revenue, max(o.price_detail->'cupom'->>'rotulo') as label,
+             c.kind, c.value::text as value, c.freight_pct::text as "freightPct", c.active, p.name as partner
+        from erp.orders o
+        left join erp.coupons c on c.code = o.coupon_code
+        left join erp.partners p on p.id = coalesce(o.partner_id, c.partner_id)
+       where o.coupon_code is not null and o.paid_at is not null and o.status <> 'cancelado'
+         and (o.paid_at at time zone ${ctx.timezone})::date between ${start}::date and ${end}::date
+       group by o.coupon_code, c.kind, c.value, c.freight_pct, c.active, p.name
+       order by 3 desc`) as unknown as { code: string; orders: number; product: string; freight: string; revenue: string; label: string | null;
+         kind: string | null; value: string | null; freightPct: string | null; active: boolean | null; partner: string | null }[];
+    const list = rows.map((r) => ({ ...r, product: parseMoney(r.product), freight: parseMoney(r.freight), revenue: parseMoney(r.revenue),
+      label: r.kind ? couponLabel({ kind: r.kind, value: r.value ?? 0, freightPct: r.freightPct ?? 0 }) : r.label ?? "—" }));
+    const tot = list.reduce((a, r) => ({ orders: a.orders + r.orders, product: a.product + r.product, freight: a.freight + r.freight, revenue: a.revenue + r.revenue }),
+      { orders: 0, product: 0n, freight: 0n, revenue: 0n });
+    return { month, today, list, tot };
   });
 }

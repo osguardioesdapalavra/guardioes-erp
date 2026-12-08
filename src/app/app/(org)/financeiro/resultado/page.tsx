@@ -25,7 +25,7 @@ function lines(c: MonthResult, p: MonthResult): Row[] {
   const prevOf = (list: { category: string; v: bigint }[], cat: string) => list.find((x) => x.category === cat)?.v ?? 0n;
   const merge = (a: { category: string; v: bigint }[], b: { category: string; v: bigint }[]) => [...new Set([...a, ...b].map((x) => x.category))];
   return [
-    { label: "Vendas (pedidos pagos no mês)", cur: c.gross, prev: p.gross, sign: "+", hint: `${c.orders} pedido(s)` },
+    { label: "Vendas (pedidos pagos no mês)", cur: c.gross, prev: p.gross, sign: "+", hint: `${c.orders} pedido(s), pelo preço antes dos descontos` },
     ...(c.otherIncome || p.otherIncome ? [{ label: "Outras receitas", cur: c.otherIncome, prev: p.otherIncome, sign: "+" as const }] : []),
     { label: "Tarifas dos canais (Mercado Pago/Livre)", cur: c.fees, prev: p.fees, sign: "−" },
     ...merge(c.deductionsOther, p.deductionsOther).map((cat) => ({ label: cat, cur: prevOf(c.deductionsOther, cat), prev: prevOf(p.deductionsOther, cat), sign: "−" as const })),
@@ -65,7 +65,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       </div>
 
       <section className="fin-kpis" aria-label="Resumo do mês">
-        <div className="tile"><div className="label">Vendas</div><div className="value sm">{formatBRL(rev)}</div><div className="hint">{c.orders} pedido(s) · ticket {formatBRL(c.avgTicket)}</div></div>
+        <div className="tile"><div className="label">Vendas</div><div className="value sm">{formatBRL(c.received + c.otherIncome)}</div><div className="hint">{c.orders} pedido(s) · ticket {formatBRL(c.avgTicket)}{c.discounts + c.freightSubsidy > 0n ? <> · <Link href={`/app/financeiro/cupons${r.month === r.today.slice(0, 7) ? "" : `?m=${r.month}`}`}>{formatBRL(c.discounts + c.freightSubsidy)} em descontos</Link></> : null}</div></div>
         <div className={`tile ${c.contribution < 0n ? "danger" : ""}`}><div className="label">Margem de contribuição</div><div className="value sm">{c.mcPct === null ? "—" : `${c.mcPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</div>
           <div className="hint">{formatBRL(c.contribution)} de cada venda sobra para as fixas</div></div>
         <div className="tile"><div className="label">Despesas fixas</div><div className="value sm">{formatBRL(c.fixed)}</div><div className="hint">anúncios, sistemas, contador, testes…</div></div>
