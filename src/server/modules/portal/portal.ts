@@ -113,6 +113,32 @@ export async function cnpjLookup(raw: string): Promise<CnpjInfo | null> {
 
 // ---------------------------------------------------------------- pré-cadastro
 
+export type Registration = { status: "livre" | "ja_recebido" | "ja_tem_acesso" | "ja_cadastrado"; since?: string };
+
+/**
+ * Um CNPJ entra uma vez só: cadastro em análise, loja com acesso ao portal, cadastro já decidido (aprovado ou recusado)
+ * ou cliente que já existe no ERP. Nesses casos o site não deixa cadastrar de novo e diz o que fazer.
+ */
+async function registrationTx(tx: Tx, cnpj: string): Promise<Registration> {
+  const [hasAccess] = await tx.select({ id: portalUsers.id }).from(portalUsers).innerJoin(customers, eq(customers.id, portalUsers.customerId))
+    .where(and(eq(customers.doc, cnpj), eq(customers.portalEnabled, true))).limit(1);
+  if (hasAccess) return { status: "ja_tem_acesso" };
+  const [app] = await tx.select({ status: resellerApplications.status, at: resellerApplications.createdAt }).from(resellerApplications)
+    .where(eq(resellerApplications.cnpj, cnpj)).orderBy(desc(resellerApplications.createdAt)).limit(1);
+  if (app && (app.status === "novo" || app.status === "em_analise")) return { status: "ja_recebido", since: app.at.toISOString() };
+  if (app) return { status: "ja_cadastrado" };
+  const [cust] = await tx.select({ id: customers.id }).from(customers).where(eq(customers.doc, cnpj)).limit(1);
+  if (cust) return { status: "ja_cadastrado" };
+  return { status: "livre" };
+}
+
+/** O site pergunta logo no primeiro passo, para não deixar a loja preencher tudo à toa. */
+export async function registrationStatus(orgId: string, raw: string): Promise<Registration> {
+  const cnpj = normalizeCnpj(raw);
+  if (cnpj.length !== 14 || !isValidCnpj(cnpj)) throw new DomainError("validation", "CNPJ inválido. Confira os números.");
+  return inScope({ orgId }, (tx) => registrationTx(tx, cnpj));
+}
+
 const txt = (max: number) => z.string().trim().max(max).nullish().transform((v) => v || null);
 export const applicationSchema = z.object({
   cnpj: z.string().transform((v) => normalizeCnpj(v)).refine((v) => v.length === 14 && isValidCnpj(v), "CNPJ inválido."),
@@ -153,12 +179,8 @@ export async function submitApplication(orgId: string, input: unknown, meta: Req
         .where(and(eq(resellerApplications.ip, meta.ip), gt(resellerApplications.createdAt, sql`now() - interval '1 hour'`)));
       if (n >= 20) throw new DomainError("rate_limited", "Muitos cadastros deste endereço. Tente de novo mais tarde.");
     }
-    const [open] = await tx.select({ id: resellerApplications.id }).from(resellerApplications)
-      .where(and(eq(resellerApplications.cnpj, d.cnpj), inArray(resellerApplications.status, ["novo", "em_analise"]))).limit(1);
-    if (open) return { status: "ja_recebido" as const };
-    const [hasAccess] = await tx.select({ id: portalUsers.id }).from(portalUsers).innerJoin(customers, eq(customers.id, portalUsers.customerId))
-      .where(and(eq(customers.doc, d.cnpj), eq(customers.portalEnabled, true))).limit(1);
-    if (hasAccess) return { status: "ja_tem_acesso" as const };
+    const reg = await registrationTx(tx, d.cnpj);
+    if (reg.status !== "livre") return { status: reg.status };
     const [a] = await tx.insert(resellerApplications).values({
       orgId, cnpj: d.cnpj, legalName: d.legalName, tradeName: d.tradeName, address: d.address, cnpjStatus: d.cnpjStatus, segment: d.segment,
       stores: d.stores, cities: d.cities, contactName: d.contactName, contactRole: d.contactRole, whatsapp: d.whatsapp, email: d.email,

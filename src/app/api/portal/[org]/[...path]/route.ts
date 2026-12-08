@@ -12,7 +12,7 @@
 import { isDomainError, DomainError } from "@/server/lib/errors";
 import {
   cnpjLookup, orgBySlug, PORTAL_COOKIE, portalCatalog, portalCreateOrder, portalForgot, portalLogin, portalLogout, portalMe, portalOrder, portalOrders,
-  portalOriginAllowed, portalSetPassword, publicInfo, resolvePortalSession, submitApplication,
+  portalOriginAllowed, portalSetPassword, publicInfo, registrationStatus, resolvePortalSession, submitApplication,
 } from "@/server/modules/portal/portal";
 
 type Ctx = { params: Promise<{ org: string; path: string[] }> };
@@ -76,6 +76,8 @@ export async function GET(req: Request, ctx: Ctx) {
     if (path === "info") return out({ data: await publicInfo(orgId) });
     const cnpj = /^cnpj\/(\d{14})$/.exec(path);
     if (cnpj) return out({ data: await cnpjLookup(cnpj[1]) });
+    const reg = /^cadastro\/(\d{14})$/.exec(path);
+    if (reg) return out({ data: await registrationStatus(orgId, reg[1]) });
     const s = await session(req, orgId);
     if (path === "eu") return out({ data: await portalMe(s) });
     if (path === "catalogo") return out({ data: await portalCatalog(s) });

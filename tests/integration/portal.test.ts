@@ -9,7 +9,7 @@ import { getOrder, markPaid } from "@/server/modules/sales/orders";
 import {
   approveApplication, applicationDetail, confirmPortalRequest, customerPortal, invitePortalUser, listApplications, orgBySlug, portalAwaiting, portalCatalog,
   portalCreateOrder, portalForgot, portalLogin, portalLogout, portalMe, portalOrder, portalOrders, portalSetPassword, publicInfo, rejectApplication,
-  resolvePortalSession, saveCustomerPortal, setPortalUserStatus, submitApplication,
+  registrationStatus, resolvePortalSession, saveCustomerPortal, setPortalUserStatus, submitApplication,
 } from "@/server/modules/portal/portal";
 import { adminSql, CNPJ_OK, makeOrg, resetDb } from "../helpers";
 
@@ -137,8 +137,13 @@ describe("portal do lojista", () => {
     await rejectApplication(o.actor, rows[0].id, { note: "fora da região", message: "Por enquanto só atendemos SC." });
     expect(mailOutbox.last("marta@arca.com")!.text).toContain("Por enquanto só atendemos SC.");
     expect((await listApplications(o.actor, "recusado")).rows).toHaveLength(1);
-    // pode se cadastrar de novo depois de recusado
-    expect(await submitApplication(o.org.orgId, APP, META)).toEqual({ status: "recebido" });
+    // um CNPJ entra uma vez só: recusado não cadastra de novo
+    expect(await submitApplication(o.org.orgId, APP, META)).toEqual({ status: "ja_cadastrado" });
+    expect(await registrationStatus(o.org.orgId, "11.222.333/0001-81")).toEqual({ status: "ja_cadastrado" });
+    expect(await registrationStatus(o.org.orgId, "11444777000161")).toEqual({ status: "livre" });
+    // cliente que já existe no ERP também não
+    await adminSql()`update erp.reseller_applications set status = 'novo' where cnpj = ${CNPJ_OK}`;
+    expect((await registrationStatus(o.org.orgId, CNPJ_OK)).status).toBe("ja_recebido");
 
     const { customerId } = await approveApplication(o.actor, (await listApplications(o.actor)).rows[0].id, {});
     const inv = await invitePortalUser(o.actor, customerId, { name: "João Compras", email: "joao@arca.com" });
