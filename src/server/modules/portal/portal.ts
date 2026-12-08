@@ -63,6 +63,9 @@ async function send(to: string | null | undefined, subject: string, m: BrandMail
 /** quem recebe os avisos do portal (novo cadastro, novo pedido) */
 function notifyTo() { return process.env.PORTAL_NOTIFY_EMAIL || process.env.MAIL_REPLY_TO || null; }
 
+/** nome da marca nos e-mails e no portal: sem "LTDA", "ME" etc. no fim */
+export const brandName = (e: { tradeName?: string | null; name: string }) =>
+  (e.tradeName || e.name).replace(/[\s,.-]+(LTDA|LTDA\.?\s*-?\s*ME|ME|EPP|EIRELI|S\/?A|SLU)\.?$/i, "").trim();
 const firstName = (s: string) => s.trim().split(/\s+/)[0] ?? s;
 const brl = (v: string | number) => `R$ ${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const fmtCnpj = (d: string) => d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
@@ -81,7 +84,7 @@ export async function publicInfo(orgId: string) {
     const segs = await tx.select({ name: businessSegments.name, icon: businessSegments.icon }).from(businessSegments)
       .where(eq(businessSegments.active, true)).orderBy(asc(businessSegments.sort), asc(businessSegments.name));
     const e = await emitterTx(tx);
-    return { segments: segs, company: { name: e.tradeName || e.name, phone: e.phone, email: e.email } };
+    return { segments: segs, company: { name: brandName(e), phone: e.phone, email: e.email } };
   });
 }
 
@@ -192,7 +195,7 @@ export async function submitApplication(orgId: string, input: unknown, meta: Req
     return { status: "recebido" as const, id: a.id, emitter: await emitterTx(tx) };
   });
   if (out.status === "recebido") {
-    const who = out.emitter.tradeName || out.emitter.name;
+    const who = brandName(out.emitter);
     await send(d.email, `Recebemos seu cadastro · ${who}`, { who, subtitle: "Portal do Lojista", first: firstName(d.contactName), phone: out.emitter.phone,
       paragraphs: ["Recebemos o cadastro da sua loja para revender os Guardiões da Palavra. Obrigado pelo interesse!",
         "Vamos analisar e responder em até 2 dias úteis. Assim que for aprovado, você recebe por e-mail o link para criar sua senha e fazer pedidos pelo portal."],
@@ -260,9 +263,10 @@ async function issueLink(tx: Tx, orgId: string, userId: string, kind: "criar" | 
 
 async function welcomeMail(tx: Tx, to: string, name: string, token: string, opts: { credit: boolean; consign: boolean; min: number }) {
   const e = await emitterTx(tx);
-  const who = e.tradeName || e.name;
+  const who = brandName(e);
   const pay = ["Pix", ...(opts.credit ? ["Faturado (boleto)"] : []), ...(opts.consign ? ["Consignado"] : [])].join(", ");
-  return { to, subject: `Sua loja foi aprovada · ${who}`, m: { who, subtitle: "Portal do Lojista", first: firstName(name), phone: e.phone,
+  return { to, subject: "🎉 Parabéns! Sua loja foi aprovada", m: { who, subtitle: "Portal do Lojista", first: firstName(name), phone: e.phone,
+    headline: "Parabéns, sua loja agora é Guardiã!",
     paragraphs: ["Que alegria ter a sua loja com a gente! O cadastro foi aprovado e o Portal do Lojista já está liberado.",
       "Crie sua senha pelo botão abaixo. Depois é só entrar, escolher os produtos e mandar o pedido: os preços já aparecem com a sua condição."],
     rows: [["Formas de pagamento", pay], ["Pedido mínimo", `${opts.min} pacotinhos`]] as [string, string][],
@@ -317,7 +321,7 @@ export async function rejectApplication(actor: Actor, id: string, input: { note?
     return { a, e: await emitterTx(tx) };
   });
   if (input.notify !== false) {
-    const who = r.e.tradeName || r.e.name;
+    const who = brandName(r.e);
     const msg = input.message?.trim().slice(0, 800);
     await send(r.a.email, `Sobre o seu cadastro · ${who}`, { who, subtitle: "Portal do Lojista", first: firstName(r.a.contactName), phone: r.e.phone,
       paragraphs: ["Obrigado pelo interesse em revender os Guardiões da Palavra.",
@@ -486,7 +490,7 @@ export async function portalForgot(orgId: string, input: { email?: unknown }, me
     if (!u || u.u.status !== "ativo" || !u.enabled) return null;
     const token = await issueLink(tx, orgId, u.u.id, u.u.passwordHash ? "redefinir" : "criar");
     const e = await emitterTx(tx);
-    return { to: email, name: u.u.name, token, who: e.tradeName || e.name, phone: e.phone };
+    return { to: email, name: u.u.name, token, who: brandName(e), phone: e.phone };
   });
   if (r) {
     await send(r.to, `Nova senha do Portal do Lojista · ${r.who}`, { who: r.who, subtitle: "Portal do Lojista", first: firstName(r.name), phone: r.phone,
@@ -543,7 +547,7 @@ export async function portalMe(s: PortalSession) {
         address: { cep: c.cep, logradouro: c.street, numero: c.number, complemento: c.complement, bairro: c.district, cidade: c.city, uf: c.uf } },
       terms: { pix: true, faturado: c.creditApproved, consignado: c.consignApproved, pdv: c.portalPdv, minOrderPacks: c.minOrderPacks,
         paymentDays: c.paymentDays || 28 },
-      company: { name: e.tradeName || e.name, phone: e.phone, email: e.email, pixKey: co?.pix_key ?? null },
+      company: { name: brandName(e), phone: e.phone, email: e.email, pixKey: co?.pix_key ?? null },
     };
   });
 }
@@ -608,7 +612,7 @@ export async function portalCreateOrder(s: PortalSession, input: unknown) {
     return { lines, store: c.tradeName || c.name, e: await emitterTx(tx) };
   });
   const n = formatOrderNumber(order.number);
-  const who = info.e.tradeName || info.e.name;
+  const who = brandName(info.e);
   const pay = order.modality === "venda" ? "Pix" : order.modality === "faturada" ? "Faturado (boleto)" : "Consignado";
   const itemsTxt = info.lines.map((l) => `${l.qty} × ${l.description.replace(/^[A-Z0-9-]+ · /, "")}`).join(", ");
   await send(s.email, `Recebemos o pedido ${n} · ${who}`, { who, subtitle: `Pedido ${n}`, first: firstName(s.name), phone: info.e.phone,
@@ -670,7 +674,7 @@ export async function confirmPortalRequest(actor: Actor, orderId: string, opts: 
       return { to: u?.email ?? o.customerEmail, name: u?.name ?? o.customerName, pix: co?.pix_key ?? null, e: await emitterTx(tx) };
     });
     const n = formatOrderNumber(o.number);
-    const who = info.e.tradeName || info.e.name;
+    const who = brandName(info.e);
     if (o.modality === "venda") {
       await send(info.to, `Pedido ${n} confirmado: dados do Pix · ${who}`, { who, subtitle: `Pedido ${n}`, first: firstName(info.name), phone: info.e.phone,
         paragraphs: ["Seu pedido foi confirmado! Para liberar a separação, faça o Pix com os dados abaixo e mande o comprovante respondendo este e-mail ou pelo WhatsApp."],

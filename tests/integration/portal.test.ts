@@ -7,7 +7,7 @@ import { getCompany, listCompanies } from "@/server/modules/organizations/organi
 import { mailOutbox } from "@/server/modules/identity/mailer";
 import { getOrder, markPaid } from "@/server/modules/sales/orders";
 import {
-  approveApplication, applicationDetail, confirmPortalRequest, customerPortal, invitePortalUser, listApplications, orgBySlug, portalAwaiting, portalCatalog,
+  approveApplication, applicationDetail, brandName, confirmPortalRequest, customerPortal, invitePortalUser, listApplications, orgBySlug, portalAwaiting, portalCatalog,
   portalCreateOrder, portalForgot, portalLogin, portalLogout, portalMe, portalOrder, portalOrders, portalSetPassword, publicInfo, rejectApplication,
   registrationStatus, resolvePortalSession, saveCustomerPortal, setPortalUserStatus, submitApplication,
 } from "@/server/modules/portal/portal";
@@ -82,7 +82,11 @@ describe("portal do lojista", () => {
     const r = await approveApplication(o.actor, rows[0].id, { minOrderPacks: 30 });
     await expect(approveApplication(o.actor, rows[0].id, {})).rejects.toMatchObject({ code: "invalid_state" });
     const mail = mailOutbox.last("marta@arca.com")!;
-    expect(mail.subject).toContain("aprovada");
+    expect(mail.subject).toBe("🎉 Parabéns! Sua loja foi aprovada");
+    expect(mail.html).toContain("Parabéns, sua loja agora é Guardiã!");
+    expect(mail.html).not.toContain("LTDA</b>");
+    expect(brandName({ name: "Guardiões da Palavra LTDA" })).toBe("Guardiões da Palavra");
+    expect(brandName({ name: "X Comércio Ltda - ME" })).toBe("X Comércio");
     expect(mail.text).toContain("Pix");
     expect(mail.text).not.toContain("Faturado");
 

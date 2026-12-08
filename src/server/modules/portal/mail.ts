@@ -8,6 +8,8 @@ export type BrandMail = {
   who: string;
   subtitle: string;
   first: string;
+  /** título grande no começo (ex.: aprovação) */
+  headline?: string;
   paragraphs: string[];
   rows?: [string, string][];
   cta?: { label: string; url: string; note?: string };
@@ -25,6 +27,7 @@ export function brandHtml(m: BrandMail) {
   <div style="font-size:13px;color:#cfd6ff;margin-top:2px">${esc(m.subtitle)}</div>
 </td></tr>
 <tr><td style="padding:26px 28px 8px">
+  ${m.headline ? `<p style="margin:0 0 6px;font-size:40px;line-height:1">🎉</p><h1 style="margin:0 0 16px;font-size:28px;line-height:1.15;font-weight:800;color:#13206b">${esc(m.headline)}</h1>` : ""}
   <p style="margin:0 0 12px;font-size:17px;font-weight:700">Olá, ${esc(m.first)}!</p>
   ${m.paragraphs.map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#3a4060">${esc(p)}</p>`).join("")}
   ${m.rows?.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f7fb;border-radius:12px">
@@ -43,7 +46,7 @@ ${m.cta ? `<tr><td align="center" style="padding:22px 28px 6px">
 }
 
 export function brandText(m: BrandMail) {
-  return [`Olá, ${m.first}!`, "", ...m.paragraphs.flatMap((p) => [p, ""]),
+  return [...(m.headline ? [`🎉 ${m.headline}`, ""] : []), `Olá, ${m.first}!`, "", ...m.paragraphs.flatMap((p) => [p, ""]),
     ...(m.rows ?? []).map(([k, v]) => `${k}: ${v}`), ...(m.rows?.length ? [""] : []),
     ...(m.cta ? [`${m.cta.label}: ${m.cta.url}`, ""] : []),
     `Qualquer dúvida, é só responder este e-mail${m.phone ? ` ou chamar no WhatsApp ${m.phone}` : ""}.`, m.footer ?? "Obrigado pela parceria!", m.who].join("\n");
