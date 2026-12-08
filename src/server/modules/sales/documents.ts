@@ -318,8 +318,9 @@ export async function publicDocument(token: string) {
     const [doc] = await tx.select().from(orderDocuments).where(eq(orderDocuments.token, token));
     if (!doc) return null;
     if (!doc.viewedAt) await tx.update(orderDocuments).set({ viewedAt: new Date() }).where(eq(orderDocuments.id, doc.id));
+    const [o] = await tx.select({ canceledAt: orders.canceledAt }).from(orders).where(eq(orders.id, doc.orderId));
     return { kind: doc.kind, data: doc.data as unknown as DocData, acceptedAt: doc.acceptedAt, acceptedName: doc.acceptedName, acceptedDoc: doc.acceptedDoc,
-      superseded: !!doc.supersededAt, createdAt: doc.createdAt };
+      superseded: !!doc.supersededAt, createdAt: doc.createdAt, canceledAt: o?.canceledAt ?? null };
   });
 }
 
@@ -334,6 +335,9 @@ export async function acceptDocument(token: string, input: z.input<typeof accept
   const orgId = await orgOf(token);
   if (!orgId) throw new DomainError("not_found", "Documento não encontrado.");
   return inScope({ orgId }, async (tx) => {
+    const [ord] = await tx.select({ canceledAt: orders.canceledAt }).from(orders).innerJoin(orderDocuments, eq(orderDocuments.orderId, orders.id))
+      .where(eq(orderDocuments.token, token));
+    if (ord?.canceledAt) throw new DomainError("invalid_state", "Este pedido foi cancelado.");
     const [doc] = await tx.update(orderDocuments).set({ acceptedAt: new Date(), acceptedName: d.name, acceptedDoc: d.doc || null,
       acceptedIp: meta.ip?.slice(0, 60) ?? null, acceptedUa: meta.userAgent?.slice(0, 300) ?? null })
       .where(and(eq(orderDocuments.token, token), isNull(orderDocuments.acceptedAt), isNull(orderDocuments.supersededAt))).returning();
@@ -344,3 +348,52 @@ export async function acceptDocument(token: string, input: z.input<typeof accept
   });
 }
 
+
+// ------------------------------------------------------------------ cancelamento
+
+/** já mandamos algum documento por e-mail a este cliente neste pedido? (a caixinha "avisar" vem marcada) */
+export async function hasSentDocument(actor: Actor, orderId: string) {
+  return runAs(actor, "sales.read", async (tx) => {
+    const [r] = await tx.select({ id: orderDocuments.id }).from(orderDocuments).where(and(eq(orderDocuments.orderId, orderId), sql`${orderDocuments.sentAt} is not null`)).limit(1);
+    return !!r;
+  });
+}
+
+/** E-mail ao cliente avisando o cancelamento (mesmo visual dos documentos). Falha não desfaz o cancelamento. */
+export async function notifyCanceled(actor: Actor, orderId: string, message?: string | null) {
+  try {
+    if (!mailConfigured()) return null;
+    const info = await runAs(actor, "sales.read", async (tx) => {
+      const [o] = await tx.select().from(orders).where(eq(orders.id, orderId));
+      const [c] = o?.customerId ? await tx.select({ email: customers.email, contact: customers.contactName }).from(customers).where(eq(customers.id, o.customerId)) : [];
+      return o ? { o, email: (c?.email ?? o.customerEmail) as string | null, contact: c?.contact ?? null, emitter: await emitterTx(tx) } : null;
+    });
+    if (!info?.email) return null;
+    const who = info.emitter.tradeName || info.emitter.name;
+    const n = formatOrderNumber(info.o.number);
+    const first = (info.contact || info.o.customerName).split(" ")[0];
+    const msg = message?.trim().slice(0, 500) || null;
+    const phone = info.emitter.phone?.replace(/\D/g, "");
+    const text = [`Olá, ${first}!`, "", `O pedido ${n} foi cancelado.`, msg ? `\n${msg}` : "", "",
+      "Os links enviados antes para este pedido deixaram de valer.", "", `Qualquer dúvida, é só responder este e-mail${phone ? ` ou chamar no WhatsApp ${info.emitter.phone}` : ""}.`, "", who].join("\n");
+    const html = `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#f4f2ec;font-family:Arial,Helvetica,sans-serif;color:#1c2033">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f2ec;padding:24px 12px"><tr><td align="center">
+<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden">
+<tr><td style="background:#13206b;padding:22px 28px"><div style="font-size:22px;font-weight:800;color:#ffc928">${esc(who)}</div>
+  <div style="font-size:13px;color:#cfd6ff;margin-top:2px">Pedido ${esc(n)} · cancelado</div></td></tr>
+<tr><td style="padding:26px 28px 8px">
+  <p style="margin:0 0 12px;font-size:17px;font-weight:700">Olá, ${esc(first)}!</p>
+  <p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#3a4060">O pedido <b>${esc(n)}</b> foi <b style="color:#c0392b">cancelado</b>.</p>
+  ${msg ? `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;background:#f6f7fb;border-radius:12px;padding:12px 14px">${esc(msg)}</p>` : ""}
+  <p style="margin:0 0 6px;font-size:13px;color:#5b6178">Os links enviados antes para este pedido deixaram de valer.</p>
+</td></tr>
+<tr><td style="padding:16px 28px 26px;font-size:13px;color:#5b6178;line-height:1.5">
+  Qualquer dúvida, é só responder este e-mail${phone ? ` ou chamar no <a href="https://wa.me/55${phone}" style="color:#13206b;font-weight:700">WhatsApp</a>` : ""}.<br><b style="color:#1c2033">${esc(who)}</b>
+</td></tr></table></td></tr></table></body></html>`;
+    await sendMail({ to: info.email, subject: `Pedido ${n} cancelado · ${who}`, text, html });
+    return info.email;
+  } catch (e) {
+    console.error("[aviso de cancelamento]", orderId, e);
+    return null;
+  }
+}

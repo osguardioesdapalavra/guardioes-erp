@@ -1,6 +1,6 @@
 "use server";
 
-import { autoSendDocument } from "@/server/modules/sales/documents";
+import { autoSendDocument, notifyCanceled } from "@/server/modules/sales/documents";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
@@ -108,9 +108,11 @@ export async function advanceOrderAction(_: FormState, f: FormData): Promise<For
 
 export async function cancelOrderAction(_: FormState, f: FormData): Promise<FormState> {
   try {
-    await cancelOrder(await actorOf(), str(f, "id"), str(f, "reason"));
+    const actor = await actorOf();
+    await cancelOrder(actor, str(f, "id"), str(f, "reason"));
+    const sent = f.get("notify") === "on" ? await notifyCanceled(actor, str(f, "id"), str(f, "customerMessage")) : null;
     revalidatePath(`/app/pedidos/${str(f, "id")}`);
-    return { ok: true, message: "Pedido cancelado e reservas liberadas.", at: Date.now() };
+    return { ok: true, message: `Pedido cancelado e reservas liberadas.${sent ? ` Cliente avisado em ${sent}.` : ""}`, at: Date.now() };
   } catch (e) { return toFormState(e); }
 }
 

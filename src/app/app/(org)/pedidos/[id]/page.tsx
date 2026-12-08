@@ -16,6 +16,7 @@ import {
 import { StatusBadge } from "@/app/ui/status-badge";
 import { ConsignmentPanel } from "./consignment-panel";
 import { DocumentsPanel } from "./documents-panel";
+import { hasSentDocument } from "@/server/modules/sales/documents";
 import { requireTenant } from "@/server/web/session";
 import { LabelDialog } from "../../envios/labels";
 
@@ -40,6 +41,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const next = nextStatuses(o.status, o.kind, o.modality);
   const draft = o.modality === "faturada" && o.status === "aberto";
   const bonusLines = d.lines.map((x) => x.line).filter((l) => l.bonus);
+  const docsSent = o.status !== "cancelado" && (o.modality === "faturada" || o.channel === "manual" || o.channel === "revenda" || o.channel === "ponto_venda")
+    ? await hasSentDocument(t, o.id) : false;
   const prazo = Number((o.priceDetail as { prazoDias?: number } | null)?.prazoDias ?? d.customer?.paymentDays ?? 28) || 28;
   // venda já entregue que não baixou estoque (antiga, planilha do ML): dá para cancelar o lançamento e lançar de novo
   const stockless = (o.status === "enviado" || o.status === "entregue") && !d.reservations.some((x) => x.r.status === "consumida");
@@ -169,7 +172,13 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               {stockless && <p className="muted small">Lançou errado? Cancele com o motivo e lance de novo. O estoque não muda (esta venda não baixou estoque).</p>}
               <ActionForm action={cancelOrderAction} confirm="Cancelar este pedido? As reservas de estoque serão liberadas.">
                 <input type="hidden" name="id" value={o.id} />
-                <Field name="reason" label="Motivo" required />
+                <Field name="reason" label="Motivo (interno)" required />
+                {(o.customerEmail || d.customer?.email) && (
+                  <>
+                    <label className="check"><input type="checkbox" name="notify" defaultChecked={docsSent} /> Avisar o cliente por e-mail</label>
+                    <Field name="customerMessage" label="Mensagem ao cliente (opcional)" placeholder="Ex.: Conforme combinado por telefone…" />
+                  </>
+                )}
                 {o.paidAt && <p className="muted small">Pedido pago: o estorno é feito no meio de pagamento.</p>}
                 <div><Submit className="btn btn-danger">Cancelar pedido</Submit></div>
               </ActionForm>

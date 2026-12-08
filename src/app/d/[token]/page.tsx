@@ -18,7 +18,8 @@ export default async function Page({ params }: { params: Promise<{ token: string
         <span className="doc-muted">{d.data.emitter.tradeName || d.data.emitter.name}</span>
         <PrintButton label="Baixar PDF / imprimir" />
       </div>
-      {d.superseded && <div className="alert warn no-print">Este documento foi substituído por uma versão mais nova. Peça o link atualizado.</div>}
+      {d.canceledAt && <div className="alert error"><b>Este pedido foi cancelado</b> em {new Date(d.canceledAt).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}. Este documento não vale mais.</div>}
+      {d.superseded && !d.canceledAt && <div className="alert warn no-print">Este documento foi substituído por uma versão mais nova. Peça o link atualizado.</div>}
       <OrderDocument d={d.data} />
       <section className="doc-sign">
         {when ? (
@@ -26,7 +27,7 @@ export default async function Page({ params }: { params: Promise<{ token: string
             <b>✓ De acordo</b> · {d.acceptedName}{d.acceptedDoc ? ` (${d.acceptedDoc})` : ""} · {when}
             <div className="doc-muted">Aceite eletrônico registrado com data, hora e IP.</div>
           </div>
-        ) : d.superseded ? null : (
+        ) : d.superseded || d.canceledAt ? null : (
           <AcceptForm token={token} kind={d.kind} />
         )}
         <div className="doc-sign-lines print-only">

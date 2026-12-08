@@ -6,9 +6,9 @@ import { createConsignment, settleConsignment } from "@/server/modules/consignme
 import { createCustomer } from "@/server/modules/customers/customers";
 import { moveStock } from "@/server/modules/inventory/inventory";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
-import { createOrder } from "@/server/modules/sales/orders";
+import { cancelOrder, createOrder } from "@/server/modules/sales/orders";
 import {
-  acceptDocument, autoSendDocument, documentDefaults, mailHtml, documentForStaff, generateDocument, orderDocumentsList, publicDocument, sendDocument,
+  acceptDocument, autoSendDocument, hasSentDocument, notifyCanceled, documentDefaults, mailHtml, documentForStaff, generateDocument, orderDocumentsList, publicDocument, sendDocument,
 } from "@/server/modules/sales/documents";
 import { mailOutbox } from "@/server/modules/identity/mailer";
 import { addDays, todayIn } from "@/server/lib/dates";
@@ -72,11 +72,19 @@ describe("documentos do pedido", () => {
     expect(list.docs.map((d) => d.id)).toEqual([g2.id]);
     expect((await publicDocument(g.token))!.superseded).toBe(true);
 
+    // cancelado: o link mostra o cancelamento e não aceita mais; aviso por e-mail sem provedor não quebra
+    const g3 = await generateDocument(actor, o.id, { kind: "pedido", terms: def });
+    expect(await hasSentDocument(actor, o.id)).toBe(false);
+    await cancelOrder(actor, o.id, "cliente desistiu");
+    expect(await notifyCanceled(actor, o.id, "Conforme combinado")).toBeNull();
+    expect((await publicDocument(g3.token))!.canceledAt).not.toBeNull();
+    await expect(acceptDocument(g3.token, { name: "Maria Compradora", agree: true }, {})).rejects.toMatchObject({ code: "invalid_state" });
+
     // outra organização não lê pelo painel; o link público só abre o próprio documento
     const x = await makeOrg("Outra");
     await expect(documentForStaff(x.actor, g2.id)).rejects.toMatchObject({ code: "not_found" });
     const audits = await adminSql()`select action from erp.audit_log where action like 'order.document.%' order by id`;
-    expect(audits.map((r) => r.action)).toEqual(["order.document.generate", "order.document.accept", "order.document.generate"]);
+    expect(audits.map((r) => r.action)).toEqual(["order.document.generate", "order.document.accept", "order.document.generate", "order.document.generate"]);
   });
 
   it("consignado: termo, romaneio do que ficou no cliente e romaneio de acerto", async () => {
