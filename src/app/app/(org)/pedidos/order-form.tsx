@@ -117,7 +117,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
     value: c.id, label: c.tradeName ? `${c.name} (${c.tradeName})` : c.name,
     hint: [c.doc ? (c.doc.length === 14 ? "CNPJ" : "CPF") + " " + c.doc : null, c.city && `${c.city}${c.uf ? `/${c.uf}` : ""}`, c.segment].filter(Boolean).join(" · "),
   })), [customers]);
-  const channelOptions = CHANNEL_GROUPS.flatMap((g) => g.channels.filter((c): c is OrderChannel => c !== "site_embaixador")
+  const channelOptions = CHANNEL_GROUPS.flatMap((g) => g.channels.filter((c): c is OrderChannel => c !== "site_embaixador" && (c !== "portal" || initial.channel === "portal"))
     .map((c) => ({ value: c, label: `${g.label} · ${CHANNEL_LABEL[c]}` })));
 
   return (

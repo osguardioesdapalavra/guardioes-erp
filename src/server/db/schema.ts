@@ -85,6 +85,8 @@ export const companies = erp.table("companies", {
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
   archivedAt: ts("archived_at"),
+  /** 0041: chave Pix para cobrança (pedido de venda e Portal do Lojista) */
+  pixKey: text("pix_key"),
 });
 
 export const units = erp.table("units", {
@@ -207,6 +209,10 @@ export const items = erp.table("items", {
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
   archivedAt: ts("archived_at"),
+  /** 0041: Portal do Lojista */
+  portalVisible: boolean("portal_visible").notNull().default(false),
+  portalBlurb: text("portal_blurb"),
+  suggestedRetail: numeric("suggested_retail", { precision: 14, scale: 2 }),
 });
 
 export const itemComponents = erp.table("item_components", {
@@ -265,7 +271,7 @@ Object.assign(tables, {
 // ---------------------------------------------------------------- pedidos (0005)
 export const orderStatus = erp.enum("order_status", ["aberto", "pago", "em_producao", "pronto", "enviado", "entregue", "cancelado"]);
 export const orderKind = erp.enum("order_kind", ["pre_venda", "pronta_entrega"]);
-export const orderChannel = erp.enum("order_channel", ["site", "mercado_livre", "amazon", "shopee", "tiktok", "ponto_venda", "revenda", "manual", "instagram", "whatsapp", "evento", "outro"]);
+export const orderChannel = erp.enum("order_channel", ["site", "mercado_livre", "amazon", "shopee", "tiktok", "ponto_venda", "revenda", "manual", "instagram", "whatsapp", "evento", "outro", "portal"]);
 export const orderModality = erp.enum("order_modality", ["venda", "faturada", "consignacao", "cortesia"]);
 
 export const orgCounters = erp.table("org_counters", {
@@ -1051,6 +1057,13 @@ export const customers = erp.table("customers", {
   suggestedPrice: numeric("suggested_price", { precision: 14, scale: 2 }),
   consignUnitId: uuid("consign_unit_id"),
   sellerId: uuid("seller_id"),
+  /** 0041: Portal do Lojista. Faturado e Consignado são crédito: só o Daniel libera. */
+  portalEnabled: boolean("portal_enabled").notNull().default(false),
+  creditApproved: boolean("credit_approved").notNull().default(false),
+  consignApproved: boolean("consign_approved").notNull().default(false),
+  minOrderPacks: integer("min_order_packs").notNull().default(30),
+  creditLimit: numeric("credit_limit", { precision: 14, scale: 2 }),
+  portalPdv: boolean("portal_pdv").notNull().default(false),
   notes: text("notes"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
@@ -1178,3 +1191,83 @@ export const orderDocuments = erp.table("order_documents", {
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 Object.assign(tables, { order_documents: orderDocuments });
+
+export const businessSegments = erp.table("business_segments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  name: text("name").notNull(),
+  icon: text("icon"),
+  sort: integer("sort").notNull().default(0),
+  active: boolean("active").notNull().default(true),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const resellerApplications = erp.table("reseller_applications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  cnpj: char("cnpj", { length: 14 }).notNull(),
+  legalName: text("legal_name").notNull(),
+  tradeName: text("trade_name"),
+  address: jsonb("address").$type<Record<string, string>>().notNull().default({}),
+  cnpjStatus: text("cnpj_status"),
+  segment: text("segment").notNull(),
+  stores: text("stores").$type<"1" | "2-5" | "6-20" | "20+">().notNull(),
+  cities: text("cities"),
+  contactName: text("contact_name").notNull(),
+  contactRole: text("contact_role"),
+  whatsapp: text("whatsapp").notNull(),
+  email: citext("email").notNull(),
+  ie: text("ie"),
+  ieStatus: text("ie_status").$type<"contribuinte" | "isento" | "nao_contribuinte">().notNull(),
+  wants: text("wants").array().notNull().default(sql`'{}'`),
+  volume: text("volume"),
+  heardFrom: text("heard_from"),
+  privacyAt: ts("privacy_at").notNull(),
+  marketingOptIn: boolean("marketing_opt_in").notNull().default(false),
+  status: text("status").$type<"novo" | "em_analise" | "aprovado" | "recusado">().notNull().default("novo"),
+  decidedBy: uuid("decided_by"),
+  decidedAt: ts("decided_at"),
+  decisionNote: text("decision_note"),
+  customerId: uuid("customer_id"),
+  ip: text("ip"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const portalUsers = erp.table("portal_users", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  customerId: uuid("customer_id").notNull(),
+  email: citext("email").notNull(),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash"),
+  status: text("status").$type<"ativo" | "bloqueado">().notNull().default("ativo"),
+  lastLoginAt: ts("last_login_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const portalSessions = erp.table("portal_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  portalUserId: uuid("portal_user_id").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  revokedAt: ts("revoked_at"),
+  ip: text("ip"),
+  userAgent: text("user_agent"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const portalTokens = erp.table("portal_tokens", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  portalUserId: uuid("portal_user_id").notNull(),
+  kind: text("kind").$type<"criar" | "redefinir">().notNull(),
+  tokenHash: text("token_hash").notNull(),
+  expiresAt: ts("expires_at").notNull(),
+  usedAt: ts("used_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+Object.assign(tables, { business_segments: businessSegments, reseller_applications: resellerApplications, portal_users: portalUsers,
+  portal_sessions: portalSessions, portal_tokens: portalTokens });

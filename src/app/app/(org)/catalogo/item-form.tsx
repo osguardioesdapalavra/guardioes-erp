@@ -9,6 +9,7 @@ type I = {
   sku?: string; name?: string; description?: string | null; kind?: string; unit?: string; category?: string | null;
   brand?: string | null; sellable?: boolean; price?: string | null; costRef?: string | null; minStock?: string | null;
   ncm?: string | null; gtin?: string | null; attributes?: Record<string, unknown>;
+  portalVisible?: boolean; portalBlurb?: string | null; suggestedRetail?: string | null;
 };
 
 const br = (v?: string | null) => (v ? v.replace(".", ",") : "");
@@ -44,6 +45,15 @@ export function ItemFields({ i = {} }: { i?: I }) {
         <Field name="gtin" label="Código de barras (EAN/GTIN)" inputMode="numeric" defaultValue={i.gtin ?? ""} />
       </div>
       <label className="check"><input type="checkbox" name="sellable" defaultChecked={!!i.sellable} /> <span>Vendável (aparece para pedidos e canais)</span></label>
+      <fieldset style={{ border: "1px solid var(--line)", borderRadius: 12, padding: "10px 14px", margin: "10px 0" }}>
+        <legend className="small" style={{ fontWeight: 800, padding: "0 6px" }}>Portal do Lojista</legend>
+        <input type="hidden" name="portalForm" value="1" />
+        <label className="check"><input type="checkbox" name="portalVisible" defaultChecked={!!i.portalVisible} /> <span>Mostrar no portal (lojas compram com o preço da tabela delas)</span></label>
+        <div className="grid grid-2" style={{ marginTop: 8 }}>
+          <Field name="portalBlurb" label="Texto curto no portal" maxLength={300} defaultValue={i.portalBlurb ?? ""} placeholder="Ex.: Caixa display com 15 pacotinhos." />
+          <Field name="suggestedRetail" label="Preço sugerido ao consumidor (R$)" inputMode="decimal" defaultValue={br(i.suggestedRetail)} help="Aparece para a loja calcular a margem." />
+        </div>
+      </fieldset>
       <div className="field">
         <label htmlFor="f-description">Descrição</label>
         <textarea id="f-description" name="description" rows={2} defaultValue={i.description ?? ""} />

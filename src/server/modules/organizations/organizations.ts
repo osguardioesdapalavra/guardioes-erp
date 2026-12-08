@@ -29,6 +29,9 @@ export const companySchema = z.object({
   stateReg: optText(30),
   city: optText(80),
   uf: ufSchema,
+  /** 0041: chave Pix para cobrança (Portal do Lojista e pedidos). Opcional: quem não manda não mexe. */
+  pixKey: z.string().trim().max(120).optional().transform((v) => (v === undefined ? undefined : v || null))
+    .refine((v) => v == null || v.length >= 3, "Chave Pix curta demais."),
 });
 export type CompanyInput = z.input<typeof companySchema>;
 

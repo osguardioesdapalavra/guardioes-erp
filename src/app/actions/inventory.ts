@@ -34,6 +34,7 @@ function itemFields(f: FormData): ItemInput {
     category: str(f, "category"), brand: str(f, "brand"), sellable: f.get("sellable") === "on",
     price: str(f, "price"), costRef: str(f, "costRef"), minStock: str(f, "minStock"),
     ncm: str(f, "ncm"), gtin: str(f, "gtin"), attributes: parseAttributes(str(f, "attributes")),
+    ...(f.has("portalForm") ? { portalVisible: f.get("portalVisible") === "on", portalBlurb: str(f, "portalBlurb"), suggestedRetail: str(f, "suggestedRetail") } : {}),
   };
 }
 

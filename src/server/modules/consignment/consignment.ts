@@ -120,7 +120,8 @@ export async function createConsignment(actor: Actor, input: z.input<typeof cons
     const [c] = await tx.select().from(customers).where(eq(customers.id, d.customerId)).for("update");
     if (!c) throw new DomainError("not_found", "Cliente não encontrado.");
     const [open] = await tx.select({ id: orders.id, number: orders.number }).from(orders)
-      .where(and(eq(orders.customerId, c.id), eq(orders.modality, "consignacao"), sql`${orders.status} not in ('entregue','cancelado')`)).limit(1);
+      .where(and(eq(orders.customerId, c.id), eq(orders.modality, "consignacao"), sql`${orders.status} not in ('entregue','cancelado')`,
+        sql`coalesce(${orders.priceDetail}->'portal'->>'status', '') <> 'aguardando'`)).limit(1);
     if (open) throw new DomainError("conflict", `${c.name} já tem um consignado aberto (P${String(open.number).padStart(5, "0")}). Use "Repor" nele.`);
     const today = todayIn(ctx.timezone);
     if (d.soldOn && d.soldOn > today) throw new DomainError("validation", "A data não pode ser no futuro.");

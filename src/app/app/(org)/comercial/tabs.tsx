@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 /** Central comercial: visão do mês, metas, vendedores, clientes e comissões. */
-export function ComTabs({ on, month }: { on: "visao" | "metas" | "vendedores" | "clientes" | "comissoes"; month?: string }) {
+export function ComTabs({ on, month }: { on: "visao" | "metas" | "vendedores" | "clientes" | "revendedores" | "comissoes"; month?: string }) {
   const q = month ? `?mes=${month}` : "";
   const tab = (key: typeof on, href: string, label: string) => (
     <Link href={href} className={on === key ? "on" : ""} aria-current={on === key ? "page" : undefined}>{label}</Link>
@@ -12,6 +12,7 @@ export function ComTabs({ on, month }: { on: "visao" | "metas" | "vendedores" | 
       {tab("metas", "/app/comercial/metas", "Metas")}
       {tab("vendedores", "/app/comercial/vendedores", "Vendedores")}
       {tab("clientes", "/app/clientes", "Clientes")}
+      {tab("revendedores", "/app/comercial/revendedores", "Revendedores")}
       {tab("comissoes", `/app/comercial/comissoes${q}`, "Comissões")}
     </nav>
   );

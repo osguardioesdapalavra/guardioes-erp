@@ -728,8 +728,8 @@ function orderWhere(f: OrderFilter, tz: string) {
   }
   if (f.kind) where.push(eq(orders.kind, f.kind));
   if (f.modality) where.push(eq(orders.modality, f.modality));
-  if (f.view === "varejo") where.push(inArray(orders.modality, ["venda", "cortesia"]), sql`${orders.channel} not in ('revenda','ponto_venda')`);
-  if (f.view === "atacado") where.push(sql`(${orders.modality} in ('faturada','consignacao') or ${orders.channel} in ('revenda','ponto_venda'))`);
+  if (f.view === "varejo") where.push(inArray(orders.modality, ["venda", "cortesia"]), sql`${orders.channel} not in ('revenda','ponto_venda','portal')`);
+  if (f.view === "atacado") where.push(sql`(${orders.modality} in ('faturada','consignacao') or ${orders.channel} in ('revenda','ponto_venda','portal'))`);
   if (f.channel === "site_embaixador") where.push(eq(orders.channel, "site"), sql`${orders.partnerId} is not null`);
   else if (f.channel === "site") where.push(eq(orders.channel, "site"), isNull(orders.partnerId));
   else if (f.channel) where.push(eq(orders.channel, f.channel));
@@ -872,5 +872,100 @@ export async function updateLot(actor: Actor, lotId: string, input: z.input<type
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "lot.updated", entityType: "presale_lot", entityId: lotId,
       data: { capacity: d.capacity, closed: !!closedAt }, ip: actor.ip });
     return updated;
+  });
+}
+
+// ---------------------------------------------------------------- Portal do Lojista
+
+export const portalOrderSchema = z.object({
+  modality: z.enum(["pix", "faturado", "consignado"]),
+  lines: z.array(z.object({ itemId: z.uuid(), qty: z.coerce.number().int().min(1).max(1000) })).min(1, "Escolha pelo menos um produto.").max(20),
+  notes: z.string().trim().max(500).nullish().transform((v) => v || null),
+  address: z.object({ cep: z.string().max(9).optional(), logradouro: z.string().max(120).optional(), numero: z.string().max(20).optional(),
+    complemento: z.string().max(80).optional(), bairro: z.string().max(80).optional(), cidade: z.string().max(80).optional(), uf: z.string().max(2).optional() }).nullish(),
+});
+
+/**
+ * Pedido feito pelo lojista no portal. Entra como "Aguardando confirmação" (status aberto, canal portal):
+ * não separa estoque nem conta na meta. Preço sempre pela tabela do cliente, calculado aqui.
+ * Pix = venda à vista; Faturado e Consignado só se o Daniel liberou no cliente.
+ */
+export async function createPortalOrderTx(tx: Tx, orgId: string, customerId: string, input: z.input<typeof portalOrderSchema>) {
+  const d = parseOrThrow(portalOrderSchema, input);
+  const [c] = await tx.select().from(customers).where(eq(customers.id, customerId));
+  if (!c || c.archivedAt || !c.portalEnabled) throw new DomainError("forbidden", "Acesso ao portal desativado. Fale com a gente.");
+  if (d.modality === "faturado" && !c.creditApproved) throw new DomainError("forbidden", "Faturado ainda não liberado para a sua loja: fale com a gente.");
+  if (d.modality === "consignado" && !c.consignApproved) throw new DomainError("forbidden", "Consignado ainda não liberado para a sua loja: fale com a gente.");
+  const its = await tx.select({ id: items.id, visible: items.portalVisible, kind: items.kind, cat: items.category }).from(items)
+    .where(inArray(items.id, d.lines.map((l) => l.itemId)));
+  for (const l of d.lines) {
+    const it = its.find((x) => x.id === l.itemId);
+    if (!it || !it.visible) throw new DomainError("validation", "Produto indisponível no portal.");
+    if (it.cat === "PDV" && !c.portalPdv) throw new DomainError("validation", "Itens de PDV não liberados para a sua loja.");
+  }
+  const packs = await packsOf(tx, d.lines.map((l) => l.itemId));
+  const totalPacks = d.lines.reduce((a, l) => a + (packs.get(l.itemId) ?? 0) * l.qty, 0);
+  if (totalPacks < c.minOrderPacks) throw new DomainError("validation", `Pedido mínimo: ${c.minOrderPacks} pacotinhos (você escolheu ${totalPacks}).`);
+  const [unit] = await tx.select({ id: units.id }).from(units).where(and(isNull(units.archivedAt), sql`${units.kind} <> 'consignacao'`)).orderBy(asc(units.createdAt)).limit(1);
+  if (!unit) throw new DomainError("invalid_state", "Sem unidade de expedição configurada.");
+  const modality = d.modality === "pix" ? "venda" : d.modality === "faturado" ? "faturada" : "consignacao";
+  let priced: { itemId: string; description: string; qty: number; unitPrice: string; total: string; bonus: boolean; refPrice: string | null }[];
+  let subtotal: Cents;
+  let tableInfo: Record<string, unknown> | null = null;
+  if (modality === "consignacao") {
+    const price = c.consignPrice ? parseMoney(c.consignPrice) : null;
+    if (price === null) throw new DomainError("invalid_state", "Preço do consignado não definido para a sua loja: fale com a gente.");
+    const names = await tx.select({ id: items.id, sku: items.sku, name: items.name }).from(items).where(inArray(items.id, d.lines.map((l) => l.itemId)));
+    priced = d.lines.map((l) => {
+      const p = names.find((n) => n.id === l.itemId)!;
+      const unitP = price * BigInt(packs.get(l.itemId) ?? 1);
+      return { itemId: l.itemId, description: `${p.sku} · ${p.name}`, qty: l.qty, unitPrice: toDecimalString(unitP), total: toDecimalString(unitP * BigInt(l.qty)), bonus: false, refPrice: null };
+    });
+    subtotal = priced.reduce((a, p) => a + parseMoney(p.total), 0n);
+  } else {
+    const table = await tableFor(tx, orgId, c.priceTableId, c.id);
+    const r = await priceLines(tx, d.lines.map((l) => ({ ...l, unitPrice: null, bonus: false })), { table });
+    priced = r.priced; subtotal = r.subtotal; tableInfo = r.tableInfo;
+  }
+  const number = await nextNumber(tx, orgId);
+  const addr = d.address && Object.values(d.address).some(Boolean) ? d.address
+    : { cep: c.cep ?? undefined, logradouro: c.street ?? undefined, numero: c.number ?? undefined, complemento: c.complement ?? undefined,
+        bairro: c.district ?? undefined, cidade: c.city ?? undefined, uf: c.uf ?? undefined };
+  const [order] = await tx.insert(orders).values({
+    orgId, number, kind: "pronta_entrega", channel: "portal", modality, status: "aberto", unitId: unit.id, customerId: c.id, sellerId: c.sellerId,
+    customerName: c.name, customerEmail: c.email, customerPhone: c.whatsapp ?? c.phone, customerDoc: c.doc, shippingAddress: addr,
+    subtotal: toDecimalString(subtotal), discount: "0.00", shipping: "0.00", total: toDecimalString(subtotal), notes: d.notes,
+    priceDetail: { origem: "portal", modalidade: modality, pagamento: d.modality, ...(tableInfo ? { tabelaPreco: tableInfo } : {}),
+      ...(modality === "faturada" ? { prazoDias: c.paymentDays || 28 } : {}),
+      ...(modality === "consignacao" ? { precoPacotinho: c.consignPrice, precoSugerido: c.suggestedPrice, prazoDias: c.paymentDays, acerto: c.settleRule } : {}),
+      portal: { status: "aguardando", pacotinhos: totalPacks } },
+  }).returning();
+  await tx.insert(orderItems).values(priced.map((p) => ({ ...p, orgId, orderId: order.id })));
+  await tx.insert(orderEvents).values({ orgId, orderId: order.id, fromStatus: null, toStatus: "aberto", note: "Pedido recebido pelo Portal do Lojista.", actorUserId: null });
+  await audit(tx, { orgId, actorUserId: null, action: "order.portal_created", entityType: "order", entityId: order.id,
+    data: { number, modality, total: toDecimalString(subtotal), packs: totalPacks } });
+  return order;
+}
+
+/** Daniel confirma o pedido do portal. Faturado: vira pedido confirmado; Pix: aguarda o pagamento; Consignado: vira remessa. */
+export async function confirmPortalOrder(actor: Actor, orderId: string, opts: { fromUnitId?: string | null } = {}) {
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const o = await lockOrder(tx, orderId);
+    const pd = (o.priceDetail ?? {}) as { portal?: { status?: string } } & Record<string, unknown>;
+    if (o.channel !== "portal" || o.status !== "aberto" || pd.portal?.status !== "aguardando") throw new DomainError("invalid_state", "Este pedido não está aguardando confirmação.");
+    const portal = { ...(pd.portal ?? {}), status: "confirmado", confirmadoEm: new Date().toISOString() };
+    if (o.modality === "faturada") {
+      const [r] = await tx.update(orders).set({ status: "pago", priceDetail: { ...pd, portal } }).where(eq(orders.id, o.id)).returning();
+      await logEvent(tx, ctx, o.id, "aberto", "pago", "Pedido confirmado. Fature quando emitir a nota.");
+      await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.portal_confirmed", entityType: "order", entityId: o.id, data: {}, ip: actor.ip });
+      return { order: r, consignmentId: null as string | null };
+    }
+    if (o.modality === "venda") {
+      const [r] = await tx.update(orders).set({ priceDetail: { ...pd, portal } }).where(eq(orders.id, o.id)).returning();
+      await logEvent(tx, ctx, o.id, "aberto", "aberto", "Pedido confirmado. Aguardando o Pix.");
+      await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.portal_confirmed", entityType: "order", entityId: o.id, data: {}, ip: actor.ip });
+      return { order: r, consignmentId: null as string | null };
+    }
+    throw new DomainError("validation", "Consignado: use \"Criar remessa\".");
   });
 }

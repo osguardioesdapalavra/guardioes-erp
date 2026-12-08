@@ -177,7 +177,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                 <td>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{lotName && <div className="muted small">{lotName}</div>}</td>
                 <td>{itemsCount}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
-                <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} /></td>
+                <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} priceDetail={o.priceDetail} /></td>
                 <td>{fmt.format(o.createdAt)}{o.paidAt && <div className="muted small">pago {fmt.format(o.paidAt)}</div>}</td>
               </tr>
             ))}</tbody>

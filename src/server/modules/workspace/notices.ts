@@ -23,7 +23,15 @@ async function compute(tx: Tx, ctx: TenantCtx): Promise<Notice[]> {
   if (can(ctx, "sales.read")) {
     const waiting = await q<{ id: string; number: number; customer_name: string; days: number }>(tx, sql`
       select id, number, customer_name, (current_date - (created_at at time zone ${tz})::date)::int as days
-        from erp.orders where status = 'aberto' and modality = 'venda' and created_at < now() - interval '2 days' order by created_at limit 20`);
+        from erp.orders where status = 'aberto' and modality = 'venda' and created_at < now() - interval '2 days'
+         and (price_detail->'portal'->>'status') is distinct from 'aguardando' order by created_at limit 20`);
+    // Portal do Lojista: pedidos esperando confirmação
+    const portal = await q<{ id: string; number: number; customer_name: string; total: string }>(tx, sql`
+      select id, number, customer_name, total::text from erp.orders
+       where channel = 'portal' and status = 'aberto' and price_detail->'portal'->>'status' = 'aguardando' order by created_at limit 20`);
+    for (const o of portal) out.push({ key: `portal:${o.id}`, urgent: true, area: "Portal do Lojista", day: today,
+      title: `Pedido do portal P${String(o.number).padStart(5, "0")} para confirmar`, text: `${o.customer_name} · ${formatBRL(parseMoney(o.total))}`,
+      href: `/app/pedidos/${o.id}`, cta: "Confirmar" });
     for (const o of waiting) out.push({ key: `aguardando:${o.id}`, urgent: o.days >= 5, area: "Pedidos", day: today,
       title: `P${String(o.number).padStart(5, "0")} aguardando pagamento há ${o.days} dias`, text: `${o.customer_name}: cobrar ou cancelar.`,
       href: `/app/pedidos/${o.id}`, cta: "Abrir" });
@@ -44,6 +52,11 @@ async function compute(tx: Tx, ctx: TenantCtx): Promise<Notice[]> {
       if (next && next < today) out.push({ key: `acerto:${c.id}:${next}`, urgent: true, area: "Consignado", day: next,
         title: `Acerto atrasado: ${c.customer_name}`, text: `Era para ${br(next)}. Visite, conte o que sobrou e registre o acerto.`, href: `/app/pedidos/${c.id}`, cta: "Acertar" });
     }
+  }
+  if (can(ctx, "crm.read")) {
+    const [r] = await q<{ n: number }>(tx, sql`select count(*)::int as n from erp.reseller_applications where status in ('novo', 'em_analise')`);
+    if (r.n) out.push({ key: `revendedores:${r.n}`, urgent: false, area: "Portal do Lojista", day: today,
+      title: `${r.n} loja(s) querendo revender`, text: "Cadastro feito pelo site: aprove ou recuse.", href: "/app/comercial/revendedores", cta: "Analisar" });
   }
   if (can(ctx, "finance.read")) {
     const [f] = await q<{ rec_n: number; rec: string; pay_n: number; pay: string; today_n: number; today_v: string }>(tx, sql`

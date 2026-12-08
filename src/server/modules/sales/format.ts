@@ -4,7 +4,7 @@ export const ORDER_STATUSES = ["aberto", "pago", "em_producao", "pronto", "envia
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 export const ORDER_KINDS = ["pre_venda", "pronta_entrega"] as const;
 export type OrderKind = (typeof ORDER_KINDS)[number];
-export const ORDER_CHANNELS = ["site", "mercado_livre", "amazon", "shopee", "tiktok", "ponto_venda", "revenda", "manual", "instagram", "whatsapp", "evento", "outro"] as const;
+export const ORDER_CHANNELS = ["site", "mercado_livre", "amazon", "shopee", "tiktok", "ponto_venda", "revenda", "manual", "instagram", "whatsapp", "evento", "outro", "portal"] as const;
 export type OrderChannel = (typeof ORDER_CHANNELS)[number];
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {
@@ -15,7 +15,7 @@ export const KIND_LABEL: Record<OrderKind, string> = { pre_venda: "Pré-venda", 
 export const CHANNEL_LABEL: Record<OrderChannel, string> = {
   site: "Site", mercado_livre: "Mercado Livre", amazon: "Amazon", shopee: "Shopee", tiktok: "TikTok Shop",
   ponto_venda: "Consignado (ponto de venda)", revenda: "Revenda (lojista)", manual: "Venda direta",
-  instagram: "Instagram", whatsapp: "WhatsApp", evento: "Eventos e feiras", outro: "Outro",
+  instagram: "Instagram", whatsapp: "WhatsApp", evento: "Eventos e feiras", outro: "Outro", portal: "Portal do Lojista",
 };
 
 /**
@@ -26,7 +26,7 @@ export const CHANNEL_LABEL: Record<OrderChannel, string> = {
 export const CHANNEL_GROUPS = [
   { label: "Vendas digitais", channels: ["site", "site_embaixador", "mercado_livre", "amazon", "shopee", "tiktok"] },
   { label: "Venda direta", channels: ["manual", "whatsapp", "instagram", "evento"] },
-  { label: "Atacado e PDV", channels: ["revenda", "ponto_venda"] },
+  { label: "Atacado e PDV", channels: ["revenda", "portal", "ponto_venda"] },
   { label: "Outros", channels: ["outro"] },
 ] as const;
 export type ChannelFilter = OrderChannel | "site_embaixador";

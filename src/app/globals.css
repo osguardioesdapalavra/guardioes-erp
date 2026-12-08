@@ -538,6 +538,7 @@ form.inline { display: inline; }
 dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 8px 0 0; font-size: 14px; }
 dl.kv dt { color: var(--text-2); font-weight: 700; }
 dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+dl.kv > div { display: contents; }
 @media (max-width: 560px) { dl.kv { grid-template-columns: 1fr; } dl.kv dd { margin-bottom: 6px; } }
 /* etiqueta: escolha do serviço */
 .quote { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm);

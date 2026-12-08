@@ -46,7 +46,7 @@ const addr = (a: { street?: string | null; number?: string | null; complement?: 
   [[a.street, a.number].filter(Boolean).join(", "), a.complement, a.district, [a.city, a.uf].filter(Boolean).join("/"), a.cep ? `CEP ${a.cep}` : null]
     .filter(Boolean).join(" · ") || null;
 
-async function emitterTx(tx: Tx): Promise<Party> {
+export async function emitterTx(tx: Tx): Promise<Party> {
   const [c] = await tx.select().from(companies).where(isNull(companies.archivedAt)).orderBy(asc(companies.createdAt)).limit(1);
   const [s] = await tx.select({ sender: shippingSettings.sender }).from(shippingSettings).limit(1);
   const se = (s?.sender ?? {}) as { name?: string; phone?: string; email?: string; stateRegister?: string; cep?: string; logradouro?: string; numero?: string;
@@ -176,7 +176,7 @@ function mailText(data: DocData, url: string) {
     `Qualquer dúvida, é só responder este e-mail${data.emitter.phone ? ` ou chamar no WhatsApp ${data.emitter.phone}` : ""}.\n\nObrigado pela parceria!\n${who}`;
 }
 
-const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+export const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const brlTxt = (v?: string | null) => (v ? `R$ ${Number(v).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "");
 
 /** e-mail com a cara da marca: faixa azul, resumo, botão amarelo, rodapé com contato (tabelas e estilo inline: funciona no Gmail/Outlook) */

@@ -21,6 +21,7 @@ function companyFields(f: FormData) {
     legalName: str(f, "legalName"), tradeName: str(f, "tradeName"), cnpj: str(f, "cnpj"),
     taxRegime: (str(f, "taxRegime") || "nao_definido") as "nao_definido",
     stateReg: str(f, "stateReg"), city: str(f, "city"), uf: str(f, "uf"),
+    ...(f.has("pixKey") ? { pixKey: str(f, "pixKey") } : {}),
   };
 }
 

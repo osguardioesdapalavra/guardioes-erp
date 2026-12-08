@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { advanceOrderAction, cancelOrderAction, confirmDraftAction, payOrderAction } from "@/app/actions/sales";
+import { confirmPortalOrderAction, refusePortalOrderAction } from "@/app/actions/portal";
 import { InvoiceForm } from "./invoice-form";
 import { todayIn } from "@/server/lib/dates";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
@@ -39,9 +40,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const o = d.order;
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: t.timezone });
   const next = nextStatuses(o.status, o.kind, o.modality);
-  const draft = o.modality === "faturada" && o.status === "aberto";
+  const portalPending = o.channel === "portal" && o.status === "aberto" && (o.priceDetail as { portal?: { status?: string } } | null)?.portal?.status === "aguardando";
+  const draft = o.modality === "faturada" && o.status === "aberto" && !portalPending;
   const bonusLines = d.lines.map((x) => x.line).filter((l) => l.bonus);
-  const docsSent = o.status !== "cancelado" && (o.modality === "faturada" || o.channel === "manual" || o.channel === "revenda" || o.channel === "ponto_venda")
+  const docsSent = o.status !== "cancelado" && (o.modality === "faturada" || o.channel === "manual" || o.channel === "revenda" || o.channel === "ponto_venda" || o.channel === "portal")
     ? await hasSentDocument(t, o.id) : false;
   const prazo = Number((o.priceDetail as { prazoDias?: number } | null)?.prazoDias ?? d.customer?.paymentDays ?? 28) || 28;
   // venda já entregue que não baixou estoque (antiga, planilha do ML): dá para cancelar o lançamento e lançar de novo
@@ -64,12 +66,38 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <div className="crumbs"><Link href="/app/pedidos">Pedidos</Link> / {formatOrderNumber(o.number)}</div>
       <div className="page-head">
         <div>
-          <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} /></h1>
+          <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} priceDetail={o.priceDetail} /></h1>
           <p>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{d.lot && <> · {d.lot.name}</>} · {channelLabel(o)}
             {d.parent && <> · acerto do <Link href={`/app/pedidos/${d.parent.id}`}>consignado {formatOrderNumber(d.parent.number)}</Link></>}{o.externalRef && <> · {o.externalRef}</>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
         </div>
-        {o.status === "aberto" && can(t, "sales.manage") && <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link>}
+        {o.status === "aberto" && !portalPending && can(t, "sales.manage") && <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link>}
       </div>
+
+      {portalPending && can(t, "sales.manage") && (
+        <section className="card" style={{ marginBottom: 16, borderLeft: "4px solid var(--yellow)" }}>
+          <div className="card-head"><h2>Pedido do Portal do Lojista</h2></div>
+          <p className="muted small">A loja fez este pedido pelo portal ({o.modality === "venda" ? "Pix" : o.modality === "faturada" ? "Faturado" : "Consignado"}). Ainda não separa estoque nem conta na meta.
+            {o.modality === "venda" && " Confirmando, a loja recebe a chave Pix e o valor por e-mail. Quando o Pix cair, registre o pagamento."}
+            {o.modality === "faturada" && " Confirmando, vira pedido confirmado e o pedido de venda vai por e-mail. Fature quando emitir a nota."}
+            {o.modality === "consignacao" && ` Confirmando, vira remessa de consignado saindo de ${d.unit?.name ?? "a unidade do pedido"} (ou reposição, se a loja já tem consignado aberto).`}</p>
+          <div className="grid grid-2">
+            <ActionForm action={confirmPortalOrderAction}>
+              <input type="hidden" name="id" value={o.id} />
+              <input type="hidden" name="fromUnitId" value={o.unitId} />
+              <div><Submit pendingText="Confirmando…">Confirmar pedido</Submit></div>
+            </ActionForm>
+            <details>
+              <summary className="btn btn-ghost">Recusar</summary>
+              <ActionForm action={refusePortalOrderAction} confirm="Recusar e cancelar este pedido?">
+                <input type="hidden" name="id" value={o.id} />
+                <Field name="reason" label="Motivo (interno)" placeholder="Ex.: sem estoque deste modelo" />
+                <Field name="message" label="Mensagem para a loja" placeholder="Ex.: Esse modelo esgotou; volta em 15 dias." />
+                <div><Submit className="btn btn-ghost" pendingText="Recusando…">Recusar e avisar a loja</Submit></div>
+              </ActionForm>
+            </details>
+          </div>
+        </section>
+      )}
 
       <div className="grid grid-2">
         <section className="card">
@@ -108,11 +136,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </section>
       </div>
 
-      {o.modality === "consignacao" && <ConsignmentPanel orderId={o.id} />}
-      {o.modality !== "cortesia" && o.status !== "cancelado" && (o.modality !== "venda" || o.channel === "manual" || o.channel === "revenda" || o.channel === "ponto_venda") &&
+      {o.modality === "consignacao" && !portalPending && o.channel !== "portal" && <ConsignmentPanel orderId={o.id} />}
+      {!portalPending && o.modality !== "cortesia" && o.status !== "cancelado" && (o.modality !== "venda" || o.channel === "manual" || o.channel === "revenda" || o.channel === "ponto_venda" || o.channel === "portal") &&
         <DocumentsPanel orderId={o.id} modality={o.modality} email={d.customer?.email ?? o.customerEmail} phone={d.customer?.whatsapp ?? d.customer?.phone ?? o.customerPhone} />}
 
-      {(next.length > 0 || stockless || (o.modality === "faturada" && !o.paidAt && o.status !== "cancelado")) && o.modality !== "consignacao" && (
+      {!portalPending && (next.length > 0 || stockless || (o.modality === "faturada" && !o.paidAt && o.status !== "cancelado")) && o.modality !== "consignacao" && (
         <div className="grid grid-3" style={{ marginTop: 16 }}>
           {draft && can(t, "sales.manage") && (
             <section className="card">

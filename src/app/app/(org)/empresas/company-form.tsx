@@ -10,7 +10,7 @@ export const REGIMES = [
 ];
 
 type C = { legalName?: string; tradeName?: string | null; cnpj?: string | null; taxRegime?: string;
-  stateReg?: string | null; city?: string | null; uf?: string | null };
+  stateReg?: string | null; city?: string | null; uf?: string | null; pixKey?: string | null };
 
 export function CompanyFields({ c = {} }: { c?: C }) {
   return (
@@ -31,6 +31,8 @@ export function CompanyFields({ c = {} }: { c?: C }) {
         <SelectField name="uf" label="UF" defaultValue={c.uf ?? ""}
           options={[{ value: "", label: "—" }, ...UFS.map((u) => ({ value: u, label: u }))]} />
       </div>
+      <Field name="pixKey" label="Chave Pix para receber" defaultValue={c.pixKey ?? ""} placeholder="CNPJ, e-mail, telefone ou chave aleatória"
+        help="Vai no e-mail do lojista que escolhe Pix no Portal do Lojista." />
     </>
   );
 }

@@ -10,12 +10,13 @@ import { customerSegments, getCustomer } from "@/server/modules/customers/custom
 import { channelLabel, formatOrderNumber, MODALITY_LABEL, } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 import { CustomerForm } from "../customer-form";
+import { PortalCard } from "./portal-card";
 import { listSellers } from "@/server/modules/commercial/commercial";
 
 export const metadata = { title: "Cliente" };
 const dec = (v: string | null) => (v ? v.replace(".", ",") : "");
 
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ aprovado?: string }> }) {
   const t = await requireTenant();
   if (!can(t, "sales.read")) return <NoAccess />;
   const { id } = await params;
@@ -48,6 +49,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <div className="stat"><div className="label">Em consignação</div><div className="value">{d.inConsignment}</div><div className="hint">pacotinhos com o cliente</div></div>
       </div>
 
+      {can(t, "crm.read") && (c.person === "pj" || c.portalEnabled) && <PortalCard actor={t} c={c} manage={can(t, "crm.manage")} approved={(await searchParams).aprovado === "1"} />}
+
       <section className="card">
         <div className="card-head"><h2>Pedidos</h2><Link className="small" href={`/app/pedidos?cliente=${c.id}`}>ver na lista de pedidos</Link></div>
         {d.orders.length === 0 ? <p className="muted">Nenhum pedido ainda.</p> : (
@@ -58,7 +61,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 <td><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link></td>
                 <td>{MODALITY_LABEL[o.modality]}</td><td>{channelLabel(o)}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
-                <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} /></td>
+                <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} priceDetail={o.priceDetail} /></td>
                 <td>{fmt.format(o.createdAt)}</td>
               </tr>
             ))}</tbody>

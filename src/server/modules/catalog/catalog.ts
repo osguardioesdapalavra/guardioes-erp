@@ -49,6 +49,16 @@ export const itemSchema = z.object({
     .refine((v) => v === null || /^\d{8}$/.test(v), "NCM tem 8 dígitos (confirme com o contador)."),
   gtin: z.string().trim().nullish().transform((v) => (v ? v : null))
     .refine((v) => v === null || /^\d{8,14}$/.test(v), "Código de barras inválido."),
+  // Portal do Lojista (0041). Opcionais: quem não manda (importações, testes) não mexe no que está salvo.
+  portalVisible: z.boolean().optional(),
+  portalBlurb: z.string().max(300, "Texto do portal: até 300 caracteres.").optional().transform((v) => (v === undefined ? undefined : v.trim() || null)),
+  suggestedRetail: z.string().optional().transform((v, c) => {
+    if (v === undefined) return undefined;
+    if (!v.trim()) return null;
+    const n = Number(v.trim().replace(/\./g, "").replace(",", "."));
+    if (!Number.isFinite(n) || n < 0) { c.addIssue({ code: "custom", message: "Preço sugerido inválido." }); return z.NEVER; }
+    return n.toFixed(2);
+  }),
 });
 export type ItemInput = z.input<typeof itemSchema>;
 
