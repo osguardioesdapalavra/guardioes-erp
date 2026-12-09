@@ -6,8 +6,8 @@ import { customerSegments, listCustomers, priceTableNames } from "@/server/modul
 import { CHANNEL_LABEL, type OrderChannel } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 import { ComTabs } from "../comercial/tabs";
-import { Cadastros } from "./cadastros";
-import { listApplications } from "@/server/modules/portal/portal";
+import { LojistasTable } from "./cadastros";
+import { allApplications } from "@/server/modules/portal/portal";
 
 export const metadata = { title: "Clientes" };
 const MOD = { venda: "Venda", faturada: "Faturada", consignacao: "Consignação" } as const;
@@ -17,30 +17,30 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
   if (!can(t, "sales.read")) return <NoAccess />;
   const sp = await searchParams;
   const q = sp.q?.trim() || undefined;
-  const cadastros = sp.tipo === "cadastros";
+  if (sp.tipo === "cadastros") sp.tipo = "lojistas";   // link antigo: tudo em Lojistas
+  const lojistas = sp.tipo === "lojistas";
   const [rows, segments, tables, apps] = await Promise.all([
     listCustomers(t, { q, segment: sp.segmento || undefined, modality: sp.modalidade || undefined, sellerId: sp.vendedor || undefined,
       reseller: sp.tipo === "lojistas" ? true : sp.tipo === "consumidores" ? false : undefined }), customerSegments(t), priceTableNames(t),
-    can(t, "crm.read") ? listApplications(t, null) : Promise.resolve({ rows: [], pending: 0 })]);
-  const tipoTab = (key: string | null, label: string) => {
+    can(t, "crm.read") ? allApplications(t) : Promise.resolve([] as Awaited<ReturnType<typeof allApplications>>)]);
+  const pendingApps = apps.filter((a) => a.status === "novo" || a.status === "em_analise").length;
+  const tipoTab = (key: string | null, label: string, dot = 0) => {
     const u = new URLSearchParams(Object.entries({ q, segmento: sp.segmento, modalidade: sp.modalidade, vendedor: sp.vendedor, tipo: key ?? undefined })
       .filter(([, v]) => v) as [string, string][]).toString();
-    return <Link href={`/app/clientes${u ? `?${u}` : ""}`} className={(sp.tipo ?? null) === key ? "on" : ""}>{label}</Link>;
+    return <Link href={`/app/clientes${u ? `?${u}` : ""}`} className={(sp.tipo ?? null) === key ? "on" : ""}>{label}{dot ? <span className="nav-dot" style={{ marginLeft: 6 }} title="cadastros esperando aprovação">{dot}</span> : null}</Link>;
   };
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: t.timezone });
   const doc = (d: string | null) => !d ? null : d.length === 14 ? d.replace(/^(\w{2})(\w{3})(\w{3})(\w{4})(\w{2})$/, "$1.$2.$3/$4-$5") : d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
   return (
     <>
       <div className="page-head">
-        <div><h1>Clientes</h1><p>Um cadastro só para todos: <b>Lojistas</b> (revendedores) e <b>Consumidores finais</b> (site, Mercado Livre, marketplaces, redes sociais: entram sozinhos). Lojas que se cadastram pelo site chegam em <b>Cadastros do site</b>.</p></div>
+        <div><h1>Clientes</h1><p>Um cadastro só para todos: <b>Lojistas</b> (revendedores) e <b>Consumidores finais</b> (site, Mercado Livre, marketplaces, redes sociais: entram sozinhos). Em Lojistas aparecem também as lojas que se cadastraram pelo site e esperam aprovação.</p></div>
         {can(t, "sales.manage") && <Link className="btn btn-accent" href="/app/clientes/novo">Novo cliente</Link>}
       </div>
       <ComTabs on="clientes" />
       <nav className="tabs tabs-sub" aria-label="Tipo de cliente" style={{ marginBottom: 12 }}>
-        {tipoTab(null, "Todos")}{tipoTab("lojistas", "Lojistas")}{tipoTab("consumidores", "Consumidores finais")}
-        {can(t, "crm.read") && <Link href="/app/clientes?tipo=cadastros" className={cadastros ? "on" : ""}>Cadastros do site{apps.pending ? <span className="nav-dot" style={{ marginLeft: 6 }}>{apps.pending}</span> : null}</Link>}
+        {tipoTab(null, "Todos")}{tipoTab("lojistas", "Lojistas", pendingApps)}{tipoTab("consumidores", "Consumidores finais")}
       </nav>
-      {cadastros ? <Cadastros actor={t} situacao={sp.situacao} /> : (
       <section className="card">
         <form className="row filters" action="/app/clientes" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 10, marginBottom: 10 }}>
           <div className="field" style={{ margin: 0 }}><label htmlFor="q">Buscar</label>
@@ -54,7 +54,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
           {sp.vendedor && <input type="hidden" name="vendedor" value={sp.vendedor} />}
           {(q || sp.segmento || sp.modalidade || sp.vendedor) && <Link className="btn btn-ghost btn-sm" href="/app/clientes">Limpar</Link>}
         </form>
-        {rows.length === 0 ? <div className="empty"><h3>Nenhum cliente {q ? "com essa busca" : "ainda"}</h3></div> : (
+        {lojistas ? <LojistasTable rows={rows} apps={apps} q={q} tz={t.timezone} /> : rows.length === 0 ? <div className="empty"><h3>Nenhum cliente {q ? "com essa busca" : "ainda"}</h3></div> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Cliente</th><th>Segmento</th><th>Cidade</th><th>Compra</th><th>Pedidos</th><th>Total comprado</th><th>Último pedido</th></tr></thead>
             <tbody>{rows.map(({ c, orders, spent, lastAt }) => (
@@ -73,7 +73,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
           </table></div>
         )}
       </section>
-      )}
     </>
   );
 }

@@ -211,6 +211,11 @@ export async function submitApplication(orgId: string, input: unknown, meta: Req
 
 // ---------------------------------------------------------------- ERP: revendedores
 
+/** Todos os cadastros feitos pelo site (para juntar com os lojistas numa lista só). */
+export async function allApplications(actor: Actor) {
+  return runAs(actor, "crm.read", (tx) => tx.select().from(resellerApplications).orderBy(desc(resellerApplications.createdAt)).limit(500));
+}
+
 export async function listApplications(actor: Actor, status?: string | null) {
   return runAs(actor, "crm.read", async (tx) => {
     const where = status && ["novo", "em_analise", "aprovado", "recusado"].includes(status)

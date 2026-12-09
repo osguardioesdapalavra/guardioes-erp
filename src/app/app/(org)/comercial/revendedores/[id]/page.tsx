@@ -41,7 +41,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   return (
     <>
       <div className="page-head">
-        <div><p className="muted small"><Link href="/app/clientes?tipo=cadastros">← Cadastros do site</Link></p>
+        <div><p className="muted small"><Link href="/app/clientes?tipo=lojistas">← Lojistas</Link></p>
           <h1>{a.tradeName || a.legalName} <span className={`badge ${STATUS[a.status][1]}`}>{STATUS[a.status][0]}</span></h1>
           <p>Cadastro feito pelo Portal do Lojista.</p></div>
       </div>

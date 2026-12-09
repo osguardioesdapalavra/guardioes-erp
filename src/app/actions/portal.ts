@@ -30,7 +30,7 @@ export async function rejectApplicationAction(_: FormState, f: FormData): Promis
     await rejectApplication(await actorOf(), str(f, "id"), { note: str(f, "note"), notify: on(f, "notify"), message: str(f, "message") });
     revalidatePath("/app/clientes"); revalidatePath("/app");
   } catch (e) { return toFormState(e); }
-  redirect("/app/clientes?tipo=cadastros");
+  redirect("/app/clientes?tipo=lojistas");
 }
 
 export async function reviewApplicationAction(_: FormState, f: FormData): Promise<FormState> {
