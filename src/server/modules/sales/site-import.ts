@@ -9,6 +9,7 @@
  *   - estorno no site (refunded/charged_back/cancelled) cancela o pedido no ERP se ele ainda não foi separado.
  * O site é a fonte da verdade até 30/11: o pedido entra pago mesmo acima da capacidade do lote no ERP.
  */
+import { importCheckouts, type RecoveryImport } from "./recovery";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { items, orderItems, orders, presaleLots, siteSync, units } from "@/server/db/schema";
 import { isValidCpf } from "@/server/lib/documentos";
@@ -51,6 +52,8 @@ export type ImportResult = {
   lotsCreated: string[]; paidOnSite: number;
   /** influenciadores, cupons e comissões (fase 2 dos parceiros) */
   partners?: { partners: number; coupons: number; contents: number; legacyPayments: number }; commissions?: number;
+  /** Recuperar vendas (pedidos não pagos, lista separada) */
+  recovery?: RecoveryImport;
 };
 
 const reais = (v: unknown): Cents => parseMoney(Number(v ?? 0).toFixed(2));
@@ -224,11 +227,18 @@ export async function syncFromSite(actor: Actor, fetcher?: typeof fetch): Promis
         body: JSON.stringify({ acao: "buscar-cpfs" }), cache: "no-store", signal: AbortSignal.timeout(25_000) });
     } catch { /* site antigo ou fora do ar: segue sem */ }
   }
+  let payload: SitePayload | null = null;
   try {
-    result = await importSiteOrders(actor, await fetchSiteOrders(fetcher));
+    payload = await fetchSiteOrders(fetcher);
+    result = await importSiteOrders(actor, payload);
   } catch (e) {
     result = { at: new Date().toISOString(), created: [], canceled: [], skipped: 0, lotsCreated: [], paidOnSite: 0,
       problems: [e instanceof Error ? e.message : "erro"] };
+  }
+  // Recuperar vendas: lista separada dos não pagos (não toca em pedidos). Se falhar, a importação acima continua valendo.
+  if (payload) {
+    try { result.recovery = await importCheckouts(actor, payload); }
+    catch (e) { result.problems.push(`Recuperar vendas: ${e instanceof Error ? e.message : "erro"}`); }
   }
   result.problems.push(...partnerProblems);
   if (partnerInfo) {

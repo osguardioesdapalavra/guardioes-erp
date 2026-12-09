@@ -6,6 +6,7 @@ import { actionsFor, menuFor } from "@/server/modules/access/menu";
 import { CommandBar } from "@/app/ui/command-bar";
 import { NoticeBell } from "@/app/ui/notice-bell";
 import { requireTenant } from "@/server/web/session";
+import { recoveryBadge } from "@/server/modules/sales/recovery";
 
 export default async function OrgLayout({ children }: { children: React.ReactNode }) {
   const t = await requireTenant();
@@ -14,6 +15,9 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
   const flat = menu.flatMap((g) => g.items);
   const actions = actionsFor((p) => can(t, p)).map((a) => ({ key: a.key, label: a.label, href: a.href, words: a.words }));
   const current = orgs.find((o) => o.id === t.orgId);
+  // bolinha em "Recuperar vendas": novos "Para contatar" desde a última visita (se falhar, só não mostra)
+  const badges: Record<string, number> = {};
+  if (flat.some((i) => i.key === "recuperar")) badges.recuperar = await recoveryBadge(t).catch(() => 0);
   return (
     <div className="shell">
       <aside className="side">
@@ -26,7 +30,7 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
           {menu.map((g, gi) => (
             <div key={gi} className="nav-sec">
               {g.label && <div className="nav-label">{g.label}</div>}
-              {g.items.map((i) => <NavLink key={i.key} href={i.href} exact={i.exact} match={i.match}>{i.label}</NavLink>)}
+              {g.items.map((i) => <NavLink key={i.key} href={i.href} exact={i.exact} match={i.match}>{i.label}{badges[i.key] ? <span className="nav-dot" aria-label={`${badges[i.key]} novos`}>{badges[i.key]}</span> : null}</NavLink>)}
             </div>
           ))}
         </nav>

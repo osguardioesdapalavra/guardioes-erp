@@ -17,6 +17,7 @@ export const MENU: MenuGroup[] = [
   ] },
   { label: "Operação", items: [
     { key: "pedidos", label: "Pedidos", href: "/app/pedidos", match: ["/app/pedidos"], anyOf: ["sales.read"], icon: "pedidos" },
+    { key: "recuperar", label: "Recuperar vendas", href: "/app/recuperar", match: ["/app/recuperar"], anyOf: ["sales.read"] },
     { key: "envios", label: "Envios", href: "/app/envios", match: ["/app/envios"], anyOf: ["sales.read", "shipping.manage"] },
     { key: "producao", label: "Produção", href: "/app/producao", match: ["/app/producao"], anyOf: ["production.read"], icon: "producao" },
     { key: "estoque", label: "Estoque", href: "/app/estoque", match: ["/app/estoque"], anyOf: ["inventory.read"] },
@@ -62,6 +63,7 @@ export const ACTIONS: { key: string; label: string; href: string; anyOf: Permiss
   { key: "comercial", label: "Comercial do mês", href: "/app/comercial", anyOf: ["sales.read"], words: "vendas vendedores ranking" },
   { key: "embaixadores", label: "Embaixadores", href: "/app/influenciadores", anyOf: ["sales.read"], words: "influenciador cupom repasse" },
   { key: "funcionarios", label: "Funcionários", href: "/app/cadastros/funcionarios", anyOf: ["team.read"], words: "equipe pessoa acesso colaborador" },
+  { key: "recuperar", label: "Recuperar vendas do site", href: "/app/recuperar", anyOf: ["sales.read"], words: "abandonado carrinho nao pago recusado whatsapp recuperar" },
   { key: "avisos", label: "Avisos", href: "/app/avisos", anyOf: [], words: "alerta notificacao pendencia" },
 ];
 export const DEFAULT_SHORTCUTS = ["novo_pedido", "envios", "apontar", "lancar_conta", "nova_compra"];

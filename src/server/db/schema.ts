@@ -1273,3 +1273,52 @@ export const portalTokens = erp.table("portal_tokens", {
 });
 Object.assign(tables, { business_segments: businessSegments, reseller_applications: resellerApplications, portal_users: portalUsers,
   portal_sessions: portalSessions, portal_tokens: portalTokens });
+
+// ---------------------------------------------------------------- 0043 recuperar vendas
+
+export const siteCheckouts = erp.table("site_checkouts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  externalRef: text("external_ref").notNull(),
+  kit: text("kit").notNull(),
+  kitName: text("kit_name"),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull().default("0"),
+  couponCode: text("coupon_code"),
+  customerName: text("customer_name"),
+  email: citext("email"),
+  phone: text("phone"),
+  doc: text("doc"),
+  address: jsonb("address").$type<Record<string, string | undefined>>(),
+  groupKey: text("group_key"),
+  mpStatus: text("mp_status"),
+  siteStatus: text("site_status"),
+  payState: text("pay_state").$type<"aguardando" | "abandonado" | "recusado" | "pago" | "recuperado" | "cancelado" | "substituido">().notNull(),
+  replacedBy: text("replaced_by"),
+  createdOnSite: ts("created_on_site").notNull(),
+  paidAt: ts("paid_at"),
+  orderId: uuid("order_id"),
+  contactedAt: ts("contacted_at"),
+  contactedBy: uuid("contacted_by"),
+  contactResult: text("contact_result").$type<"vai_pagar" | "desistiu" | "sem_resposta">(),
+  contactNote: text("contact_note"),
+  whatsAt: ts("whats_at"),
+  anonymizedAt: ts("anonymized_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const messageTemplates = erp.table("message_templates", {
+  orgId: uuid("org_id").notNull(),
+  key: text("key").notNull(),
+  body: text("body").notNull(),
+  updatedBy: uuid("updated_by"),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+export const recoverySeen = erp.table("recovery_seen", {
+  orgId: uuid("org_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  seenAt: ts("seen_at").notNull().defaultNow(),
+});
+
+Object.assign(tables, { site_checkouts: siteCheckouts, message_templates: messageTemplates, recovery_seen: recoverySeen });
