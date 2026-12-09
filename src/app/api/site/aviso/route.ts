@@ -39,3 +39,11 @@ export async function POST(req: Request) {
   });
   return Response.json({ ok: true }, { status: 202 });
 }
+
+/** Conferência rápida (sem segredo): diz só se o aviso está configurado. GET não importa nada. */
+export async function GET() {
+  const s = process.env.SITE_WEBHOOK_SECRET;
+  const configurado = !!s && s.length >= 16;
+  return Response.json({ configurado, aviso: configurado ? "Pronto para receber POST assinado." : "Falta SITE_WEBHOOK_SECRET (16+ caracteres)." },
+    { status: configurado ? 200 : 503, headers: { "cache-control": "no-store" } });
+}
