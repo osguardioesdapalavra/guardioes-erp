@@ -5,6 +5,7 @@
  * e traz para o ERP os pedidos PAGOS do modo de produção (sem pedidos de teste):
  *   - um pedido do ERP por pedido do site, canal "site", referência externa = GP-XXXXX (não duplica: índice único);
  *   - lote pelo nome do site (Lote Fundador, Lote 2…); lote que não existe é criado com 200 vagas e avisado;
+ *   - sem lote (a partir de 09/12/2026, venda de pronta entrega): entra como "Pronta entrega", sem lote;
  *   - preço "explodido" guardado em price_detail (tabela, campanha, cupom, frete, pagamento do Mercado Pago com o líquido);
  *   - estorno no site (refunded/charged_back/cancelled) cancela o pedido no ERP se ele ainda não foi separado.
  * O site é a fonte da verdade até 30/11: o pedido entra pago mesmo acima da capacidade do lote no ERP.
@@ -140,12 +141,17 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
         const [unit] = await tx.select({ id: units.id }).from(units).where(and(isNull(units.archivedAt), sql`${units.kind} <> 'consignacao'`)).orderBy(asc(units.createdAt)).limit(1);
         if (!unit) throw new DomainError("invalid_state", "Cadastre uma unidade antes de importar.");
 
-        const lotName = (p.loteNome || (p.lote ? `Lote ${p.lote}` : "Pré-venda do site")).slice(0, 80);
-        let [lot] = await tx.select({ id: presaleLots.id }).from(presaleLots).where(eq(presaleLots.name, lotName)).limit(1);
-        if (!lot) {
-          [lot] = await tx.insert(presaleLots).values({ orgId: ctx.orgId, name: lotName, capacity: 200,
-            notes: "Criado pela importação do site. Confira a capacidade e as datas." }).returning({ id: presaleLots.id });
-          res.lotsCreated.push(lotName);
+        // Desde 09/12/2026 o site vende pronta entrega: pedido sem lote (lote e loteNome vazios) entra como "Pronta entrega",
+        // sem lote. Pedidos antigos com lote continuam como pré-venda do lote. O estoque é reservado na separação (Pronto), como antes.
+        const lotName = (p.loteNome?.trim() || (p.lote ? `Lote ${p.lote}` : "")).slice(0, 80);
+        let lot: { id: string } | undefined;
+        if (lotName) {
+          [lot] = await tx.select({ id: presaleLots.id }).from(presaleLots).where(eq(presaleLots.name, lotName)).limit(1);
+          if (!lot) {
+            [lot] = await tx.insert(presaleLots).values({ orgId: ctx.orgId, name: lotName, capacity: 200,
+              notes: "Criado pela importação do site. Confira a capacidade e as datas." }).returning({ id: presaleLots.id });
+            res.lotsCreated.push(lotName);
+          }
         }
 
         const c = p.cliente ?? {}, a = p.endereco ?? {};
@@ -154,7 +160,7 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
         const notes = [p.plaquinha ? "Leva plaquinha do Lote Fundador." : null, p.status === "enviado" ? `Marcado como enviado no site${p.rastreio ? ` (rastreio ${p.rastreio})` : ""}.` : null]
           .filter(Boolean).join(" ") || null;
         const [o] = await tx.insert(orders).values({
-          orgId: ctx.orgId, number, kind: "pre_venda", channel: "site", status: "pago", lotId: lot.id, unitId: unit.id,
+          orgId: ctx.orgId, number, kind: lot ? "pre_venda" : "pronta_entrega", channel: "site", status: "pago", lotId: lot?.id ?? null, unitId: unit.id,
           customerName: (c.nome || "Cliente do site").slice(0, 160).padEnd(2, "."), customerEmail: c.email || null, customerPhone: c.whatsapp || null,
           customerDoc: siteCpf(p),
           shippingAddress: { cep: a.cep, logradouro: a.rua, numero: a.numero, complemento: a.complemento, bairro: a.bairro, cidade: a.cidade, uf: a.uf },

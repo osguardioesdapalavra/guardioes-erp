@@ -103,3 +103,19 @@ describe("CPF dos pedidos do site", () => {
     expect(await doc("GP-COMCPF")).toBe("52998224725");
   });
 });
+
+describe("pronta entrega (a partir de 09/12/2026)", () => {
+  it("pedido sem lote entra como Pronta entrega, sem lote; o antigo com lote continua Pré-venda do lote", async () => {
+    const o = await setup();
+    const pronta: SiteOrder = { ...antigo, id: "GP-PRONT", lote: null, loteNome: "", plaquinha: false, pagamento: pg("2026-12-09T10:00:00-03:00"), criado: "2026-12-09T09:58:00-03:00" };
+    const r = await importSiteOrders(o.actor, payload([antigo, pronta]));
+    expect(r.created.sort()).toEqual(["GP-ANTGO", "GP-PRONT"]);
+    expect(r.lotsCreated).toEqual([]);
+    const rows = await listOrders(o.actor);
+    const by = (ref: string) => rows.find((x) => x.order.externalRef === ref)!;
+    expect(by("GP-PRONT").order).toMatchObject({ kind: "pronta_entrega", lotId: null });
+    expect(by("GP-PRONT").lotName ?? null).toBeNull();
+    expect(by("GP-ANTGO").order.kind).toBe("pre_venda");
+    expect(by("GP-ANTGO").lotName).toBe("Lote Fundador");
+  });
+});
