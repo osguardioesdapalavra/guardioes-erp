@@ -42,6 +42,16 @@ async function compute(tx: Tx, ctx: TenantCtx): Promise<Notice[]> {
       title: `${flow.to_make} pedido(s) para produzir ou separar`, text: "Veja na esteira o que já dá para separar.", href: "/app/envios", cta: "Separar" });
     if (flow.ready) out.push({ key: `postar:${today}:${flow.ready}`, urgent: false, area: "Envios", day: today,
       title: `${flow.ready} pedido(s) separado(s) esperando envio`, text: "Gerar as etiquetas, imprimir e postar.", href: "/app/envios", cta: "Enviar" });
+    // ERP → site: envio/desfazer/nota que o site ainda não recebeu há mais de 1 h
+    const [ob] = await q<{ n: number; refs: string | null }>(tx, sql`
+      select count(*)::int as n, string_agg(distinct external_ref, ', ') as refs from erp.site_outbox
+       where status = 'pendente' and created_at < now() - interval '1 hour'`);
+    if (ob.n) out.push({ key: `site-fila:${today}:${ob.n}`, urgent: true, area: "Site", day: today,
+      title: `${ob.n} atualização(ões) não chegaram ao site`, text: `${ob.refs ?? ""}: o ERP tenta de novo a cada 5 minutos.`, href: "/app/pedidos/conferencia", cta: "Ver" });
+    // conferência site × ERP: a última não bateu
+    const [ck] = await q<{ id: string; ok: boolean; at: string }>(tx, sql`select id, ok, checked_at::text as at from erp.site_checks order by checked_at desc limit 1`);
+    if (ck && !ck.ok) out.push({ key: `conferencia:${ck.id}`, urgent: true, area: "Site", day: today,
+      title: "Conferência site × ERP não bateu", text: "Algum pedido pago ou enviado está diferente entre o site e o ERP.", href: "/app/pedidos/conferencia", cta: "Conferir" });
     const consig = await q<{ id: string; number: number; customer_name: string; rule: keyof typeof SETTLE_RULES; last: string }>(tx, sql`
       select o.id, o.number, o.customer_name, coalesce(o.price_detail->>'acerto', c.settle_rule) as rule,
              coalesce((select max(s.settled_on) from erp.consignment_settlements s where s.consignment_order_id = o.id), (o.shipped_at at time zone ${tz})::date)::text as last

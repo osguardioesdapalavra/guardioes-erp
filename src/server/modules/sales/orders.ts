@@ -24,11 +24,12 @@ import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
 import { formatQty } from "@/server/lib/qty";
 import { choosePackaging, shippingTx } from "@/server/modules/sales/shipping";
 import { audit } from "@/server/modules/audit/audit";
+import { enqueueSiteTx, flushSiteOutbox } from "./site-outbox";
 import { can, runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import type { Permission } from "@/server/modules/access/permissions";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { sendMail } from "@/server/modules/identity/mailer";
-import { closeReservationInTx, reserveInTx } from "@/server/modules/inventory/inventory";
+import { applyBalance, closeReservationInTx, insertMovement, reserveInTx } from "@/server/modules/inventory/inventory";
 import {
   formatOrderNumber, nextStatuses, ORDER_CHANNELS, ORDER_KINDS, PAID_STATUSES, STATUS_LABEL, statusLabel,
   type ChannelFilter, type OrderModality, type OrderStatus,
@@ -586,7 +587,7 @@ const STEP_PERMS: Partial<Record<OrderStatus, Permission[]>> = {
 };
 
 /** Avança o pedido no fluxo (produção, separação, envio, entrega). Pagamento e cancelamento têm funções próprias. */
-export async function advanceOrder(actor: Actor, orderId: string, to: OrderStatus, opts: { note?: string; trackingCode?: string } = {}) {
+export async function advanceOrder(actor: Actor, orderId: string, to: OrderStatus, opts: { note?: string; trackingCode?: string; fromSite?: boolean } = {}) {
   const perms = STEP_PERMS[to];
   if (!perms) throw new DomainError("validation", "Use as ações de pagamento ou cancelamento.");
   const result = await runAs(actor, null, async (tx, ctx) => {
@@ -620,11 +621,64 @@ export async function advanceOrder(actor: Actor, orderId: string, to: OrderStatu
     await logEvent(tx, ctx, o.id, from, to, note);
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.status", entityType: "order", entityId: o.id,
       data: { from, to }, ip: actor.ip });
-    const notify = to === "enviado" && !!order.customerEmail
+    // pedido do site marcado como enviado aqui: o /pedidos do site recebe o envio e o rastreio (fila, ver site-outbox.ts)
+    const toSite = to === "enviado" && order.channel === "site" && !!order.externalRef && !opts.fromSite;
+    if (toSite) await enqueueSiteTx(tx, ctx, { externalRef: order.externalRef!, orderId: order.id, action: "enviado", payload: { rastreio: order.trackingCode ?? "" } });
+    // veio do site (marcado no /pedidos): o site já avisou o cliente
+    const notify = to === "enviado" && !!order.customerEmail && !opts.fromSite
       ? ((await tx.select({ n: shippingSettings.notifyCustomer }).from(shippingSettings))[0]?.n ?? false) : false;
-    return { order, notify };
+    return { order, notify, toSite };
   });
+  if (result.toSite) await flushSiteOutbox(actor, { ref: result.order.externalRef! });
   if (result.notify) await notifyShipped(actor, result.order);
+  return result.order;
+}
+
+/**
+ * Desfazer envio (09/12/2026): o pedido volta para "Pronto para envio" e o que saiu do estoque no envio volta
+ * (as reservas voltam a valer, como estavam na separação). Pedido do site: o site volta para "pago" (fila).
+ */
+export async function undoShipment(actor: Actor, orderId: string, reason?: string) {
+  const result = await runAs(actor, null, async (tx, ctx) => {
+    assertAny(ctx, ["shipping.manage", "sales.manage"]);
+    const o = await lockOrder(tx, orderId);
+    if (o.status !== "enviado") throw new DomainError("invalid_state", "Só dá para desfazer o envio de pedido enviado (entregue não volta).");
+    const label = `Desfazer envio do pedido ${formatOrderNumber(o.number)}`;
+    const consumed = await tx.select().from(stockReservations)
+      .where(and(eq(stockReservations.refType, REF_TYPE), eq(stockReservations.refId, o.id), eq(stockReservations.status, "consumida")));
+    for (const r of consumed) {
+      const [it] = await tx.select({ unit: items.unit }).from(items).where(eq(items.id, r.itemId));
+      const bal = await applyBalance(tx, ctx.orgId, r.itemId, r.unitId, { onHand: r.qty, reserved: r.qty }, it.unit);
+      await insertMovement(tx, ctx, { itemId: r.itemId, unitId: r.unitId, kind: "consumo_reserva", qty: r.qty, balanceAfter: bal.on_hand,
+        reason: label, refType: r.refType, refId: r.refId });
+      await tx.update(stockReservations).set({ status: "ativa", closedAt: null }).where(eq(stockReservations.id, r.id));
+    }
+    const [order] = await tx.update(orders).set({ status: "pronto", shippedAt: null, trackingCode: null }).where(eq(orders.id, o.id)).returning();
+    const note = [reason?.trim() || null, o.trackingCode ? `Rastreio anterior: ${o.trackingCode}.` : null,
+      consumed.length ? "Estoque do envio devolvido." : null].filter(Boolean).join(" ") || null;
+    await logEvent(tx, ctx, o.id, "enviado", "pronto", `Envio desfeito. ${note ?? ""}`.trim());
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.unshipped", entityType: "order", entityId: o.id,
+      data: { tracking: o.trackingCode, reservations: consumed.length }, ip: actor.ip });
+    const toSite = order.channel === "site" && !!order.externalRef;
+    if (toSite) await enqueueSiteTx(tx, ctx, { externalRef: order.externalRef!, orderId: order.id, action: "reabrir" });
+    return { order, toSite };
+  });
+  if (result.toSite) await flushSiteOutbox(actor, { ref: result.order.externalRef! });
+  return result.order;
+}
+
+/** Nota interna do pedido (qualquer situação). Pedido do site: a nota também vai ao /pedidos (plano B). */
+export async function setOrderNote(actor: Actor, orderId: string, noteIn: string) {
+  const note = noteIn.trim().slice(0, 300) || null;
+  const result = await runAs(actor, "sales.manage", async (tx, ctx) => {
+    const o = await lockOrder(tx, orderId);
+    const [order] = await tx.update(orders).set({ notes: note }).where(eq(orders.id, o.id)).returning();
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.note", entityType: "order", entityId: o.id, data: {}, ip: actor.ip });
+    const toSite = order.channel === "site" && !!order.externalRef;
+    if (toSite) await enqueueSiteTx(tx, ctx, { externalRef: order.externalRef!, orderId: order.id, action: "nota", payload: { nota: note ?? "" } });
+    return { order, toSite };
+  });
+  if (result.toSite) await flushSiteOutbox(actor, { ref: result.order.externalRef! });
   return result.order;
 }
 

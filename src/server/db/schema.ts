@@ -320,6 +320,8 @@ export const orders = erp.table("orders", {
   paymentRef: text("payment_ref"),
   paidAt: ts("paid_at"),
   externalRef: text("external_ref"),
+  /** número da plaquinha do Lote Fundador (0044) */
+  plateNo: integer("plate_no"),
   trackingCode: text("tracking_code"),
   shippedAt: ts("shipped_at"),
   deliveredAt: ts("delivered_at"),
@@ -1303,6 +1305,7 @@ export const siteCheckouts = erp.table("site_checkouts", {
   contactNote: text("contact_note"),
   whatsAt: ts("whats_at"),
   anonymizedAt: ts("anonymized_at"),
+  archivedAt: ts("archived_at"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
@@ -1322,3 +1325,38 @@ export const recoverySeen = erp.table("recovery_seen", {
 });
 
 Object.assign(tables, { site_checkouts: siteCheckouts, message_templates: messageTemplates, recovery_seen: recoverySeen });
+
+// ---------------------------------------------------------------- 0044 painel único
+
+export const siteOutbox = erp.table("site_outbox", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  externalRef: text("external_ref").notNull(),
+  orderId: uuid("order_id"),
+  action: text("action").$type<"enviado" | "reabrir" | "nota" | "arquivar" | "desarquivar">().notNull(),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+  status: text("status").$type<"pendente" | "enviado" | "substituido">().notNull().default("pendente"),
+  attempts: integer("attempts").notNull().default(0),
+  lastError: text("last_error"),
+  nextTryAt: ts("next_try_at").notNull().defaultNow(),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  sentAt: ts("sent_at"),
+});
+
+export const listSeen = erp.table("list_seen", {
+  orgId: uuid("org_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  list: text("list").notNull(),
+  seenAt: ts("seen_at").notNull().defaultNow(),
+});
+
+export const siteChecks = erp.table("site_checks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  checkedAt: ts("checked_at").notNull().defaultNow(),
+  ok: boolean("ok").notNull(),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+});
+
+Object.assign(tables, { site_outbox: siteOutbox, list_seen: listSeen, site_checks: siteChecks });

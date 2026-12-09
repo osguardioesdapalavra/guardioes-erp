@@ -23,6 +23,7 @@ import { DomainError } from "@/server/lib/errors";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import type { SitePayload } from "./site-import";
+import { enqueueSiteTx, flushSiteOutbox } from "./site-outbox";
 
 const DAY = 86400_000;
 const OPEN = ["aguardando", "abandonado", "recusado"] as const;
@@ -40,6 +41,10 @@ export const DEFAULT_TEMPLATES: Record<string, { label: string; body: string }> 
     body: "Oi, {primeiro_nome}! Aqui é o Daniel, dos Guardiões da Palavra. Vi que o seu pedido {pedido} ({kit}) ficou aguardando o pagamento. Ficou alguma dúvida ou posso te ajudar a concluir? 🙂\nSe quiser fazer de novo, é por aqui: {link}" },
   "recuperacao.abandonado": { label: "Abandonado",
     body: "Oi, {primeiro_nome}! Aqui é o Daniel, dos Guardiões da Palavra 😊 Vi que você começou um pedido ({kit}) e ele não foi concluído. Ficou alguma dúvida? Se ainda quiser, é só fazer por aqui: {link}" },
+  "pedido.pago": { label: "Pedido pago (separando)",
+    body: "Oi, {primeiro_nome}! Aqui é o Daniel, dos Guardiões da Palavra 😊 Recebemos o pagamento do seu pedido {pedido} ({kit}). Já estamos separando com carinho e te aviso quando for postado!" },
+  "pedido.enviado": { label: "Pedido enviado (rastreio)",
+    body: "Oi, {primeiro_nome}! Seu pedido {pedido} foi postado 🎉 Código de rastreio: {rastreio}. Qualquer dúvida, é só me chamar por aqui!" },
   "recuperacao.recusado": { label: "Pagamento recusado",
     body: "Oi, {primeiro_nome}! O pagamento do pedido {pedido} não foi aprovado pelo cartão. Acontece bastante, fica tranquilo(a) 🙂 Se quiser, dá para pagar por Pix pelo site: {link}\nPosso te ajudar?" },
 };
@@ -85,6 +90,8 @@ export async function importCheckouts(actor: Actor, payload: SitePayload, now = 
       const row = {
         kit: p.kit, kitName: KIT_NAME[p.kit], amount: Number(p.total ?? p.preco ?? 0).toFixed(2), couponCode: p.cupom?.codigo?.toUpperCase().slice(0, 30) ?? null,
         mpStatus: p.mp_status ?? null, siteStatus: p.status ?? null, createdOnSite: new Date(p.criado || now), orderId: ordersByRef.get(p.id) ?? prev?.orderId ?? null,
+        // arquivado no /pedidos do site (ou daqui, já mandado): fica arquivado aqui também
+        ...((p as { arquivado?: boolean }).arquivado && !prev?.archivedAt ? { archivedAt: new Date(now) } : {}),
         ...(anonym ? {} : {
           customerName: c.nome?.slice(0, 160) || null, email: c.email?.trim().toLowerCase().slice(0, 160) || null, phone: phoneOf(c.whatsapp),
           doc: digits(c.cpf).length === 11 ? digits(c.cpf) : null, groupKey: groupKeyOf(p),
@@ -101,7 +108,7 @@ export async function importCheckouts(actor: Actor, payload: SitePayload, now = 
       } else {
         const keepReplaced = prev.payState === "substituido" && OPEN.includes(state as (typeof OPEN)[number]);
         const next = keepReplaced ? "substituido" : payState;
-        const changed = next !== prev.payState || row.mpStatus !== prev.mpStatus || row.siteStatus !== prev.siteStatus || row.orderId !== prev.orderId
+        const changed = next !== prev.payState || ("archivedAt" in row) || row.mpStatus !== prev.mpStatus || row.siteStatus !== prev.siteStatus || row.orderId !== prev.orderId
           || (!prev.paidAt && paidAt) || (!anonym && (row.phone !== prev.phone || row.email !== prev.email || row.customerName !== prev.customerName));
         if (changed) {
           await tx.update(siteCheckouts).set({ ...row, payState: next, paidAt: prev.paidAt ?? paidAt }).where(eq(siteCheckouts.id, prev.id));
@@ -145,13 +152,13 @@ async function anonymizeTx(tx: Tx, now: number) {
 
 // ---------------------------------------------------------------- tela
 
-export type RecoveryFilter = "contatar" | "contatados" | "recuperados" | "todos";
+export type RecoveryFilter = "contatar" | "contatados" | "recuperados" | "arquivados" | "todos";
 
 export async function recoveryList(actor: Actor, filter: RecoveryFilter = "contatar", monthIn?: string) {
   return runAs(actor, "sales.read", async (tx, ctx) => {
     const all = await tx.select().from(siteCheckouts).orderBy(desc(siteCheckouts.createdOnSite)).limit(2000);
     // uma linha por pessoa entre as tentativas em aberto: a mais recente, com "+N tentativas"
-    const openRows = all.filter((r) => (OPEN as readonly string[]).includes(r.payState));
+    const openRows = all.filter((r) => (OPEN as readonly string[]).includes(r.payState) && !r.archivedAt);
     const tries = new Map<string, number>();
     for (const r of openRows) if (r.groupKey) tries.set(r.groupKey, (tries.get(r.groupKey) ?? 0) + 1);
     const seenGroup = new Set<string>();
@@ -160,6 +167,7 @@ export async function recoveryList(actor: Actor, filter: RecoveryFilter = "conta
     const rows = filter === "contatar" ? openLatest.filter((r) => !r.contactedAt)
       : filter === "contatados" ? openLatest.filter((r) => r.contactedAt)
       : filter === "recuperados" ? all.filter((r) => r.payState === "recuperado")
+      : filter === "arquivados" ? all.filter((r) => r.archivedAt)
       : all;
     // resumo do mês: recuperadas (R$ e quantidade) e taxa = recuperados / contatados
     const today = new Date().toISOString().slice(0, 7);
@@ -171,7 +179,7 @@ export async function recoveryList(actor: Actor, filter: RecoveryFilter = "conta
     return {
       rows: rows.slice(0, 300).map(withTries), month,
       counts: { contatar: openLatest.filter((r) => !r.contactedAt).length, contatados: openLatest.filter((r) => r.contactedAt).length,
-        recuperados: all.filter((r) => r.payState === "recuperado").length, todos: all.length },
+        recuperados: all.filter((r) => r.payState === "recuperado").length, arquivados: all.filter((r) => r.archivedAt).length, todos: all.length },
       summary: { recoveredCount: recovered.length, recoveredAmount: recovered.reduce((a, r) => a + Number(r.amount), 0),
         contacted: contacted.length, rate: contacted.length ? Math.round((contacted.filter((r) => r.payState === "recuperado").length / contacted.length) * 100) : null },
       lastSeen: seen?.seenAt ?? null,
@@ -184,7 +192,7 @@ export async function recoveryBadge(actor: Actor) {
   return runAs(actor, "sales.read", async (tx, ctx) => {
     const [seen] = await tx.select().from(recoverySeen).where(eq(recoverySeen.userId, ctx.userId));
     const [{ n }] = await tx.select({ n: sql<number>`count(distinct coalesce(${siteCheckouts.groupKey}, ${siteCheckouts.id}::text))::int` }).from(siteCheckouts)
-      .where(and(inArray(siteCheckouts.payState, [...OPEN]), isNull(siteCheckouts.contactedAt),
+      .where(and(inArray(siteCheckouts.payState, [...OPEN]), isNull(siteCheckouts.contactedAt), isNull(siteCheckouts.archivedAt),
         seen ? gt(siteCheckouts.createdAt, seen.seenAt) : undefined));
     return n;
   });
@@ -219,7 +227,7 @@ export async function registerContact(actor: Actor, id: string, input: z.input<t
 
 export async function templates(actor: Actor) {
   return runAs(actor, "sales.read", async (tx) => {
-    const saved = await tx.select().from(messageTemplates).where(sql`${messageTemplates.key} like 'recuperacao.%'`);
+    const saved = await tx.select().from(messageTemplates);
     return Object.entries(DEFAULT_TEMPLATES).map(([key, t]) => ({ key, label: t.label, body: saved.find((s) => s.key === key)?.body ?? t.body, custom: saved.some((s) => s.key === key) }));
   });
 }
@@ -238,10 +246,10 @@ export async function saveTemplate(actor: Actor, key: string, body: string) {
 /** link do site para refazer o pedido (o link do Mercado Pago expira): com o cupom, se tinha */
 export const retryLink = (coupon: string | null) => coupon ? `${SITE_LINK}/?cupom=${encodeURIComponent(coupon)}#kits` : `${SITE_LINK}/#kits`;
 
-export function fillTemplate(body: string, r: { customerName: string | null; externalRef: string; kitName: string | null; amount: string; couponCode: string | null }) {
+export function fillTemplate(body: string, r: { customerName: string | null; externalRef: string; kitName: string | null; amount: string; couponCode: string | null; tracking?: string | null }) {
   const first = (r.customerName ?? "").trim().split(/\s+/)[0] || "tudo bem";
   const v: Record<string, string> = { primeiro_nome: first, pedido: r.externalRef, kit: r.kitName ?? "", cupom: r.couponCode ?? "",
-    total: `R$ ${Number(r.amount).toFixed(2).replace(".", ",")}`, link: retryLink(r.couponCode) };
+    total: `R$ ${Number(r.amount).toFixed(2).replace(".", ",")}`, link: retryLink(r.couponCode), rastreio: r.tracking || "(em breve)" };
   return body.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? m);
 }
 
@@ -256,5 +264,36 @@ export async function recoveryWhatsapp(actor: Actor, id: string) {
     await tx.update(siteCheckouts).set({ whatsAt: new Date() }).where(eq(siteCheckouts.id, id));
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "recovery.whatsapp", entityType: "site_checkout", entityId: id, data: { ref: r.externalRef, key }, ip: actor.ip });
     return { phone: `55${r.phone}`, text: fillTemplate(tpl[key], r) };
+  });
+}
+
+/** Arquivar (teste, abandonado que não interessa) ou desarquivar. Vai também para o /pedidos do site. */
+export async function archiveCheckout(actor: Actor, id: string, archived: boolean) {
+  const ref = await runAs(actor, "sales.manage", async (tx, ctx) => {
+    const [r] = await tx.select().from(siteCheckouts).where(eq(siteCheckouts.id, id)).for("update");
+    if (!r) throw new DomainError("not_found", "Pedido não encontrado.");
+    await tx.update(siteCheckouts).set({ archivedAt: archived ? new Date() : null }).where(eq(siteCheckouts.id, id));
+    await enqueueSiteTx(tx, ctx, { externalRef: r.externalRef, action: archived ? "arquivar" : "desarquivar" });
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: archived ? "recovery.archived" : "recovery.unarchived", entityType: "site_checkout",
+      entityId: id, data: { ref: r.externalRef }, ip: actor.ip });
+    return r.externalRef;
+  });
+  await flushSiteOutbox(actor, { ref });
+}
+
+/** WhatsApp no pedido pago: mensagem pela situação (pago/separando ou enviado com rastreio), com os textos editáveis. */
+export async function orderWhatsapp(actor: Actor, orderId: string) {
+  const tpl = Object.fromEntries((await templates(actor)).map((t) => [t.key, t.body]));
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const [o] = await tx.select().from(orders).where(eq(orders.id, orderId));
+    if (!o) throw new DomainError("not_found", "Pedido não encontrado.");
+    const phone = phoneOf(o.customerPhone);
+    if (!phone) throw new DomainError("validation", "Este pedido não tem WhatsApp do cliente.");
+    const key = o.status === "enviado" || o.status === "entregue" ? "pedido.enviado" : "pedido.pago";
+    const lines = (await tx.execute(sql`select description, qty from erp.order_items where order_id = ${o.id} order by id`)) as unknown as { description: string; qty: number }[];
+    const kit = lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.description}` : l.description)).join(", ");
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.whatsapp", entityType: "order", entityId: o.id, data: { key }, ip: actor.ip });
+    return { phone: `55${phone}`, text: fillTemplate(tpl[key], { customerName: o.customerName, externalRef: o.externalRef ?? `P${String(o.number).padStart(5, "0")}`,
+      kitName: kit, amount: o.total, couponCode: o.couponCode, tracking: o.trackingCode }) };
   });
 }

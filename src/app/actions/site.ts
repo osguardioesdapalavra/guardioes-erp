@@ -1,7 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { setAutoImport, syncFromSite } from "@/server/modules/sales/site-import";
+import { askSiteForCpfs, setAutoImport, syncFromSite, type SitePayload } from "@/server/modules/sales/site-import";
+import { setOrderNote, undoShipment } from "@/server/modules/sales/orders";
+import { flushSiteOutbox } from "@/server/modules/sales/site-outbox";
+import { runSiteCheck } from "@/server/modules/sales/site-check";
+import { archiveCheckout } from "@/server/modules/sales/recovery";
 import { importMlSales, mapChannelSku, parseMlSheet, type MlImportResult } from "@/server/modules/sales/ml-import";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
@@ -55,5 +59,64 @@ export async function mapSkuAction(_: FormState, f: FormData): Promise<FormState
     await mapChannelSku(await actorOf(), { channel: "mercado_livre", externalSku: str(f, "sku"), itemId: str(f, "itemId"), title: str(f, "title") || null });
     revalidatePath("/app/pedidos");
     return { ok: true, message: `${str(f, "sku")} ligado. Envie a mesma planilha de novo para importar essas vendas.`, at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+// ---------------------------------------------------------------- painel único (09/12/2026)
+
+export async function undoShipmentAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await undoShipment(await actorOf(), str(f, "id"), str(f, "reason"));
+    revalidatePath(`/app/pedidos/${str(f, "id")}`); revalidatePath("/app/pedidos");
+    return { ok: true, message: "Envio desfeito: o pedido voltou para Pronto e o estoque do envio voltou.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function orderNoteAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await setOrderNote(await actorOf(), str(f, "id"), str(f, "note"));
+    revalidatePath(`/app/pedidos/${str(f, "id")}`);
+    return { ok: true, message: "Nota salva.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function retrySiteAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const r = await flushSiteOutbox(await actorOf(), { ref: str(f, "ref") || undefined, force: true });
+    revalidatePath("/app/pedidos", "layout");
+    if (r.failed) return { error: r.errors[0] ?? "O site não respondeu.", at: Date.now() };
+    return { ok: true, message: r.sent ? "Site atualizado." : "Nada pendente.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function askCpfsAction(): Promise<FormState> {
+  try {
+    const actor = await actorOf();
+    const r = await askSiteForCpfs();
+    await syncFromSite(actor, undefined, { light: true });
+    revalidatePath("/app/pedidos");
+    const x = r as { consultados?: number; achados?: number; faltam?: number };
+    return { ok: true, message: x.consultados === undefined ? "Busca feita no Mercado Pago e pedidos atualizados."
+      : `Busca feita: ${x.achados ?? 0} CPF(s) achado(s) em ${x.consultados} pedido(s)${x.faltam ? `; faltam ${x.faltam} (clique de novo)` : ""}.`, at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function runCheckAction(): Promise<FormState> {
+  try {
+    const actor = await actorOf();
+    let payload: SitePayload | undefined;
+    await syncFromSite(actor, undefined, { light: true, onPayload: (p) => { payload = p; } });
+    const c = await runSiteCheck(actor, { payload, save: "always" });
+    revalidatePath("/app/pedidos/conferencia"); revalidatePath("/app", "layout");
+    return c.ok ? { ok: true, message: "Tudo batendo entre o site e o ERP.", at: Date.now() } : { error: "Há diferenças: veja a lista abaixo.", at: Date.now() };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function archiveCheckoutAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const on = str(f, "on") === "1";
+    await archiveCheckout(await actorOf(), str(f, "id"), on);
+    revalidatePath("/app/recuperar"); revalidatePath("/app", "layout");
+    return { ok: true, message: on ? "Arquivado (aqui e no site)." : "Desarquivado.", at: Date.now() };
   } catch (e) { return toFormState(e); }
 }

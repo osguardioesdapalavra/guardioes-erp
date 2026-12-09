@@ -13,6 +13,9 @@ import { overdueConsignments } from "@/server/modules/consignment/consignment";
 import { getSiteSync } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
 import { SiteSync } from "./site-sync";
+import { SiteStrip } from "./site-strip";
+import { lastSiteChecks, type SiteCheck } from "@/server/modules/sales/site-check";
+import { markListSeen } from "@/server/modules/sales/seen";
 import { MlImport } from "./ml-import";
 import { importMlAction, mapSkuAction } from "@/app/actions/site";
 import { listChannelSkus } from "@/server/modules/sales/ml-import";
@@ -50,7 +53,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     listLots(t), listOrders(t, { ...filter, status }), orderSummary(t, filter), productionDemand(t, { lotId: lotDemand }), getSiteSync(t),
     listChannelSkus(t), can(t, "catalog.read") ? listItems(t) : Promise.resolve([]),
   ]);
-  const late = await overdueConsignments(t);
+  const [late, checks] = await Promise.all([overdueConsignments(t), lastSiteChecks(t, 1)]);
+  await markListSeen(t, "pedidos").catch(() => undefined);
+  const check = checks[0]?.data as SiteCheck | undefined;
   const count = (s: OrderStatus) => summary.find((x) => x.status === s)?.n ?? 0;
   const all = summary.reduce((a, x) => a + x.n, 0);
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeZone: t.timezone });
@@ -85,6 +90,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <Link className="btn btn-ghost" href="/app/pedidos/lotes">Lotes</Link>
         </div>
       </div>
+
+      {site.configured && <SiteStrip check={check ?? null} checkedAt={checks[0]?.checkedAt ?? null} lastRunAt={site.lastRunAt} manage={manage} tz={t.timezone} />}
 
       <nav className="tabs" aria-label="Visão dos pedidos" style={{ marginBottom: 12 }}>
         {([[undefined, "Todos"], ["varejo", "Varejo"], ["atacado", "Atacado e PDV"]] as const).map(([k, label]) => (
@@ -174,7 +181,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                 <td>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{o.customerName}</Link> : o.customerName}
                   {o.customerEmail && <div className="muted small">{o.customerEmail}</div>}</td>
                 <td>{channelLabel(o)}</td>
-                <td>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{lotName && <div className="muted small">{lotName}</div>}</td>
+                <td>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{lotName && <div className="muted small">{lotName}</div>}{o.plateNo && <div className="muted small">plaquinha nº {o.plateNo}</div>}</td>
                 <td>{itemsCount}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
                 <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} priceDetail={o.priceDetail} /></td>

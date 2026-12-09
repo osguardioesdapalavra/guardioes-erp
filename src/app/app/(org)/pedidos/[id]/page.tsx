@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { advanceOrderAction, cancelOrderAction, confirmDraftAction, payOrderAction } from "@/app/actions/sales";
+import { orderNoteAction, retrySiteAction, undoShipmentAction } from "@/app/actions/site";
+import { siteOutboxFor } from "@/server/modules/sales/site-outbox";
+import { OrderWhats } from "./order-whats";
 import { confirmPortalOrderAction, refusePortalOrderAction } from "@/app/actions/portal";
 import { InvoiceForm } from "./invoice-form";
 import { todayIn } from "@/server/lib/dates";
@@ -60,6 +63,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const addr = [a.logradouro && `${a.logradouro}${a.numero ? `, ${a.numero}` : ""}`, a.complemento, a.bairro,
     a.cidade && `${a.cidade}${a.uf ? `/${a.uf}` : ""}`, a.cep && `CEP ${a.cep.replace(/(\d{5})(\d{3})/, "$1-$2")}`].filter(Boolean).join(" · ");
   const phone = o.customerPhone ? o.customerPhone.replace(/^(\d{2})(\d{4,5})(\d{4})$/, "($1) $2-$3") : null;
+  // pedido do site: o que o ERP mandou (ou ainda vai mandar) ao /pedidos
+  const sitePend = o.channel === "site" && o.externalRef ? (await siteOutboxFor(t, o.externalRef)).filter((x) => x.status === "pendente") : [];
+  const ACT: Record<string, string> = { enviado: "envio", reabrir: "desfazer envio", nota: "nota", arquivar: "arquivar", desarquivar: "desarquivar" };
   const doc = o.customerDoc ? (o.customerDoc.length === 14 ? formatCnpj(o.customerDoc) : o.customerDoc.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")) : null;
   return (
     <>
@@ -68,10 +74,19 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <div>
           <h1>{o.modality === "consignacao" ? "Consignado" : "Pedido"} {formatOrderNumber(o.number)} <StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} priceDetail={o.priceDetail} /></h1>
           <p>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{d.lot && <> · {d.lot.name}</>} · {channelLabel(o)}
-            {d.parent && <> · acerto do <Link href={`/app/pedidos/${d.parent.id}`}>consignado {formatOrderNumber(d.parent.number)}</Link></>}{o.externalRef && <> · {o.externalRef}</>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
+            {d.parent && <> · acerto do <Link href={`/app/pedidos/${d.parent.id}`}>consignado {formatOrderNumber(d.parent.number)}</Link></>}{o.externalRef && <> · {o.externalRef}</>}{o.plateNo && <> · <b>plaquinha nº {o.plateNo}</b></>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
         </div>
         {o.status === "aberto" && !portalPending && can(t, "sales.manage") && <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link>}
       </div>
+
+      {sitePend.length > 0 && (
+        <div className="alert warn" style={{ marginBottom: 12 }}>
+          <b>Site não atualizado:</b> {sitePend.map((x) => ACT[x.action]).join(", ")} ainda não chegou ao /pedidos do site
+          {sitePend[0].lastError && <> ({sitePend[0].lastError})</>}. O ERP tenta de novo a cada 5 minutos.
+          {can(t, "sales.manage") && <ActionForm action={retrySiteAction} inline className="row" style={{ display: "inline-flex", marginLeft: 8 }}>
+            <input type="hidden" name="ref" value={o.externalRef ?? ""} /><Submit className="btn btn-ghost btn-sm" pendingText="Tentando…">Tentar agora</Submit></ActionForm>}
+        </div>
+      )}
 
       {portalPending && can(t, "sales.manage") && (
         <section className="card" style={{ marginBottom: 16, borderLeft: "4px solid var(--yellow)" }}>
@@ -131,8 +146,18 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <p><b>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{o.customerName}</Link> : o.customerName}</b>
             {d.customer?.segment && <span className="muted small"> · {d.customer.segment}</span>}</p>
           <p className="muted">{[o.customerEmail, phone, doc].filter(Boolean).join(" · ") || "Sem contato informado."}</p>
+          {o.customerPhone && o.paidAt && o.status !== "cancelado" && o.modality === "venda" && <div style={{ marginBottom: 8 }}><OrderWhats id={o.id} /></div>}
           <p>{addr || <span className="muted">Sem endereço de entrega.</span>}</p>
-          {o.notes && <p className="muted small" style={{ whiteSpace: "pre-wrap" }}>{o.notes}</p>}
+          {can(t, "sales.manage") ? (
+            <details style={{ marginTop: 8 }} open={!!o.notes}>
+              <summary className="small"><b>Nota interna</b>{o.channel === "site" && <span className="muted"> · vai também para o /pedidos do site</span>}</summary>
+              <ActionForm action={orderNoteAction} stayOpen>
+                <input type="hidden" name="id" value={o.id} />
+                <textarea name="note" defaultValue={o.notes ?? ""} rows={2} maxLength={300} aria-label="Nota interna" />
+                <div><Submit className="btn btn-ghost btn-sm">Salvar nota</Submit></div>
+              </ActionForm>
+            </details>
+          ) : o.notes && <p className="muted small" style={{ whiteSpace: "pre-wrap" }}>{o.notes}</p>}
         </section>
       </div>
 
@@ -194,6 +219,17 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               </ActionForm>
             </section>
           ))}
+          {o.status === "enviado" && canSteps.enviado && (
+            <section className="card">
+              <div className="card-head"><h2>Desfazer envio</h2></div>
+              <p className="muted small">Marcou enviado por engano? O pedido volta para Pronto e o que saiu do estoque no envio volta.{o.channel === "site" && " No site, volta para pago."}</p>
+              <ActionForm action={undoShipmentAction} confirm="Desfazer o envio deste pedido?">
+                <input type="hidden" name="id" value={o.id} />
+                <Field name="reason" label="Motivo (opcional)" />
+                <div><Submit className="btn btn-ghost">Desfazer envio</Submit></div>
+              </ActionForm>
+            </section>
+          )}
           {canCancel && can(t, "sales.cancel") && (
             <section className="card">
               <div className="card-head"><h2>{stockless ? "Cancelar lançamento" : "Cancelar"}</h2></div>

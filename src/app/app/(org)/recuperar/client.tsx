@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { recoveryWhatsappAction, registerContactAction, saveTemplateAction } from "@/app/actions/recovery";
+import { archiveCheckoutAction } from "@/app/actions/site";
 import { ActionForm, Submit } from "@/app/ui/forms";
 import { toast } from "@/app/ui/toast";
 
@@ -51,6 +52,17 @@ export function TemplateForm({ k, label, body }: { k: string; label: string; bod
       <label htmlFor={`t-${k}`}><b>{label}</b></label>
       <textarea id={`t-${k}`} name="body" defaultValue={body} rows={4} maxLength={2000} />
       <div className="row" style={{ justifyContent: "flex-end" }}><Submit className="btn btn-ghost btn-sm">Salvar mensagem</Submit></div>
+    </ActionForm>
+  );
+}
+
+/** Arquivar (teste, abandonado sem interesse): some das listas aqui e fica arquivado também no /pedidos do site. */
+export function ArchiveButton({ id, archived }: { id: string; archived: boolean }) {
+  return (
+    <ActionForm action={archiveCheckoutAction} className="row" confirm={archived ? undefined : "Arquivar este pedido (aqui e no site)?"}>
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="on" value={archived ? "0" : "1"} />
+      <Submit className="btn btn-ghost btn-sm" pendingText="…">{archived ? "Desarquivar" : "Arquivar"}</Submit>
     </ActionForm>
   );
 }

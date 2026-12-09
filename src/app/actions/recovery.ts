@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { recoveryWhatsapp, registerContact, saveTemplate } from "@/server/modules/sales/recovery";
+import { orderWhatsapp, recoveryWhatsapp, registerContact, saveTemplate } from "@/server/modules/sales/recovery";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
 
@@ -27,4 +27,9 @@ export async function saveTemplateAction(_: FormState, f: FormData): Promise<For
     revalidatePath("/app/recuperar");
     return { ok: true, message: "Mensagem salva." };
   } catch (e) { return toFormState(e); }
+}
+
+export async function orderWhatsappAction(orderId: string): Promise<{ phone?: string; text?: string; error?: string }> {
+  try { return await orderWhatsapp(await actorOf(), orderId); }
+  catch (e) { const s = toFormState(e); return { error: s?.error ?? "Não deu para montar a mensagem." }; }
 }

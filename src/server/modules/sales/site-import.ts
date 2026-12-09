@@ -11,14 +11,15 @@
  * O site é a fonte da verdade até 30/11: o pedido entra pago mesmo acima da capacidade do lote no ERP.
  */
 import { importCheckouts, type RecoveryImport } from "./recovery";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
-import { items, orderItems, orders, presaleLots, siteSync, units } from "@/server/db/schema";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { items, orderItems, orders, presaleLots, siteOutbox, siteSync, units } from "@/server/db/schema";
 import { isValidCpf } from "@/server/lib/documentos";
 import { DomainError } from "@/server/lib/errors";
 import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor } from "@/server/modules/access/context";
-import { logEvent, nextNumber, releaseAll } from "@/server/modules/sales/orders";
+import { advanceOrder, logEvent, nextNumber, releaseAll } from "@/server/modules/sales/orders";
+import { flushSiteOutbox } from "./site-outbox";
 import { housekeeping, importPartnersTx, partnerForCouponTx, syncCommissionsTx, type SiteCoupon, type SitePartner } from "@/server/modules/marketing/partners";
 
 const couponCode = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 30) || null;
@@ -45,8 +46,12 @@ export type SiteOrder = {
   endereco?: { cep?: string; rua?: string; numero?: string; complemento?: string; bairro?: string; cidade?: string; uf?: string };
   pagamento?: { id?: number | string; metodo?: string; tipo?: string; parcelas?: number; valor?: number; liquido?: number | null; data?: string };
   criado?: string; rastreio?: string; enviadoEm?: string;
+  /** número da plaquinha do Lote Fundador (calculado pelo /pedidos); arquivado no /pedidos */
+  plaquinhaDe?: number | null; arquivado?: boolean; nota?: string;
 };
-export type SitePayload = { pedidos: SiteOrder[]; modo?: string; kits?: Record<string, { frete?: number }> };
+export type SitePayload = { pedidos: SiteOrder[]; modo?: string; kits?: Record<string, { frete?: number }>;
+  /** totais do site (conferência) */
+  vendidos?: number; pacotes?: number };
 
 export type ImportResult = {
   at: string; created: string[]; canceled: string[]; skipped: number; problems: string[];
@@ -55,10 +60,15 @@ export type ImportResult = {
   partners?: { partners: number; coupons: number; contents: number; legacyPayments: number }; commissions?: number;
   /** Recuperar vendas (pedidos não pagos, lista separada) */
   recovery?: RecoveryImport;
+  /** enviados no /pedidos do site que o ERP copiou (transição) */
+  shippedFromSite?: string[];
+  /** fila ERP → site */
+  outbox?: { sent: number; failed: number };
 };
 
 const reais = (v: unknown): Cents => parseMoney(Number(v ?? 0).toFixed(2));
 const isPaid = (p: SiteOrder) => p.mp_status === "approved" || p.status === "enviado";
+const plateOf = (p: SiteOrder) => (p.plaquinha && Number.isInteger(p.plaquinhaDe) && p.plaquinhaDe! > 0 ? p.plaquinhaDe! : null);
 
 /**
  * Preço explodido em centavos, com as fórmulas para pedidos de antes de 17/11 (sem os campos novos):
@@ -102,6 +112,8 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
   for (const p of relevant) {
     try {
       await runAs(actor, "sales.manage", async (tx, ctx) => {
+        // importações ao mesmo tempo (tarefa de 5 min, aviso do site, Painel): uma por pedido de cada vez
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`site-order:${ctx.orgId}:${p.id}`}))`);
         const [existing] = await tx.select().from(orders)
           .where(and(eq(orders.channel, "site"), eq(orders.externalRef, p.id))).limit(1);
         const refunded = REFUNDED.has(String(p.mp_status));
@@ -120,6 +132,8 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
           // CPF que chegou depois (checkout novo ou busca no Mercado Pago): só preenche se o pedido ainda não tem
           const cpf = siteCpf(p);
           if (cpf && !existing.customerDoc) patch.customerDoc = cpf;
+          const plate = plateOf(p);
+          if (plate && existing.plateNo !== plate) patch.plateNo = plate;
           if (Object.keys(patch).length) await tx.update(orders).set({ ...patch, updatedAt: new Date() }).where(eq(orders.id, existing.id));
           // estorno depois de importado: cancela se ainda não foi separado/enviado
           if (refunded && ["pago", "em_producao"].includes(existing.status)) {
@@ -167,7 +181,7 @@ export async function importSiteOrders(actor: Actor, payload: SitePayload): Prom
           subtotal: toDecimalString(e.preco), discount: toDecimalString(e.descProduto), shipping: toDecimalString(e.frete), total: toDecimalString(e.total),
           paymentMethod: [p.pagamento?.metodo, p.pagamento?.tipo].filter(Boolean).join(" / ") || "mercado_pago",
           paymentRef: p.pagamento?.id !== undefined ? String(p.pagamento.id) : null, paidAt,
-          externalRef: p.id, trackingCode: p.rastreio || null, notes, createdBy: ctx.userId, createdAt: new Date(p.criado || paidAt),
+          externalRef: p.id, plateNo: plateOf(p), trackingCode: p.rastreio || null, notes, createdBy: ctx.userId, createdAt: new Date(p.criado || paidAt),
           couponCode: p.cupom ? couponCode(p.cupom.codigo) : null, partnerId: p.cupom ? await partnerForCouponTx(tx, p.cupom) : null,
           priceDetail: {
             origem: "site", precoTabela: toDecimalString(e.precoTabela), preco: toDecimalString(e.preco), campanha: p.campanha ?? (p.black ? "black-friday-2026" : null),
@@ -212,11 +226,17 @@ export async function fetchSitePartners(fetcher: typeof fetch = fetch): Promise<
 }
 
 /** Busca no site, importa e guarda o resultado (para a tela mostrar quando foi a última vez). */
-export async function syncFromSite(actor: Actor, fetcher?: typeof fetch): Promise<ImportResult> {
+/**
+ * Traz os pedidos do site. Completa (botão Atualizar, Painel, rotina diária): Embaixadores, CPFs, pedidos, Recuperar vendas,
+ * comissões. Leve (tarefa de 5 em 5 min e aviso do site): só pedidos, Recuperar vendas, comissões e a fila ERP → site.
+ * only: só aquele pedido (aviso do site na hora).
+ */
+export async function syncFromSite(actor: Actor, fetcher?: typeof fetch,
+  opts: { light?: boolean; only?: string; onPayload?: (p: SitePayload) => void } = {}): Promise<ImportResult> {
   let result: ImportResult;
   let partnerInfo: ImportResult["partners"];
   const partnerProblems: string[] = [];
-  if (process.env.SITE_PEDIDOS_SENHA) {
+  if (process.env.SITE_PEDIDOS_SENHA && !opts.light) {
     try {
       const d = await fetchSitePartners(fetcher);
       const r = await runAs(actor, "sales.manage", (tx, ctx) => importPartnersTx(tx, ctx, d.partners, d.coupons));
@@ -225,40 +245,84 @@ export async function syncFromSite(actor: Actor, fetcher?: typeof fetch): Promis
     } catch (e) {
       partnerProblems.push(`Embaixadores: ${e instanceof Error ? e.message : "erro"}`);
     }
+    // pede ao site para completar os CPFs dos pedidos antigos com o do pagador no Mercado Pago (cada pedido uma vez só)
+    try { await askSiteForCpfs(fetcher); } catch { /* site antigo ou fora do ar: segue sem */ }
   }
-  // pede ao site para completar os CPFs dos pedidos antigos com o do pagador no Mercado Pago (cada pedido uma vez só)
-  if (process.env.SITE_PEDIDOS_SENHA) {
-    try {
-      await (fetcher ?? fetch)(SITE_ORDERS_URL, { method: "POST", headers: { "x-senha": process.env.SITE_PEDIDOS_SENHA, "content-type": "application/json" },
-        body: JSON.stringify({ acao: "buscar-cpfs" }), cache: "no-store", signal: AbortSignal.timeout(25_000) });
-    } catch { /* site antigo ou fora do ar: segue sem */ }
-  }
+  // primeiro manda ao site o que mudou aqui (envio, desfazer, nota), para a leitura abaixo já vir igual
+  const outbox = await flushSiteOutbox(actor, { fetcher }).catch(() => null);
   let payload: SitePayload | null = null;
   try {
     payload = await fetchSiteOrders(fetcher);
+    opts.onPayload?.(payload);
+    if (opts.only) payload = { ...payload, pedidos: payload.pedidos.filter((p) => p?.id === opts.only) };
     result = await importSiteOrders(actor, payload);
   } catch (e) {
     result = { at: new Date().toISOString(), created: [], canceled: [], skipped: 0, lotsCreated: [], paidOnSite: 0,
       problems: [e instanceof Error ? e.message : "erro"] };
   }
-  // Recuperar vendas: lista separada dos não pagos (não toca em pedidos). Se falhar, a importação acima continua valendo.
+  if (outbox) result.outbox = { sent: outbox.sent, failed: outbox.failed };
   if (payload) {
+    // transição: envio marcado no /pedidos do site que o ERP ainda não tem (logística vale o ERP; isto só alcança o site)
+    try {
+      const r = await copyShipmentsFromSite(actor, payload);
+      if (r.shipped.length) result.shippedFromSite = r.shipped;
+      result.problems.push(...r.problems);
+    } catch (e) { result.problems.push(`Envios do site: ${e instanceof Error ? e.message : "erro"}`); }
+    // Recuperar vendas: lista separada dos não pagos (não toca em pedidos). Se falhar, a importação acima continua valendo.
     try { result.recovery = await importCheckouts(actor, payload); }
     catch (e) { result.problems.push(`Recuperar vendas: ${e instanceof Error ? e.message : "erro"}`); }
   }
   result.problems.push(...partnerProblems);
-  if (partnerInfo) {
-    result.partners = partnerInfo;
-    try {
-      result.commissions = (await runAs(actor, "sales.manage", (tx, ctx) => syncCommissionsTx(tx, ctx))).created;
-      await housekeeping(actor);
-    } catch (e) { result.problems.push(`Comissões: ${e instanceof Error ? e.message : "erro"}`); }
+  if (partnerInfo) result.partners = partnerInfo;
+  try {
+    result.commissions = (await runAs(actor, "sales.manage", (tx, ctx) => syncCommissionsTx(tx, ctx))).created;
+    if (partnerInfo) await housekeeping(actor);
+  } catch (e) { result.problems.push(`Comissões: ${e instanceof Error ? e.message : "erro"}`); }
+  // aviso de um pedido só não apaga o resumo da última importação completa
+  if (!opts.only) {
+    await runAs(actor, "sales.manage", async (tx, ctx) => {
+      await tx.insert(siteSync).values({ orgId: ctx.orgId, lastRunAt: new Date(), lastResult: result })
+        .onConflictDoUpdate({ target: siteSync.orgId, set: { lastRunAt: new Date(), lastResult: result, updatedAt: new Date() } });
+    });
   }
-  await runAs(actor, "sales.manage", async (tx, ctx) => {
-    await tx.insert(siteSync).values({ orgId: ctx.orgId, lastRunAt: new Date(), lastResult: result })
-      .onConflictDoUpdate({ target: siteSync.orgId, set: { lastRunAt: new Date(), lastResult: result, updatedAt: new Date() } });
-  });
   return result;
+}
+
+/** Botão "Buscar CPFs": o site procura no Mercado Pago o CPF do pagador dos pedidos pagos sem CPF. */
+export async function askSiteForCpfs(fetcher?: typeof fetch) {
+  const secret = process.env.SITE_PEDIDOS_SENHA;
+  if (!secret) throw new DomainError("invalid_state", "Falta a variável SITE_PEDIDOS_SENHA na Netlify do ERP.");
+  const r = await (fetcher ?? fetch)(SITE_ORDERS_URL, { method: "POST", headers: { "x-senha": secret, "content-type": "application/json" },
+    body: JSON.stringify({ acao: "buscar-cpfs" }), cache: "no-store", signal: AbortSignal.timeout(25_000) });
+  if (!r.ok) throw new DomainError("invalid_state", `O site respondeu ${r.status}.`);
+  return r.json().catch(() => ({})) as Promise<Record<string, unknown>>;
+}
+
+/**
+ * Período de transição: pedido marcado como enviado no /pedidos do site e ainda não enviado no ERP → o ERP faz o mesmo
+ * caminho de sempre (separa e baixa o estoque, com o rastreio do site), sem mandar de volta ao site nem e-mail ao cliente.
+ * Não mexe se o ERP tem algo pendente para o site (ex.: desfazer envio ainda não entregue) nem se faltar estoque (vira aviso).
+ */
+async function copyShipmentsFromSite(actor: Actor, payload: SitePayload) {
+  const out = { shipped: [] as string[], problems: [] as string[] };
+  const mode = payload.modo ?? "producao";
+  const sent = payload.pedidos.filter((p) => p?.id && p.status === "enviado" && !p.teste && (p.modo ?? mode) === mode);
+  if (!sent.length) return out;
+  const rows = await runAs(actor, "sales.read", (tx) => tx.select({ id: orders.id, ref: orders.externalRef, status: orders.status }).from(orders)
+    .where(and(eq(orders.channel, "site"), inArray(orders.externalRef, sent.map((p) => p.id)), inArray(orders.status, ["pago", "em_producao", "pronto"]))));
+  if (!rows.length) return out;
+  const pending = new Set((await runAs(actor, "sales.read", (tx) => tx.select({ ref: siteOutbox.externalRef }).from(siteOutbox)
+    .where(and(eq(siteOutbox.status, "pendente"), inArray(siteOutbox.externalRef, rows.map((r) => r.ref!)))))).map((r) => r.ref));
+  for (const r of rows) {
+    if (pending.has(r.ref!)) continue;
+    const p = sent.find((x) => x.id === r.ref)!;
+    try {
+      if (r.status !== "pronto") await advanceOrder(actor, r.id, "pronto", { note: "Separado para acompanhar o envio marcado no site." });
+      await advanceOrder(actor, r.id, "enviado", { trackingCode: p.rastreio || undefined, note: "Marcado como enviado no /pedidos do site.", fromSite: true });
+      out.shipped.push(r.ref!);
+    } catch (e) { out.problems.push(`${r.ref}: enviado no site, mas não deu para enviar no ERP (${e instanceof Error ? e.message : "erro"}).`); }
+  }
+  return out;
 }
 
 export async function getSiteSync(actor: Actor) {

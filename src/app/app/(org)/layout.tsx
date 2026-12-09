@@ -7,6 +7,7 @@ import { CommandBar } from "@/app/ui/command-bar";
 import { NoticeBell } from "@/app/ui/notice-bell";
 import { requireTenant } from "@/server/web/session";
 import { recoveryBadge } from "@/server/modules/sales/recovery";
+import { ordersBadge } from "@/server/modules/sales/seen";
 
 export default async function OrgLayout({ children }: { children: React.ReactNode }) {
   const t = await requireTenant();
@@ -17,7 +18,9 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
   const current = orgs.find((o) => o.id === t.orgId);
   // bolinha em "Recuperar vendas": novos "Para contatar" desde a última visita (se falhar, só não mostra)
   const badges: Record<string, number> = {};
-  if (flat.some((i) => i.key === "recuperar")) badges.recuperar = await recoveryBadge(t).catch(() => 0);
+  if (flat.some((i) => i.key === "recuperar")) {
+    [badges.recuperar, badges.pedidos] = await Promise.all([recoveryBadge(t).catch(() => 0), ordersBadge(t).catch(() => 0)]);
+  }
   return (
     <div className="shell">
       <aside className="side">

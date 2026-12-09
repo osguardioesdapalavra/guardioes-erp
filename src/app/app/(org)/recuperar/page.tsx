@@ -3,7 +3,7 @@ import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { markRecoverySeen, recoveryList, templates, type RecoveryFilter } from "@/server/modules/sales/recovery";
 import { requireTenant } from "@/server/web/session";
-import { ContactForm, RecoveryWhats, TemplateForm } from "./client";
+import { ArchiveButton, ContactForm, RecoveryWhats, TemplateForm } from "./client";
 
 export const metadata = { title: "Recuperar vendas" };
 
@@ -13,7 +13,7 @@ const STATE: Record<string, { label: string; cls: string }> = {
 };
 const RESULT: Record<string, string> = { vai_pagar: "vai pagar", sem_resposta: "sem resposta", desistiu: "desistiu" };
 const TABS: { k: RecoveryFilter; label: string }[] = [
-  { k: "contatar", label: "Para contatar" }, { k: "contatados", label: "Contatados" }, { k: "recuperados", label: "Recuperados" }, { k: "todos", label: "Todos" },
+  { k: "contatar", label: "Para contatar" }, { k: "contatados", label: "Contatados" }, { k: "recuperados", label: "Recuperados" }, { k: "arquivados", label: "Arquivados" }, { k: "todos", label: "Todos" },
 ];
 const brl = (v: number | string) => Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dt = (d: Date | null) => d ? d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }) : "";
@@ -62,16 +62,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                     {x.extraTries > 0 && <span className="sub">+{x.extraTries} {x.extraTries === 1 ? "tentativa" : "tentativas"}</span>}</td>
                   <td>{x.kitName}{x.couponCode && <span className="sub mono">cupom {x.couponCode}</span>}</td>
                   <td className="num">{brl(x.amount)}</td>
-                  <td><span className={`badge ${st.cls}`}>{st.label}</span>
+                  <td><span className={`badge ${st.cls}`}>{st.label}</span>{x.archivedAt && <span className="sub">arquivado</span>}
                     {x.payState === "substituido" && x.replacedBy && <span className="sub">pago no {x.replacedBy}</span>}
                     {(x.payState === "pago" || x.payState === "recuperado") && x.paidAt && <span className="sub">pago {dt(x.paidAt)}</span>}</td>
                   <td>{x.contactedAt ? <>{dt(x.contactedAt)}{x.contactResult && <span className="sub">{RESULT[x.contactResult]}</span>}</>
                     : x.whatsAt ? <span className="sub">WhatsApp aberto {dt(x.whatsAt)}</span> : <span className="sub">—</span>}</td>
-                  {manage && <td>{open && (
+                  {manage && <td>
                     <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                      <RecoveryWhats id={x.id} disabled={x.phone ? null : "Sem WhatsApp neste pedido"} />
-                      <ContactForm id={x.id} result={x.contactResult} />
-                    </div>)}</td>}
+                      {open && !x.archivedAt && <RecoveryWhats id={x.id} disabled={x.phone ? null : "Sem WhatsApp neste pedido"} />}
+                      {open && !x.archivedAt && <ContactForm id={x.id} result={x.contactResult} />}
+                      {(open || x.payState === "substituido" || x.archivedAt) && <ArchiveButton id={x.id} archived={!!x.archivedAt} />}
+                    </div></td>}
                 </tr>
               );
             })}</tbody>
@@ -79,7 +80,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
         )}
       </section>
       <details className="card" style={{ marginTop: 16 }}>
-        <summary><b>Mensagens do WhatsApp</b> <span className="sub">editáveis · use {"{primeiro_nome}"}, {"{pedido}"}, {"{kit}"}, {"{total}"}, {"{cupom}"} e {"{link}"}</span></summary>
+        <summary><b>Mensagens do WhatsApp</b> <span className="sub">editáveis (recuperação e pedido pago/enviado) · use {"{primeiro_nome}"}, {"{pedido}"}, {"{kit}"}, {"{total}"}, {"{cupom}"}, {"{link}"} e {"{rastreio}"}</span></summary>
         <p className="sub" style={{ margin: "8px 0" }}>O {"{link}"} leva ao site com o kit (e o cupom, se a pessoa usou): o link antigo do Mercado Pago expira, então não é enviado.</p>
         {manage ? tpl.map((x) => <TemplateForm key={x.key} k={x.key} label={x.label} body={x.body} />)
           : tpl.map((x) => <p key={x.key}><b>{x.label}</b><br />{x.body}</p>)}
