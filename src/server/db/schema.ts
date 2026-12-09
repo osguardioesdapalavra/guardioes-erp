@@ -1068,6 +1068,8 @@ export const customers = erp.table("customers", {
   minOrderPacks: integer("min_order_packs").notNull().default(30),
   creditLimit: numeric("credit_limit", { precision: 14, scale: 2 }),
   portalPdv: boolean("portal_pdv").notNull().default(false),
+  /** 0045: loja revendedora (lojista). Marca sozinho com portal, faturado/consignado ou pedido de revenda. */
+  reseller: boolean("reseller").notNull().default(false),
   notes: text("notes"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),

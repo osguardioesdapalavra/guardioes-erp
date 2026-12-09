@@ -74,7 +74,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           <summary><b>Cadastro e condições</b> <span className="muted small">(dados, endereço, tabela de preço, prazo)</span></summary>
           <div style={{ marginTop: 12 }}>
             <CustomerForm sellers={(await listSellers(t)).map((x) => ({ id: x.s.id, name: x.s.name }))} action={updateCustomerAction} tables={d.tables} segments={segments}
-              initial={{ id: c.id, person: c.person, name: c.name, tradeName: c.tradeName ?? "", doc: c.doc ?? "", ie: c.ie ?? "", ieStatus: c.ieStatus,
+              initial={{ id: c.id, reseller: c.reseller, person: c.person, name: c.name, tradeName: c.tradeName ?? "", doc: c.doc ?? "", ie: c.ie ?? "", ieStatus: c.ieStatus,
                 segment: c.segment ?? "", contactName: c.contactName ?? "", phone: c.phone ?? "", whatsapp: c.whatsapp ?? "", email: c.email ?? "",
                 cep: c.cep ?? "", street: c.street ?? "", number: c.number ?? "", complement: c.complement ?? "", district: c.district ?? "", city: c.city ?? "",
                 uf: c.uf ?? "", ibge: c.ibge ?? "", priceTableId: c.priceTableId ?? "", sellerId: c.sellerId ?? "", defaultModality: c.defaultModality, paymentDays: String(c.paymentDays),

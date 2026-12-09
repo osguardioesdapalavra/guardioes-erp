@@ -9,7 +9,7 @@ export type CustomerFormInitial = {
   id?: string; person: "pf" | "pj"; name: string; tradeName: string; doc: string; ie: string; ieStatus: string; segment: string;
   contactName: string; phone: string; whatsapp: string; email: string;
   cep: string; street: string; number: string; complement: string; district: string; city: string; uf: string; ibge: string;
-  priceTableId: string; sellerId?: string; defaultModality: string; paymentDays: string; settleRule: string; consignPrice: string; suggestedPrice: string; notes: string;
+  priceTableId: string; sellerId?: string; reseller?: boolean; defaultModality: string; paymentDays: string; settleRule: string; consignPrice: string; suggestedPrice: string; notes: string;
 };
 
 const ADDR = { cep: "cep", street: "street", number: "number", complement: "complement", district: "district", city: "city", uf: "uf" };
@@ -21,12 +21,22 @@ export function CustomerForm({ action, initial, tables, segments, sellers = [] }
   const [person, setPerson] = useState(initial.person);
   const [modality, setModality] = useState(initial.defaultModality);
   const [ie, setIe] = useState(initial.ieStatus);
+  // Lojista (revende) ou Consumidor final. Cadastro novo: empresa já vem como Lojista; dá para trocar.
+  const [tipo, setTipo] = useState<"lojista" | "consumidor" | null>(initial.reseller === undefined ? null : initial.reseller ? "lojista" : "consumidor");
+  const tipoAtual = tipo ?? (person === "pj" ? "lojista" : "consumidor");
   return (
     <ActionForm action={action} stayOpen>
       {initial.id && <input type="hidden" name="id" value={initial.id} />}
       <div className="grid grid-2">
         <section className="card">
           <div className="card-head"><h2>Quem é</h2></div>
+          <div className="field">
+            <span style={{ fontWeight: 800, fontSize: 14 }}>Tipo de cliente</span>
+            <div className="row">
+              <label className="check"><input type="radio" name="tipo" value="lojista" checked={tipoAtual === "lojista"} onChange={() => setTipo("lojista")} /> Lojista (revende)</label>
+              <label className="check"><input type="radio" name="tipo" value="consumidor" checked={tipoAtual === "consumidor"} onChange={() => setTipo("consumidor")} /> Consumidor final</label>
+            </div>
+          </div>
           <div className="field">
             <span style={{ fontWeight: 800, fontSize: 14 }}>Pessoa</span>
             <div className="row">

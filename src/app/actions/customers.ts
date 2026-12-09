@@ -15,7 +15,7 @@ const fields = (f: FormData): CustomerInput => ({
   phone: str(f, "phone"), whatsapp: str(f, "whatsapp"), email: str(f, "email"),
   cep: str(f, "cep"), street: str(f, "street"), number: str(f, "number"), complement: str(f, "complement"), district: str(f, "district"),
   city: str(f, "city"), uf: str(f, "uf"), ibge: str(f, "ibge"),
-  priceTableId: str(f, "priceTableId"), sellerId: str(f, "sellerId"), defaultModality: (str(f, "defaultModality") || "venda") as "venda",
+  priceTableId: str(f, "priceTableId"), sellerId: str(f, "sellerId"), defaultModality: (str(f, "defaultModality") || "venda") as "venda", reseller: f.get("tipo") ? f.get("tipo") === "lojista" : undefined,
   paymentDays: str(f, "paymentDays") || "0", settleRule: (str(f, "settleRule") || "mensal") as "mensal",
   consignPrice: str(f, "consignPrice"), suggestedPrice: str(f, "suggestedPrice"), notes: str(f, "notes"),
 });

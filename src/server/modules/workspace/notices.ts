@@ -66,7 +66,7 @@ async function compute(tx: Tx, ctx: TenantCtx): Promise<Notice[]> {
   if (can(ctx, "crm.read")) {
     const [r] = await q<{ n: number }>(tx, sql`select count(*)::int as n from erp.reseller_applications where status in ('novo', 'em_analise')`);
     if (r.n) out.push({ key: `revendedores:${r.n}`, urgent: false, area: "Portal do Lojista", day: today,
-      title: `${r.n} loja(s) querendo revender`, text: "Cadastro feito pelo site: aprove ou recuse.", href: "/app/comercial/revendedores", cta: "Analisar" });
+      title: `${r.n} loja(s) querendo revender`, text: "Cadastro feito pelo site: aprove ou recuse.", href: "/app/comercial/revendedores?status=novo", cta: "Analisar" });
   }
   if (can(ctx, "finance.read")) {
     const [f] = await q<{ rec_n: number; rec: string; pay_n: number; pay: string; today_n: number; today_v: string }>(tx, sql`

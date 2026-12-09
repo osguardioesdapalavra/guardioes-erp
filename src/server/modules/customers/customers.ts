@@ -55,6 +55,8 @@ export const customerSchema = z.object({
   settleRule: z.enum(["mensal", "quinzenal", "visita", "outro"]).default("mensal"),
   consignPrice: money("Preço negociado"),
   suggestedPrice: money("Preço sugerido"),
+  /** loja revendedora (aparece em Comercial › Revendedores) */
+  reseller: z.boolean().optional(),
   notes: opt(2000),
 }).superRefine((d, c) => {
   if (d.doc && d.person === "pf" && d.doc.length !== 11) c.addIssue({ code: "custom", path: ["doc"], message: "Pessoa física usa CPF (11 números)." });
@@ -93,7 +95,7 @@ export async function updateCustomer(actor: Actor, id: string, input: CustomerIn
   });
 }
 
-export type CustomerFilter = { q?: string; segment?: string; channel?: string; modality?: string; sellerId?: string };
+export type CustomerFilter = { q?: string; segment?: string; channel?: string; modality?: string; sellerId?: string; reseller?: boolean };
 
 export async function listCustomers(actor: Actor, f: CustomerFilter = {}) {
   return runAs(actor, "sales.read", async (tx) => {
@@ -105,6 +107,7 @@ export async function listCustomers(actor: Actor, f: CustomerFilter = {}) {
         ilike(customers.city, `%${q}%`), dq.length >= 4 ? or(ilike(customers.doc, `%${dq}%`), ilike(customers.phone, `%${dq}%`)) : undefined)!);
     }
     if (f.segment) where.push(eq(customers.segment, f.segment));
+    if (f.reseller !== undefined) where.push(eq(customers.reseller, f.reseller));
     if (f.channel) where.push(eq(customers.originChannel, f.channel));
     if (f.sellerId && /^[0-9a-f-]{36}$/.test(f.sellerId)) where.push(eq(customers.sellerId, f.sellerId));
     if (f.modality === "venda" || f.modality === "faturada" || f.modality === "consignacao") where.push(eq(customers.defaultModality, f.modality));
