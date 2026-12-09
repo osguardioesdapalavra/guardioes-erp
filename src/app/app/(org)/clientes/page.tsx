@@ -6,18 +6,22 @@ import { customerSegments, listCustomers, priceTableNames } from "@/server/modul
 import { CHANNEL_LABEL, type OrderChannel } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 import { ComTabs } from "../comercial/tabs";
+import { Cadastros } from "./cadastros";
+import { listApplications } from "@/server/modules/portal/portal";
 
 export const metadata = { title: "Clientes" };
 const MOD = { venda: "Venda", faturada: "Faturada", consignacao: "Consignação" } as const;
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; segmento?: string; modalidade?: string; vendedor?: string; tipo?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string; segmento?: string; modalidade?: string; vendedor?: string; tipo?: string; situacao?: string }> }) {
   const t = await requireTenant();
   if (!can(t, "sales.read")) return <NoAccess />;
   const sp = await searchParams;
   const q = sp.q?.trim() || undefined;
-  const [rows, segments, tables] = await Promise.all([
+  const cadastros = sp.tipo === "cadastros";
+  const [rows, segments, tables, apps] = await Promise.all([
     listCustomers(t, { q, segment: sp.segmento || undefined, modality: sp.modalidade || undefined, sellerId: sp.vendedor || undefined,
-      reseller: sp.tipo === "lojistas" ? true : sp.tipo === "consumidores" ? false : undefined }), customerSegments(t), priceTableNames(t)]);
+      reseller: sp.tipo === "lojistas" ? true : sp.tipo === "consumidores" ? false : undefined }), customerSegments(t), priceTableNames(t),
+    can(t, "crm.read") ? listApplications(t, null) : Promise.resolve({ rows: [], pending: 0 })]);
   const tipoTab = (key: string | null, label: string) => {
     const u = new URLSearchParams(Object.entries({ q, segmento: sp.segmento, modalidade: sp.modalidade, vendedor: sp.vendedor, tipo: key ?? undefined })
       .filter(([, v]) => v) as [string, string][]).toString();
@@ -28,13 +32,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
   return (
     <>
       <div className="page-head">
-        <div><h1>Clientes</h1><p>Um cadastro para todos, separado em <b>Lojistas</b> (revendem: aparecem também em Revendedores) e <b>Consumidores finais</b> (site, Mercado Livre, marketplaces, redes sociais: entram sozinhos).</p></div>
+        <div><h1>Clientes</h1><p>Um cadastro só para todos: <b>Lojistas</b> (revendedores) e <b>Consumidores finais</b> (site, Mercado Livre, marketplaces, redes sociais: entram sozinhos). Lojas que se cadastram pelo site chegam em <b>Cadastros do site</b>.</p></div>
         {can(t, "sales.manage") && <Link className="btn btn-accent" href="/app/clientes/novo">Novo cliente</Link>}
       </div>
       <ComTabs on="clientes" />
       <nav className="tabs tabs-sub" aria-label="Tipo de cliente" style={{ marginBottom: 12 }}>
         {tipoTab(null, "Todos")}{tipoTab("lojistas", "Lojistas")}{tipoTab("consumidores", "Consumidores finais")}
+        {can(t, "crm.read") && <Link href="/app/clientes?tipo=cadastros" className={cadastros ? "on" : ""}>Cadastros do site{apps.pending ? <span className="nav-dot" style={{ marginLeft: 6 }}>{apps.pending}</span> : null}</Link>}
       </nav>
+      {cadastros ? <Cadastros actor={t} situacao={sp.situacao} /> : (
       <section className="card">
         <form className="row filters" action="/app/clientes" style={{ flexWrap: "wrap", alignItems: "flex-end", gap: 10, marginBottom: 10 }}>
           <div className="field" style={{ margin: 0 }}><label htmlFor="q">Buscar</label>
@@ -53,7 +59,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
             <thead><tr><th>Cliente</th><th>Segmento</th><th>Cidade</th><th>Compra</th><th>Pedidos</th><th>Total comprado</th><th>Último pedido</th></tr></thead>
             <tbody>{rows.map(({ c, orders, spent, lastAt }) => (
               <tr key={c.id}>
-                <td><Link href={`/app/clientes/${c.id}`}><b>{c.tradeName || c.name}</b></Link>{c.reseller && <> <span className="badge info">Lojista</span></>}
+                <td><Link href={`/app/clientes/${c.id}`}><b>{c.tradeName || c.name}</b></Link>{c.reseller && <> <span className="badge info">Lojista</span></>}{c.portalEnabled && <> <span className="badge ok">Portal</span></>}
                   <div className="muted small">{[c.tradeName ? c.name : null, doc(c.doc)].filter(Boolean).join(" · ") || c.email}</div></td>
                 <td>{c.segment ?? <span className="muted">—</span>}</td>
                 <td>{c.city ? `${c.city}${c.uf ? `/${c.uf}` : ""}` : <span className="muted">—</span>}</td>
@@ -67,6 +73,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
           </table></div>
         )}
       </section>
+      )}
     </>
   );
 }

@@ -12,7 +12,6 @@ export function ComTabs({ on, month }: { on: "visao" | "metas" | "vendedores" | 
       {tab("metas", "/app/comercial/metas", "Metas")}
       {tab("vendedores", "/app/comercial/vendedores", "Vendedores")}
       {tab("clientes", "/app/clientes", "Clientes")}
-      {tab("revendedores", "/app/comercial/revendedores", "Revendedores")}
       {tab("comissoes", `/app/comercial/comissoes${q}`, "Comissões")}
     </nav>
   );

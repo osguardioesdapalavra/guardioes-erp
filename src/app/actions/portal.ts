@@ -20,7 +20,7 @@ export async function approveApplicationAction(_: FormState, f: FormData): Promi
       priceTableId: str(f, "priceTableId") || null, creditApproved: on(f, "creditApproved"), consignApproved: on(f, "consignApproved"),
       minOrderPacks: str(f, "minOrderPacks") || "30", paymentDays: str(f, "paymentDays") || null, note: str(f, "note"),
     }));
-    revalidatePath("/app/comercial/revendedores"); revalidatePath("/app");
+    revalidatePath("/app/clientes"); revalidatePath("/app");
   } catch (e) { return toFormState(e); }
   redirect(`/app/clientes/${customerId}?aprovado=1`);
 }
@@ -28,13 +28,13 @@ export async function approveApplicationAction(_: FormState, f: FormData): Promi
 export async function rejectApplicationAction(_: FormState, f: FormData): Promise<FormState> {
   try {
     await rejectApplication(await actorOf(), str(f, "id"), { note: str(f, "note"), notify: on(f, "notify"), message: str(f, "message") });
-    revalidatePath("/app/comercial/revendedores"); revalidatePath("/app");
+    revalidatePath("/app/clientes"); revalidatePath("/app");
   } catch (e) { return toFormState(e); }
-  redirect("/app/comercial/revendedores");
+  redirect("/app/clientes?tipo=cadastros");
 }
 
 export async function reviewApplicationAction(_: FormState, f: FormData): Promise<FormState> {
-  try { await markInReview(await actorOf(), str(f, "id")); revalidatePath("/app/comercial/revendedores"); return { ok: true, message: "Marcado como em análise.", at: Date.now() }; }
+  try { await markInReview(await actorOf(), str(f, "id")); revalidatePath("/app/clientes"); return { ok: true, message: "Marcado como em análise.", at: Date.now() }; }
   catch (e) { return toFormState(e); }
 }
 
