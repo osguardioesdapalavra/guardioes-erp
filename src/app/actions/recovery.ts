@@ -22,7 +22,7 @@ export async function registerContactAction(_: FormState, f: FormData): Promise<
   } catch (e) { return toFormState(e); }
 }
 
-/** Botão de WhatsApp do pedido: devolve o link wa.me e grava "WhatsApp: {modelo}" no histórico. */
+/** Botão de WhatsApp do pedido: devolve o link do WhatsApp e grava "WhatsApp: {modelo}" no histórico. */
 export async function orderWhatsappAction(orderId: string, key?: string): Promise<{ url?: string; label?: string; at?: string; error?: string }> {
   try {
     const r = await orderWhatsappSend(await actorOf(), orderId, key);

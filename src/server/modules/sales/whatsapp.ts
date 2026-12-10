@@ -2,7 +2,7 @@
  * Botão de WhatsApp com mensagem pronta (10/12/2026, fase 1 de "Mensagens ao cliente").
  * Os textos ficam TODOS aqui (TEMPLATES): a fase 2 transforma este objeto na tela de edição (erp.message_templates
  * guarda só o que for editado; o que não foi editado vem daqui).
- * Abre https://wa.me/55{número}?text={mensagem}. Marketplaces (Mercado Livre, Amazon, Shopee, TikTok) não têm botão:
+ * Abre https://api.whatsapp.com/send?phone=55{número}&text={mensagem} (o wa.me estraga emojis no computador). Marketplaces (Mercado Livre, Amazon, Shopee, TikTok) não têm botão:
  * a regra deles proíbe contato fora da plataforma. Cancelado/estornado: sem botão.
  */
 
@@ -123,4 +123,5 @@ export function renderMessage(body: string, v: MessageVars) {
   return body.replace(/\{(\w+)\}/g, (m, k) => map[k] ?? m);
 }
 
-export const waLink = (phone: string, text: string) => `https://wa.me/55${phone}?text=${encodeURIComponent(text)}`;
+/** api.whatsapp.com e não wa.me: o redirecionamento do wa.me estraga os emojis (aparecem como �) no WhatsApp do computador. */
+export const waLink = (phone: string, text: string) => `https://api.whatsapp.com/send?phone=55${phone}&text=${encodeURIComponent(text)}`;

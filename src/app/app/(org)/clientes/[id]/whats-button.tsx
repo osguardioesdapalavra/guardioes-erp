@@ -19,7 +19,7 @@ export function WhatsButton({ customerId, portalUserId, disabled }: { customerId
           const r = await portalWhatsappAction(customerId, portalUserId);
           if (!r.phone || !r.text) { w?.close(); toast(r.error ?? "Não deu para montar a mensagem.", "error"); return; }
           const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
-          const url = mobile ? `https://wa.me/${r.phone}?text=${encodeURIComponent(r.text)}`
+          const url = mobile ? `https://api.whatsapp.com/send?phone=${r.phone}&text=${encodeURIComponent(r.text)}`
             : `https://web.whatsapp.com/send?phone=${r.phone}&text=${encodeURIComponent(r.text)}`;
           if (w) w.location.href = url; else window.location.href = url;
         } finally { setBusy(false); }

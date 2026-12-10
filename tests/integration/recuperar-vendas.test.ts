@@ -140,7 +140,7 @@ describe("Recuperar vendas", () => {
     const [c] = await adminSql()`select id from erp.site_checkouts where external_ref = 'GP-C'`;
     const w = await recoveryWhatsapp(o.actor, c.id);
     expect(w.text).toBe("Oi, Ana! Aqui é o Daniel, dos Guardiões da Palavra 😊\nPercebi que você começou um pedido (3 Blind Boxes), mas ele ficou aguardando pagamento. Ficou alguma dúvida? Se quiser, te ajudo a concluir por aqui.\nSe quiser fazer de novo, é por aqui: https://osguardioesdapalavra.com.br/?cupom=NATAL10#kits");
-    expect(w.url.startsWith("https://wa.me/5547999990000?text=")).toBe(true);
+    expect(w.url.startsWith("https://api.whatsapp.com/send?phone=5547999990000&text=")).toBe(true);
     const [r] = await adminSql()`select id from erp.site_checkouts where external_ref = 'GP-R'`;
     expect((await recoveryWhatsapp(o.actor, r.id)).text).toMatch(/^Oi, Caio! Vi que o pagamento do seu pedido \*GP-R\* não foi aprovado/);
   });

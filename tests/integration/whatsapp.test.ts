@@ -64,7 +64,7 @@ describe("WhatsApp: 3 pedidos", () => {
     console.log("PAGO →", a.url);
     expect(a.label).toBe("Pedido confirmado");
     expect(a.text).toBe("Oi, Fabiane! Aqui é o Daniel, dos Guardiões da Palavra 😊\nRecebemos o seu pedido *GP-YGQSU* (3 Blind Boxes · Combo Explorador) e ficamos muito felizes! 🙌\nEle será postado em até 3 dias úteis e eu te aviso em cada etapa.\nQue esses Guardiões levem boas conversas sobre a Palavra para a sua casa. Deus abençoe a sua família! 💛");
-    expect(a.url.startsWith("https://wa.me/5547999990000?text=Oi%2C%20Fabiane!")).toBe(true);
+    expect(a.url.startsWith("https://api.whatsapp.com/send?phone=5547999990000&text=Oi%2C%20Fabiane!")).toBe(true);
     const sep = await orderWhatsappSend(o.actor, by("GP-YGQSU").id, "separado");
     expect(sep.label).toBe("Separado / em preparação");
 
@@ -74,7 +74,7 @@ describe("WhatsApp: 3 pedidos", () => {
     expect(b.text).toContain("Boa notícia, João! 🚚");
     expect(b.text).toContain("Código de rastreio: *AB123456789BR*");
     expect(b.text).toContain("https://rastreamento.correios.com.br/app/index.php?objetos=AB123456789BR");
-    expect(b.url.startsWith("https://wa.me/5547988887777?text=")).toBe(true);
+    expect(b.url.startsWith("https://api.whatsapp.com/send?phone=5547988887777&text=")).toBe(true);
 
     await expect(orderWhatsappSend(o.actor, by("GP-MELI1").id)).rejects.toThrow(/marketplace/);
     console.log("MERCADO LIVRE → sem botão");

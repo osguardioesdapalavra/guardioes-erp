@@ -26,7 +26,7 @@ export default async function Page() {
     const d = (o.customerPhone ?? "").replace(/\D/g, "");
     if (d.length < 10) return null;
     const msg = `Olá, ${o.customerName.split(" ")[0]}! Aqui é dos Guardiões da Palavra. Para gerar a etiqueta do seu pedido ${formatOrderNumber(o.number)}, os Correios pedem o CPF de quem vai receber. Pode me mandar por aqui?`;
-    return `https://wa.me/55${d.replace(/^55(?=\d{10,11}$)/, "")}?text=${encodeURIComponent(msg)}`;
+    return `https://api.whatsapp.com/send?phone=55${d.replace(/^55(?=\d{10,11}$)/, "")}&text=${encodeURIComponent(msg)}`;
   };
   const byId = new Map([...q.toPick, ...q.picked].map((x) => [x.o.id, x.o]));
   const labelCell = (id: string) => {

@@ -9,7 +9,7 @@ type Terms = { payment: string; delivery: string; freight: string; validity: str
 /** depois de gerar: sem provedor de e-mail, oferece WhatsApp / e-mail próprio / copiar link */
 function Manual({ m, documentId, orderId, phone }: { m: NonNullable<NonNullable<SendState>["manual"]>; documentId?: string; orderId: string; phone?: string | null }) {
   const wa = phone ? phone.replace(/\D/g, "") : "";
-  const waUrl = `https://wa.me/${wa ? (wa.startsWith("55") ? wa : `55${wa}`) : ""}?text=${encodeURIComponent(m.text)}`;
+  const waUrl = wa ? `https://api.whatsapp.com/send?phone=${wa.startsWith("55") ? wa : `55${wa}`}&text=${encodeURIComponent(m.text)}` : `https://api.whatsapp.com/send?text=${encodeURIComponent(m.text)}`;
   const mail = `mailto:${m.to}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.text)}`;
   const mark = (to: string) => { if (documentId) void markSentAction(documentId, orderId, to); };
   return (

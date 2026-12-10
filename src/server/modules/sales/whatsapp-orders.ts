@@ -1,4 +1,4 @@
-/** WhatsApp no pedido: monta a mensagem da situação, grava no histórico ("WhatsApp: {modelo}") e devolve o link wa.me. */
+/** WhatsApp no pedido: monta a mensagem da situação, grava no histórico ("WhatsApp: {modelo}") e devolve o link do WhatsApp. */
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { customers, orderEvents, orderItems, orders } from "@/server/db/schema";
 import { DomainError } from "@/server/lib/errors";
