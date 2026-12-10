@@ -119,7 +119,7 @@ function Panel({ d }: { d: OrigemMetrics }) {
         <div className="card-head"><h2>Por semana</h2>
           <span className="small"><Dot c={NAVY} /> Novas contas <Dot c={YELLOW} /> Fichas escaneadas <Dot c="#9aa0b8" /> Visitas</span></div>
         {wk.length === 0 ? <p className="muted">Sem dados no período.</p> : (
-          <svg viewBox={`0 0 ${wk.length * 64 + 10} 170`} width="100%" role="img" aria-label="Novas contas, fichas e visitas por semana">
+          <svg viewBox={`0 0 ${Math.max(wk.length, 13) * 64 + 10} 170`} width="100%" style={{ maxHeight: 220 }} role="img" aria-label="Novas contas, fichas e visitas por semana">
             {wk.map(([k, w], i) => {
               const x = 10 + i * 64; const h = (v: number) => (v / wmax) * 120;
               return (
@@ -154,14 +154,14 @@ function Panel({ d }: { d: OrigemMetrics }) {
         <section className="card" style={{ marginTop: 0 }}>
           <div className="card-head"><h2>Guardiões que mais saíram</h2><span className="muted small">pelas fichas escaneadas</span></div>
           {small && <p className="muted small">Amostra pequena ({n(f.total)} fichas): com menos de 150, diferença para o esperado costuma ser acaso.</p>}
-          <div className="table-wrap"><table>
+          {guards.length === 0 ? <p className="muted">Nenhuma ficha escaneada no período ainda.</p> : <div className="table-wrap"><table>
             <thead><tr><th>Guardião</th><th>Raridade</th><th className="num">Qtd</th><th className="num">% do total</th><th className="num">Esperado (caixa de 15)</th></tr></thead>
             <tbody>{guards.map((g) => (
               <tr key={g.id}><td>{g.name}</td><td>{g.rar}</td><td className="num">{n(g.q)}</td><td className="num">{pctTxt(g.share)}</td>
                 <td className="num">{g.exp === undefined ? "—" : <>{pctTxt(g.exp)} {small ? null : Math.abs(g.diff) > 3
                   ? <span className={`badge ${g.diff > 0 ? "warn" : "info"}`}>{g.diff > 0 ? "acima" : "abaixo"}</span> : <span className="badge ok">ok</span>}</>}</td></tr>
             ))}</tbody>
-          </table></div>
+          </table></div>}
         </section>
       </div>
     </>
