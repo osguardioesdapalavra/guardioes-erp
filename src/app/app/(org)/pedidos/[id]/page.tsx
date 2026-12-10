@@ -3,7 +3,9 @@ import { notFound } from "next/navigation";
 import { advanceOrderAction, cancelOrderAction, confirmDraftAction, payOrderAction } from "@/app/actions/sales";
 import { orderNoteAction, retrySiteAction, undoShipmentAction } from "@/app/actions/site";
 import { siteOutboxFor } from "@/server/modules/sales/site-outbox";
-import { OrderWhats } from "./order-whats";
+import { WhatsMenu } from "../whats-menu";
+import { lastWhatsapp, whatsContext } from "@/server/modules/sales/whatsapp-orders";
+import { TEMPLATES, whatsPlan } from "@/server/modules/sales/whatsapp";
 import { confirmPortalOrderAction, refusePortalOrderAction } from "@/app/actions/portal";
 import { InvoiceForm } from "./invoice-form";
 import { todayIn } from "@/server/lib/dates";
@@ -66,6 +68,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   // pedido do site: o que o ERP mandou (ou ainda vai mandar) ao /pedidos
   const sitePend = o.channel === "site" && o.externalRef ? (await siteOutboxFor(t, o.externalRef)).filter((x) => x.status === "pendente") : [];
   const ACT: Record<string, string> = { enviado: "envio", reabrir: "desfazer envio", nota: "nota", arquivar: "arquivar", desarquivar: "desarquivar" };
+  // botão de WhatsApp (mensagem da situação; marketplace, cancelado e estornado não têm)
+  const [wctx, wlast] = await Promise.all([whatsContext(t, [o.id]), lastWhatsapp(t, [o.id])]);
+  const wplan = whatsPlan({ status: o.status, channel: o.channel, modality: o.modality, refundedAt: o.refundedAt, customerName: o.customerName,
+    phone: wctx.get(o.id)?.phone, reseller: wctx.get(o.id)?.reseller });
+  const wl = wlast.get(o.id);
   const doc = o.customerDoc ? (o.customerDoc.length === 14 ? formatCnpj(o.customerDoc) : o.customerDoc.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4")) : null;
   return (
     <>
@@ -76,7 +83,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <p>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{d.lot && <> · {d.lot.name}</>} · {channelLabel(o)}
             {d.parent && <> · acerto do <Link href={`/app/pedidos/${d.parent.id}`}>consignado {formatOrderNumber(d.parent.number)}</Link></>}{o.externalRef && <> · {o.externalRef}</>}{o.plateNo && <> · <b>plaquinha nº {o.plateNo}</b></>} · sai de {d.unit?.name} · criado em {fmt.format(o.createdAt)}</p>
         </div>
-        {o.status === "aberto" && !portalPending && can(t, "sales.manage") && <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link>}
+        <div className="row" style={{ gap: 8, alignItems: "flex-start" }}>
+          {wplan.show && <WhatsMenu orderId={o.id} options={wplan.options.map((k) => ({ key: k, label: TEMPLATES[k].label }))}
+            disabled={wplan.phone ? null : "sem WhatsApp"} last={wl ? { at: wl.at.toISOString(), note: wl.note } : null} />}
+          {o.status === "aberto" && !portalPending && can(t, "sales.manage") && <Link className="btn btn-ghost" href={`/app/pedidos/${o.id}/editar`}>Editar</Link>}
+        </div>
       </div>
 
       {sitePend.length > 0 && (
@@ -146,7 +157,6 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <p><b>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{o.customerName}</Link> : o.customerName}</b>
             {d.customer?.segment && <span className="muted small"> · {d.customer.segment}</span>}</p>
           <p className="muted">{[o.customerEmail, phone, doc].filter(Boolean).join(" · ") || "Sem contato informado."}</p>
-          {o.customerPhone && o.paidAt && o.status !== "cancelado" && o.modality === "venda" && <div style={{ marginBottom: 8 }}><OrderWhats id={o.id} /></div>}
           <p>{addr || <span className="muted">Sem endereço de entrega.</span>}</p>
           {can(t, "sales.manage") ? (
             <details style={{ marginTop: 8 }} open={!!o.notes}>

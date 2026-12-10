@@ -799,3 +799,16 @@ dl.kv > div { display: contents; }
 /* bolinha de novidades no menu (Recuperar vendas) */
 .nav-dot { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: #e5484d; color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
 .nav a[aria-current="page"] .nav-dot { background: var(--navy); }
+
+/* botão de WhatsApp do pedido (verde, com menu das outras mensagens) */
+.btn-whats { background: #1e9e52; border-color: #1e9e52; color: #fff; }
+.btn-whats:hover:not(:disabled) { background: #178544; border-color: #178544; color: #fff; }
+.btn-whats:disabled { background: #e6e6e2; border-color: #e6e6e2; color: #77776f; }
+.whats { display: inline-flex; flex-direction: column; gap: 4px; min-width: 120px; }
+.whats-btns { display: inline-flex; gap: 2px; }
+.btn-whats-more { padding-left: 8px; padding-right: 8px; }
+.whats-sub { font-size: 11.5px; color: var(--text-2); line-height: 1.3; }
+.whats-menu { display: flex; flex-direction: column; border: 1px solid var(--line, #deded8); border-radius: 10px; background: #fff; overflow: hidden; }
+.whats-menu button { text-align: left; padding: 7px 10px; font: inherit; font-size: 13px; background: none; border: 0; cursor: pointer; }
+.whats-menu button:hover { background: #eef8f1; }
+.whats-menu button + button { border-top: 1px solid var(--line, #deded8); }

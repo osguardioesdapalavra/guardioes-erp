@@ -16,7 +16,7 @@ type Seed = {
   attributes?: Record<string, string>; description?: string;
 };
 
-const PERSONAGENS: [string, string, string, boolean?][] = [
+export const PERSONAGENS: [string, string, string, boolean?][] = [
   ["01", "Noé", "Raro"], ["02", "Abraão", "Raro"], ["03", "Moisés", "Raro"], ["04", "Sansão", "Comum"],
   ["05", "Davi", "Comum"], ["06", "Salomão", "Comum"], ["07", "Jonas", "Comum"], ["08", "Baleia de Jonas", "Incomum", true],
   ["09", "Daniel", "Comum"], ["10", "Leão da Cova", "Incomum", true], ["11", "Ester", "Comum"], ["12", "Maria", "Raro"],

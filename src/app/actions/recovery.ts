@@ -1,14 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { orderWhatsapp, recoveryWhatsapp, registerContact, saveTemplate } from "@/server/modules/sales/recovery";
+import { recoveryWhatsapp, registerContact } from "@/server/modules/sales/recovery";
+import { orderWhatsappSend } from "@/server/modules/sales/whatsapp-orders";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
 
 const actorOf = async () => { const t = await requireTenant(); return { userId: t.userId, orgId: t.orgId, ip: t.ip }; };
 
-export async function recoveryWhatsappAction(id: string): Promise<{ phone?: string; text?: string; error?: string }> {
-  try { const r = await recoveryWhatsapp(await actorOf(), id); revalidatePath("/app/recuperar"); return r; }
+export async function recoveryWhatsappAction(id: string): Promise<{ url?: string; error?: string }> {
+  try { const r = await recoveryWhatsapp(await actorOf(), id); revalidatePath("/app/recuperar"); return { url: r.url }; }
   catch (e) { const s = toFormState(e); return { error: s?.error ?? "Não deu para montar a mensagem." }; }
 }
 
@@ -21,15 +22,11 @@ export async function registerContactAction(_: FormState, f: FormData): Promise<
   } catch (e) { return toFormState(e); }
 }
 
-export async function saveTemplateAction(_: FormState, f: FormData): Promise<FormState> {
+/** Botão de WhatsApp do pedido: devolve o link wa.me e grava "WhatsApp: {modelo}" no histórico. */
+export async function orderWhatsappAction(orderId: string, key?: string): Promise<{ url?: string; label?: string; at?: string; error?: string }> {
   try {
-    await saveTemplate(await actorOf(), str(f, "key"), str(f, "body"));
-    revalidatePath("/app/recuperar");
-    return { ok: true, message: "Mensagem salva." };
-  } catch (e) { return toFormState(e); }
-}
-
-export async function orderWhatsappAction(orderId: string): Promise<{ phone?: string; text?: string; error?: string }> {
-  try { return await orderWhatsapp(await actorOf(), orderId); }
-  catch (e) { const s = toFormState(e); return { error: s?.error ?? "Não deu para montar a mensagem." }; }
+    const r = await orderWhatsappSend(await actorOf(), orderId, key);
+    revalidatePath("/app/pedidos"); revalidatePath(`/app/pedidos/${orderId}`);
+    return { url: r.url, label: r.label, at: r.at };
+  } catch (e) { const s = toFormState(e); return { error: s?.error ?? "Não deu para montar a mensagem." }; }
 }

@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
-import { markRecoverySeen, recoveryList, templates, type RecoveryFilter } from "@/server/modules/sales/recovery";
+import { markRecoverySeen, recoveryList, type RecoveryFilter } from "@/server/modules/sales/recovery";
 import { requireTenant } from "@/server/web/session";
-import { ArchiveButton, ContactForm, RecoveryWhats, TemplateForm } from "./client";
+import { ArchiveButton, ContactForm, RecoveryWhats } from "./client";
 
 export const metadata = { title: "Recuperar vendas" };
 
@@ -23,7 +23,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   if (!can(t, "sales.read")) return <NoAccess />;
   const { f, m } = await searchParams;
   const filter = (TABS.some((x) => x.k === f) ? f : "contatar") as RecoveryFilter;
-  const [r, tpl] = await Promise.all([recoveryList(t, filter, m), templates(t)]);
+  const r = await recoveryList(t, filter, m);
   await markRecoverySeen(t);
   const manage = can(t, "sales.manage");
   return (
@@ -79,12 +79,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           </table></div>
         )}
       </section>
-      <details className="card" style={{ marginTop: 16 }}>
-        <summary><b>Mensagens do WhatsApp</b> <span className="sub">editáveis (recuperação e pedido pago/enviado) · use {"{primeiro_nome}"}, {"{pedido}"}, {"{kit}"}, {"{total}"}, {"{cupom}"}, {"{link}"} e {"{rastreio}"}</span></summary>
-        <p className="sub" style={{ margin: "8px 0" }}>O {"{link}"} leva ao site com o kit (e o cupom, se a pessoa usou): o link antigo do Mercado Pago expira, então não é enviado.</p>
-        {manage ? tpl.map((x) => <TemplateForm key={x.key} k={x.key} label={x.label} body={x.body} />)
-          : tpl.map((x) => <p key={x.key}><b>{x.label}</b><br />{x.body}</p>)}
-      </details>
+      <p className="sub" style={{ marginTop: 16 }}>WhatsApp: "Iniciou e não pagou" (ou "Problema no pagamento", se o cartão foi recusado) com o link do site para refazer o pedido, já com o cupom que a pessoa usou. O link antigo do Mercado Pago expira, então não é enviado.</p>
       <p className="sub" style={{ marginTop: 12 }}>LGPD: o contato é só sobre esse pedido. Depois de 90 dias sem pagamento, nome, CPF, endereço, telefone e e-mail são apagados automaticamente.</p>
     </>
   );

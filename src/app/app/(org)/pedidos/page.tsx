@@ -13,6 +13,9 @@ import { overdueConsignments } from "@/server/modules/consignment/consignment";
 import { getSiteSync } from "@/server/modules/sales/site-import";
 import { requireTenant } from "@/server/web/session";
 import { SiteSync } from "./site-sync";
+import { WhatsMenu } from "./whats-menu";
+import { lastWhatsapp, whatsContext } from "@/server/modules/sales/whatsapp-orders";
+import { TEMPLATES, whatsPlan } from "@/server/modules/sales/whatsapp";
 import { SiteStrip } from "./site-strip";
 import { lastSiteChecks, type SiteCheck } from "@/server/modules/sales/site-check";
 import { markListSeen } from "@/server/modules/sales/seen";
@@ -53,7 +56,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
     listLots(t), listOrders(t, { ...filter, status }), orderSummary(t, filter), productionDemand(t, { lotId: lotDemand }), getSiteSync(t),
     listChannelSkus(t), can(t, "catalog.read") ? listItems(t) : Promise.resolve([]),
   ]);
-  const [late, checks] = await Promise.all([overdueConsignments(t), lastSiteChecks(t, 1)]);
+  const ids = rows.map((r) => r.order.id);
+  const [late, checks, wctx, wlast] = await Promise.all([overdueConsignments(t), lastSiteChecks(t, 1), whatsContext(t, ids), lastWhatsapp(t, ids)]);
   await markListSeen(t, "pedidos").catch(() => undefined);
   const check = checks[0]?.data as SiteCheck | undefined;
   const count = (s: OrderStatus) => summary.find((x) => x.status === s)?.n ?? 0;
@@ -174,7 +178,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
             {manage && !status && !filtered && <p><Link className="btn btn-accent" href="/app/pedidos/novo">Criar o primeiro pedido</Link></p>}</div>
         ) : (
           <div className="table-wrap"><table>
-            <thead><tr><th>Nº</th><th>Cliente</th><th>Canal</th><th>Tipo</th><th>Itens</th><th>Total</th><th>Status</th><th>Data</th></tr></thead>
+            <thead><tr><th>Nº</th><th>Cliente</th><th>Canal</th><th>Tipo</th><th>Itens</th><th>Total</th><th>Status</th><th>Data</th><th>WhatsApp</th></tr></thead>
             <tbody>{rows.map(({ order: o, lotName, itemsCount }) => (
               <tr key={o.id}>
                 <td><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link>{o.externalRef && <div className="muted small">{o.externalRef}</div>}</td>
@@ -186,6 +190,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
                 <td className="money">{formatBRL(parseMoney(o.total))}</td>
                 <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} priceDetail={o.priceDetail} /></td>
                 <td>{fmt.format(o.createdAt)}{o.paidAt && <div className="muted small">pago {fmt.format(o.paidAt)}</div>}</td>
+                <td>{(() => {
+                  const c = wctx.get(o.id);
+                  const p = whatsPlan({ status: o.status, channel: o.channel, modality: o.modality, refundedAt: o.refundedAt, customerName: o.customerName,
+                    phone: c?.phone, reseller: c?.reseller });
+                  if (!p.show) return null;
+                  const l = wlast.get(o.id);
+                  return <WhatsMenu orderId={o.id} options={p.options.map((k) => ({ key: k, label: TEMPLATES[k].label }))}
+                    disabled={p.phone ? null : "sem WhatsApp"} last={l ? { at: l.at.toISOString(), note: l.note } : null} />;
+                })()}</td>
               </tr>
             ))}</tbody>
           </table></div>

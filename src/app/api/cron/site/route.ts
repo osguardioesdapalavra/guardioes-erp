@@ -3,6 +3,7 @@ import { getDb } from "@/server/db/client";
 import type { Actor } from "@/server/modules/access/context";
 import { cronKeyOk } from "@/server/modules/marketing/monthly";
 import { runSiteCheck } from "@/server/modules/sales/site-check";
+import { origemPrefetch } from "@/server/modules/insights/origem";
 import { syncFromSite, type SitePayload } from "@/server/modules/sales/site-import";
 
 /**
@@ -20,7 +21,9 @@ export async function POST(req: Request) {
     try {
       const res = await syncFromSite(actor, undefined, { light: true, onPayload: (p) => { payload = p; } });
       const check = payload ? await runSiteCheck(actor, { payload }).catch(() => null) : null;
-      report.push({ org: r.org_id, created: res.created, problems: res.problems.slice(0, 5), outbox: res.outbox, ok: check?.ok ?? null });
+      // painel Coleção Origem: período de 30 dias sempre fresco (cache de 10 min) e um teste de conexão por dia
+      const origem = process.env.SITE_WEBHOOK_SECRET ? await origemPrefetch(actor).catch(() => null) : null;
+      report.push({ org: r.org_id, created: res.created, problems: res.problems.slice(0, 5), outbox: res.outbox, ok: check?.ok ?? null, origem: origem?.error ?? (origem ? "ok" : null) });
     } catch (e) { report.push({ org: r.org_id, error: e instanceof Error ? e.message.slice(0, 160) : "erro" }); }
   }
   return Response.json({ ok: true, report }, { headers: { "cache-control": "no-store" } });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { recoveryWhatsappAction, registerContactAction, saveTemplateAction } from "@/app/actions/recovery";
+import { recoveryWhatsappAction, registerContactAction } from "@/app/actions/recovery";
 import { archiveCheckoutAction } from "@/app/actions/site";
 import { ActionForm, Submit } from "@/app/ui/forms";
 import { toast } from "@/app/ui/toast";
@@ -10,17 +10,14 @@ import { toast } from "@/app/ui/toast";
 export function RecoveryWhats({ id, disabled }: { id: string; disabled?: string | null }) {
   const [busy, setBusy] = useState(false);
   return (
-    <button type="button" className="btn btn-primary btn-sm" disabled={busy || !!disabled} title={disabled ?? "Abrir o WhatsApp com a mensagem pronta"}
+    <button type="button" className="btn btn-sm btn-whats" disabled={busy || !!disabled} title={disabled ?? "Abrir o WhatsApp com a mensagem pronta"}
       onClick={async () => {
         const w = window.open("about:blank", "_blank");
         setBusy(true);
         try {
           const r = await recoveryWhatsappAction(id);
-          if (!r.phone || !r.text) { w?.close(); toast(r.error ?? "Não deu para montar a mensagem.", "error"); return; }
-          const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
-          const url = mobile ? `https://wa.me/${r.phone}?text=${encodeURIComponent(r.text)}`
-            : `https://web.whatsapp.com/send?phone=${r.phone}&text=${encodeURIComponent(r.text)}`;
-          if (w) w.location.href = url; else window.location.href = url;
+          if (!r.url) { w?.close(); toast(r.error ?? "Não deu para montar a mensagem.", "error"); return; }
+          if (w) w.location.href = r.url; else window.location.href = r.url;
         } finally { setBusy(false); }
       }}>
       {busy ? "Abrindo…" : "WhatsApp"}
@@ -45,16 +42,6 @@ export function ContactForm({ id, result }: { id: string; result: string | null 
   );
 }
 
-export function TemplateForm({ k, label, body }: { k: string; label: string; body: string }) {
-  return (
-    <ActionForm action={saveTemplateAction} stayOpen>
-      <input type="hidden" name="key" value={k} />
-      <label htmlFor={`t-${k}`}><b>{label}</b></label>
-      <textarea id={`t-${k}`} name="body" defaultValue={body} rows={4} maxLength={2000} />
-      <div className="row" style={{ justifyContent: "flex-end" }}><Submit className="btn btn-ghost btn-sm">Salvar mensagem</Submit></div>
-    </ActionForm>
-  );
-}
 
 /** Arquivar (teste, abandonado sem interesse): some das listas aqui e fica arquivado também no /pedidos do site. */
 export function ArchiveButton({ id, archived }: { id: string; archived: boolean }) {

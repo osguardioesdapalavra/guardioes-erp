@@ -2,14 +2,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { createLot } from "@/server/modules/sales/orders";
-import { fillTemplate, importCheckouts, recoveryBadge, recoveryList, markRecoverySeen, recoveryWhatsapp, registerContact, retryLink, saveTemplate } from "@/server/modules/sales/recovery";
+import { importCheckouts, recoveryBadge, recoveryList, markRecoverySeen, recoveryWhatsapp, registerContact, retryLink } from "@/server/modules/sales/recovery";
 import { importSiteOrders, type SiteOrder } from "@/server/modules/sales/site-import";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
 beforeEach(resetDb);
 
 const H = 3600_000, D = 24 * H;
-const NOW = Date.parse("2026-12-09T15:00:00Z");
+const NOW = Date.now() + 60_000;   // pagamento logo depois do contato registrado agora
 const iso = (ms: number) => new Date(ms).toISOString();
 const base = (id: string, over: Partial<SiteOrder> = {}): SiteOrder => ({
   id, kit: "k3", modo: "producao", status: "aguardando", mp_status: null, preco: 99.9, precoTabela: 99.9, freteTabela: 19.9, freteBase: 19.9, frete: 19.9, total: 119.8,
@@ -105,7 +105,7 @@ describe("Recuperar vendas", () => {
     await importSiteOrders(o.actor, { modo: "producao", pedidos: [pa, pb], kits: { k3: { frete: 19.9 } } });
     await importCheckouts(o.actor, { modo: "producao", pedidos: [pa, pb] }, NOW);
     expect(await ordersCount(o.org.orgId)).toBe(2);
-    const l = await recoveryList(o.actor, "recuperados", "2026-12");
+    const l = await recoveryList(o.actor, "recuperados", new Date(NOW).toISOString().slice(0, 7));
     expect(l.summary).toMatchObject({ recoveredCount: 1, recoveredAmount: 119.8 });
   });
 
@@ -130,14 +130,19 @@ describe("Recuperar vendas", () => {
     expect(row.anonymized_at).not.toBeNull();
   });
 
-  it("mensagens editáveis e link com cupom", async () => {
+  it("WhatsApp de recuperação: texto do modelo, link do site com o cupom e 'Problema no pagamento' para recusado", async () => {
     const o = await setup();
     expect(retryLink("NATAL10")).toBe("https://osguardioesdapalavra.com.br/?cupom=NATAL10#kits");
-    await saveTemplate(o.actor, "recuperacao.abandonado", "Olá {primeiro_nome}, seu {kit} te espera: {link}");
-    await importCheckouts(o.actor, { modo: "producao", pedidos: [base("GP-C", { criado: iso(NOW - 3 * D), cupom: { codigo: "natal10" } })] }, NOW);
-    const [r] = await adminSql()`select id from erp.site_checkouts where external_ref = 'GP-C'`;
-    const w = await recoveryWhatsapp(o.actor, r.id);
-    expect(w.text).toBe("Olá Ana, seu 3 Blind Boxes te espera: https://osguardioesdapalavra.com.br/?cupom=NATAL10#kits");
-    expect(fillTemplate("{x} {pedido}", { customerName: null, externalRef: "GP-1", kitName: null, amount: "1", couponCode: null })).toBe("{x} GP-1");
+    await importCheckouts(o.actor, { modo: "producao", pedidos: [
+      base("GP-C", { criado: iso(NOW - 3 * D), cupom: { codigo: "natal10" }, cliente: { nome: "ANA SOUZA", whatsapp: "+55 (47) 99999-0000" } }),
+      base("GP-R", { mp_status: "rejected", cliente: { nome: "caio", whatsapp: "47988887777" } }),
+    ] }, NOW);
+    const [c] = await adminSql()`select id from erp.site_checkouts where external_ref = 'GP-C'`;
+    const w = await recoveryWhatsapp(o.actor, c.id);
+    expect(w.text).toBe("Oi, Ana! Aqui é o Daniel, dos Guardiões da Palavra 😊\nPercebi que você começou um pedido (3 Blind Boxes), mas ele ficou aguardando pagamento. Ficou alguma dúvida? Se quiser, te ajudo a concluir por aqui.\nSe quiser fazer de novo, é por aqui: https://osguardioesdapalavra.com.br/?cupom=NATAL10#kits");
+    expect(w.url.startsWith("https://wa.me/5547999990000?text=")).toBe(true);
+    const [r] = await adminSql()`select id from erp.site_checkouts where external_ref = 'GP-R'`;
+    expect((await recoveryWhatsapp(o.actor, r.id)).text).toMatch(/^Oi, Caio! Vi que o pagamento do seu pedido \*GP-R\* não foi aprovado/);
   });
+
 });

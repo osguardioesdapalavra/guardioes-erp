@@ -1362,3 +1362,14 @@ export const siteChecks = erp.table("site_checks", {
 });
 
 Object.assign(tables, { site_outbox: siteOutbox, list_seen: listSeen, site_checks: siteChecks });
+
+// ---------------------------------------------------------------- 0046 painel Coleção Origem
+
+export const siteMetricsCache = erp.table("site_metrics_cache", {
+  orgId: uuid("org_id").notNull(),
+  key: text("key").notNull(),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull(),
+  fetchedAt: ts("fetched_at").notNull().defaultNow(),
+});
+
+Object.assign(tables, { site_metrics_cache: siteMetricsCache });

@@ -24,6 +24,7 @@ import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import type { SitePayload } from "./site-import";
 import { enqueueSiteTx, flushSiteOutbox } from "./site-outbox";
+import { normalizePhone, RECOVERY_LINK_LINE, renderMessage, TEMPLATES, waLink, type TemplateKey } from "./whatsapp";
 
 const DAY = 86400_000;
 const OPEN = ["aguardando", "abandonado", "recusado"] as const;
@@ -36,18 +37,6 @@ const isTestOrder = (p: SitePayload["pedidos"][number]) =>
   !!p.teste || TEST_EMAILS.has(String(p.cliente?.email ?? "").trim().toLowerCase()) || /^teste do daniel$/i.test(String(p.cliente?.nome ?? "").trim());
 
 export const SITE_LINK = "https://osguardioesdapalavra.com.br";
-export const DEFAULT_TEMPLATES: Record<string, { label: string; body: string }> = {
-  "recuperacao.aguardando": { label: "Aguardando pagamento",
-    body: "Oi, {primeiro_nome}! Aqui é o Daniel, dos Guardiões da Palavra. Vi que o seu pedido {pedido} ({kit}) ficou aguardando o pagamento. Ficou alguma dúvida ou posso te ajudar a concluir? 🙂\nSe quiser fazer de novo, é por aqui: {link}" },
-  "recuperacao.abandonado": { label: "Abandonado",
-    body: "Oi, {primeiro_nome}! Aqui é o Daniel, dos Guardiões da Palavra 😊 Vi que você começou um pedido ({kit}) e ele não foi concluído. Ficou alguma dúvida? Se ainda quiser, é só fazer por aqui: {link}" },
-  "pedido.pago": { label: "Pedido pago (separando)",
-    body: "Oi, {primeiro_nome}! Aqui é o Daniel, dos Guardiões da Palavra 😊 Recebemos o pagamento do seu pedido {pedido} ({kit}). Já estamos separando com carinho e te aviso quando for postado!" },
-  "pedido.enviado": { label: "Pedido enviado (rastreio)",
-    body: "Oi, {primeiro_nome}! Seu pedido {pedido} foi postado 🎉 Código de rastreio: {rastreio}. Qualquer dúvida, é só me chamar por aqui!" },
-  "recuperacao.recusado": { label: "Pagamento recusado",
-    body: "Oi, {primeiro_nome}! O pagamento do pedido {pedido} não foi aprovado pelo cartão. Acontece bastante, fica tranquilo(a) 🙂 Se quiser, dá para pagar por Pix pelo site: {link}\nPosso te ajudar?" },
-};
 
 const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
 const phoneOf = (v: unknown) => { const d = digits(v).replace(/^55(?=\d{10,11}$)/, ""); return d.length >= 10 && d.length <= 11 ? d : null; };
@@ -223,47 +212,30 @@ export async function registerContact(actor: Actor, id: string, input: z.input<t
   });
 }
 
-// ---------------------------------------------------------------- mensagens
+// ---------------------------------------------------------------- mensagens (textos em whatsapp.ts)
 
-export async function templates(actor: Actor) {
-  return runAs(actor, "sales.read", async (tx) => {
-    const saved = await tx.select().from(messageTemplates);
-    return Object.entries(DEFAULT_TEMPLATES).map(([key, t]) => ({ key, label: t.label, body: saved.find((s) => s.key === key)?.body ?? t.body, custom: saved.some((s) => s.key === key) }));
-  });
-}
-
-export async function saveTemplate(actor: Actor, key: string, body: string) {
-  if (!DEFAULT_TEMPLATES[key]) throw new DomainError("validation", "Modelo desconhecido.");
-  const b = body.trim();
-  if (b.length < 5 || b.length > 2000) throw new DomainError("validation", "A mensagem precisa ter entre 5 e 2.000 caracteres.");
-  return runAs(actor, "sales.manage", async (tx, ctx) => {
-    await tx.insert(messageTemplates).values({ orgId: ctx.orgId, key, body: b, updatedBy: ctx.userId })
-      .onConflictDoUpdate({ target: [messageTemplates.orgId, messageTemplates.key], set: { body: b, updatedBy: ctx.userId, updatedAt: new Date() } });
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "template.updated", entityType: "message_template", data: { key }, ip: actor.ip });
-  });
+/** Texto do modelo: o editado (erp.message_templates, fase 2) ou o padrão de whatsapp.ts. */
+export async function templateBody(tx: Tx, key: TemplateKey) {
+  const [saved] = await tx.select({ body: messageTemplates.body }).from(messageTemplates).where(eq(messageTemplates.key, `whats.${key}`));
+  return saved?.body ?? TEMPLATES[key].body;
 }
 
 /** link do site para refazer o pedido (o link do Mercado Pago expira): com o cupom, se tinha */
 export const retryLink = (coupon: string | null) => coupon ? `${SITE_LINK}/?cupom=${encodeURIComponent(coupon)}#kits` : `${SITE_LINK}/#kits`;
 
-export function fillTemplate(body: string, r: { customerName: string | null; externalRef: string; kitName: string | null; amount: string; couponCode: string | null; tracking?: string | null }) {
-  const first = (r.customerName ?? "").trim().split(/\s+/)[0] || "tudo bem";
-  const v: Record<string, string> = { primeiro_nome: first, pedido: r.externalRef, kit: r.kitName ?? "", cupom: r.couponCode ?? "",
-    total: `R$ ${Number(r.amount).toFixed(2).replace(".", ",")}`, link: retryLink(r.couponCode), rastreio: r.tracking || "(em breve)" };
-  return body.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? m);
-}
-
-/** mensagem pronta para o botão de WhatsApp (registra que foi aberto) */
+/** WhatsApp em Recuperar vendas: "Iniciou e não pagou" (+ link do site com o kit e o cupom) ou "Problema no pagamento". */
 export async function recoveryWhatsapp(actor: Actor, id: string) {
-  const tpl = Object.fromEntries((await templates(actor)).map((t) => [t.key, t.body]));
   return runAs(actor, "sales.manage", async (tx, ctx) => {
     const [r] = await tx.select().from(siteCheckouts).where(eq(siteCheckouts.id, id));
     if (!r) throw new DomainError("not_found", "Pedido não encontrado.");
-    if (!r.phone) throw new DomainError("validation", "Este pedido não tem WhatsApp (ou os dados já foram apagados).");
-    const key = r.payState === "recusado" ? "recuperacao.recusado" : r.payState === "abandonado" ? "recuperacao.abandonado" : "recuperacao.aguardando";
+    const phone = normalizePhone(r.phone);
+    if (!phone) throw new DomainError("validation", "Este pedido não tem WhatsApp (ou os dados já foram apagados).");
+    const key: TemplateKey = r.payState === "recusado" ? "pagamento_recusado" : "nao_pagou";
+    const body = (await templateBody(tx, key)) + "\n" + RECOVERY_LINK_LINE;
+    const text = renderMessage(body, { customerName: r.customerName, pedido: r.externalRef, kit: r.kitName, link: retryLink(r.couponCode) });
     await tx.update(siteCheckouts).set({ whatsAt: new Date() }).where(eq(siteCheckouts.id, id));
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "recovery.whatsapp", entityType: "site_checkout", entityId: id, data: { ref: r.externalRef, key }, ip: actor.ip });
-    return { phone: `55${r.phone}`, text: fillTemplate(tpl[key], r) };
+    return { phone: `55${phone}`, text, url: waLink(phone, text) };
   });
 }
 
@@ -279,21 +251,4 @@ export async function archiveCheckout(actor: Actor, id: string, archived: boolea
     return r.externalRef;
   });
   await flushSiteOutbox(actor, { ref });
-}
-
-/** WhatsApp no pedido pago: mensagem pela situação (pago/separando ou enviado com rastreio), com os textos editáveis. */
-export async function orderWhatsapp(actor: Actor, orderId: string) {
-  const tpl = Object.fromEntries((await templates(actor)).map((t) => [t.key, t.body]));
-  return runAs(actor, "sales.read", async (tx, ctx) => {
-    const [o] = await tx.select().from(orders).where(eq(orders.id, orderId));
-    if (!o) throw new DomainError("not_found", "Pedido não encontrado.");
-    const phone = phoneOf(o.customerPhone);
-    if (!phone) throw new DomainError("validation", "Este pedido não tem WhatsApp do cliente.");
-    const key = o.status === "enviado" || o.status === "entregue" ? "pedido.enviado" : "pedido.pago";
-    const lines = (await tx.execute(sql`select description, qty from erp.order_items where order_id = ${o.id} order by id`)) as unknown as { description: string; qty: number }[];
-    const kit = lines.map((l) => (l.qty > 1 ? `${l.qty} × ${l.description}` : l.description)).join(", ");
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.whatsapp", entityType: "order", entityId: o.id, data: { key }, ip: actor.ip });
-    return { phone: `55${phone}`, text: fillTemplate(tpl[key], { customerName: o.customerName, externalRef: o.externalRef ?? `P${String(o.number).padStart(5, "0")}`,
-      kitName: kit, amount: o.total, couponCode: o.couponCode, tracking: o.trackingCode }) };
-  });
 }
