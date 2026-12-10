@@ -25,6 +25,7 @@ export const MENU: MenuGroup[] = [
   ] },
   { label: "Marketing", items: [
     { key: "embaixadores", label: "Embaixadores", href: "/app/influenciadores", match: ["/app/influenciadores"], anyOf: ["sales.read"] },
+    { key: "origem", label: "Coleção Origem", href: "/app/origem", match: ["/app/origem"], anyOf: ["sales.read"] },
   ] },
   { label: "Cadastros", items: [
     { key: "cadastros", label: "Cadastros", href: "/app/cadastros",
@@ -62,6 +63,7 @@ export const ACTIONS: { key: string; label: string; href: string; anyOf: Permiss
   { key: "metas", label: "Metas do mês", href: "/app/comercial/metas", anyOf: ["sales.read"], words: "meta objetivo" },
   { key: "comercial", label: "Comercial do mês", href: "/app/comercial", anyOf: ["sales.read"], words: "vendas vendedores ranking" },
   { key: "embaixadores", label: "Embaixadores", href: "/app/influenciadores", anyOf: ["sales.read"], words: "influenciador cupom repasse" },
+  { key: "origem", label: "Coleção Origem", href: "/app/origem", anyOf: ["sales.read"], words: "album ficha qr missao quiz familias experiencia" },
   { key: "funcionarios", label: "Funcionários", href: "/app/cadastros/funcionarios", anyOf: ["team.read"], words: "equipe pessoa acesso colaborador" },
   { key: "recuperar", label: "Recuperar vendas do site", href: "/app/recuperar", anyOf: ["sales.read"], words: "abandonado carrinho nao pago recusado whatsapp recuperar" },
   { key: "avisos", label: "Avisos", href: "/app/avisos", anyOf: [], words: "alerta notificacao pendencia" },

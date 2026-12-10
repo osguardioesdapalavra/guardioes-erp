@@ -5,8 +5,8 @@
  * Cache de 10 minutos no banco; se o site falhar, mostra o último guardado com o aviso da hora.
  */
 import { createHmac } from "node:crypto";
-import { eq } from "drizzle-orm";
-import { siteMetricsCache } from "@/server/db/schema";
+import { and, eq, isNull, like, sql } from "drizzle-orm";
+import { items, packJobInputs, packJobs, siteMetricsCache } from "@/server/db/schema";
 import { runAs, type Actor } from "@/server/modules/access/context";
 
 export const ORIGEM_URL = () => process.env.SITE_ORIGEM_METRICAS_URL || "https://osguardioesdapalavra.com.br/.netlify/functions/origem-metricas";
@@ -86,4 +86,14 @@ export async function origemPrefetch(actor: Actor) {
     });
   }
   return origemMetrics(actor, 30);
+}
+
+/** Quantos de cada Guardião foram embalados (Produção › Embalagem, figuras escolhidas), por SKU ORI-xx. */
+export async function packedByGuardian(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx) => {
+    const rows = await tx.select({ sku: items.sku, qty: sql<string>`sum(${packJobInputs.qty})::text` })
+      .from(packJobInputs).innerJoin(packJobs, eq(packJobs.id, packJobInputs.packJobId)).innerJoin(items, eq(items.id, packJobInputs.itemId))
+      .where(and(isNull(packJobs.canceledAt), like(items.sku, "ORI-%"))).groupBy(items.sku);
+    return Object.fromEntries(rows.map((r) => [r.sku, Math.round(Number(r.qty))]));
+  });
 }

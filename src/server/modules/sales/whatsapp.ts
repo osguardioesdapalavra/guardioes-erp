@@ -36,8 +36,12 @@ Acompanhe aqui: {link_rastreio}
 Qualquer coisa, é só me chamar por aqui 🙏` },
   chegou: { label: "Chegou?", body:
 `{primeiro_nome}, os Guardiões chegaram? 😍
-Quem saiu para vocês? Me conta (se puder, manda uma foto, eu adoro ver!) 📸
-Escaneando o QR da ficha, a família abre o álbum e faz a missão juntos: {link_album}` },
+
+Sabia que eles têm um *álbum digital*? Lá você marca quem saiu, acompanha quantos faltam pra completar os 15 e desbloqueia a história e a missão de cada Guardião! 🛡️📖
+
+É só escanear o QR da ficha ou entrar aqui: {link_album}
+
+E me conta: quem saiu pra vocês? Se puder, manda uma foto, eu adoro ver! 📸` },
   avaliacao: { label: "Pedir avaliação", body:
 `Oi, {primeiro_nome}! Espero que a família esteja curtindo os Guardiões 😊
 Posso te pedir um favor? Sua opinião ajuda muito outras famílias a conhecerem o projeto: {link_avaliacao}
