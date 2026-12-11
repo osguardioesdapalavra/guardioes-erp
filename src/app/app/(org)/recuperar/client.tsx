@@ -15,7 +15,7 @@ export function RecoveryWhats({ id, disabled }: { id: string; disabled?: string 
         const w = window.open("about:blank", "_blank");
         setBusy(true);
         try {
-          const r = await recoveryWhatsappAction(id);
+          const r = await safe(() => recoveryWhatsappAction(id));
           if (!r.url) { w?.close(); toast(r.error ?? "Não deu para montar a mensagem.", "error"); return; }
           if (w) w.location.href = r.url; else window.location.href = r.url;
         } finally { setBusy(false); }
@@ -52,4 +52,16 @@ export function ArchiveButton({ id, archived }: { id: string; archived: boolean 
       <Submit className="btn btn-ghost btn-sm" pendingText="…">{archived ? "Desarquivar" : "Arquivar"}</Submit>
     </ActionForm>
   );
+}
+
+/**
+ * Se a página foi aberta antes de uma atualização do ERP, o botão perde a ligação com o servidor ("Failed to find Server Action").
+ * Aí fecha a aba em branco, avisa e recarrega a página sozinho, em vez de deixar a aba vazia.
+ */
+async function safe<T extends { error?: string }>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); }
+  catch {
+    setTimeout(() => window.location.reload(), 1200);
+    return { error: "O ERP foi atualizado. Recarregando a página: clique de novo em seguida." } as T;
+  }
 }

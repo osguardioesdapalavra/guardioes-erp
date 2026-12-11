@@ -18,7 +18,7 @@ export function WhatsMenu({ orderId, options, disabled, last }: {
     const w = window.open("about:blank", "_blank");   // abre já no clique (senão o navegador bloqueia)
     setBusy(true); setOpen(false);
     try {
-      const r = await orderWhatsappAction(orderId, key);
+      const r = await safe(() => orderWhatsappAction(orderId, key));
       if (!r.url) { w?.close(); toast(r.error ?? "Não deu para montar a mensagem.", "error"); return; }
       if (w) w.location.href = r.url; else window.location.href = r.url;
       setSent({ at: r.at!, note: `WhatsApp: ${r.label}` });
@@ -54,4 +54,16 @@ function fmtWhen(iso: string) {
   const day = (x: Date) => x.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
   if (day(d) === day(now)) return `enviado hoje ${hm}`;
   return `enviado ${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" })} ${hm}`;
+}
+
+/**
+ * Se a página foi aberta antes de uma atualização do ERP, o botão perde a ligação com o servidor ("Failed to find Server Action").
+ * Aí fecha a aba em branco, avisa e recarrega a página sozinho, em vez de deixar a aba vazia.
+ */
+async function safe<T extends { error?: string }>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); }
+  catch {
+    setTimeout(() => window.location.reload(), 1200);
+    return { error: "O ERP foi atualizado. Recarregando a página: clique de novo em seguida." } as T;
+  }
 }
