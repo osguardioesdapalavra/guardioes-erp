@@ -96,9 +96,11 @@ describe("etiquetas pelo Melhor Envio", () => {
       .rejects.toMatchObject({ fields: { "recipient.customerDoc": expect.any(String) } });
     const quotes = await quoteLabel(o.actor, { orderId: o.orderId, recipient, pkg: { width: 18, length: 25, height: 5, weightG: 130 } }, me.f);
     expect(quotes.map((q) => [q.service, q.price, q.error === null])).toEqual([["PAC", 19.4, true], ["SEDEX", 31.9, true], [".Package", 0, false]]);
-    expect(me.calls.filter((c) => c.url.endsWith("/shipment/calculate"))).toHaveLength(1);   // Correios já veio: não cota de novo
-    const calc = me.calls.find((c) => c.url.endsWith("/shipment/calculate"))!;
-    expect(calc.body).toMatchObject({ from: { postal_code: "89266464" }, to: { postal_code: "89200000" }, package: { weight: 0.13 }, options: { insurance_value: 0 } });
+    expect(me.calls.filter((c) => c.url.endsWith("/shipment/calculate"))).toHaveLength(2);   // transportadoras com o valor declarado + Correios com seguro mínimo
+    const [calcCarriers, calcCorreios] = me.calls.filter((c) => c.url.endsWith("/shipment/calculate"));
+    expect(calcCorreios.body).toMatchObject({ from: { postal_code: "89266464" }, to: { postal_code: "89200000" }, package: { weight: 0.13 }, options: { insurance_value: 0 }, services: "1,2,17" });
+    // Jadlog e afins: seguro = valor declarado dos produtos (senão o Melhor Envio recusa com 422)
+    expect((calcCarriers.body as { options: { insurance_value: number } }).options.insurance_value).toBeGreaterThanOrEqual(1);
     // destinatário conferido ficou no pedido, com auditoria
     const ord = (await getOrder(o.actor, o.orderId)).order;
     expect(ord.customerDoc).toBe("52998224725");

@@ -7,7 +7,8 @@
  *   2. Cotar → lista de serviços com preço e prazo.
  *   3. Comprar → carrinho → pagamento com o saldo da carteira → gerar → a etiqueta fica salva no pedido (shipments).
  *   4. Imprimir (um ou vários pedidos num PDF só, 10x15 para a térmica) e, se preciso, cancelar (o valor volta à carteira).
- * Seguro mínimo (insurance_value 0) e envio com declaração de conteúdo (non_commercial), por decisão do Daniel.
+ * Seguro mínimo (insurance_value 0) nos Correios e envio com declaração de conteúdo (non_commercial), por decisão do Daniel.
+ * Jadlog e outras transportadoras exigem o seguro igual ao valor declarado dos produtos (mínimo R$ 1,00).
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -136,6 +137,12 @@ type MeQuote = { id: number; name?: string; price?: string | number; custom_pric
   error?: string; company?: { name?: string } };
 
 const CORREIOS_IDS = [1, 2, 17];   // PAC, SEDEX, Mini Envios
+/**
+ * Seguro: Correios aceita o mínimo (0). As outras transportadoras (Jadlog e afins) exigem o valor declarado
+ * igual ao dos produtos da declaração de conteúdo e de pelo menos R$ 1,00 (erro 422 do Melhor Envio).
+ */
+const insuranceFor = (serviceId: number, declared: number) => (CORREIOS_IDS.includes(serviceId) ? 0 : Math.max(1, Math.round(declared * 100) / 100));
+const declaredOf = (lines: { qty: number | string; unitPrice: string | number }[]) => lines.reduce((a, l) => a + Number(l.qty) * Number(l.unitPrice), 0);
 const SHIPPABLE = ["pago", "em_producao", "pronto"] as const;
 
 /** Grava destinatário corrigido no pedido (com antes → depois na auditoria) e cota no Melhor Envio. */
@@ -149,21 +156,22 @@ export async function quoteLabel(actor: Actor, input: z.input<typeof quoteSchema
     const s = senderSchema.safeParse(sender);
     if (!s.success) throw new DomainError("invalid_state", "Complete o remetente em Configurações › Expedição (endereço de onde sai o pacote).");
     await saveRecipientTx(tx, ctx.orgId, ctx.userId, actor.ip ?? null, o, d.recipient);
-    return s.data.cep;
+    const lines = await tx.select({ qty: orderItems.qty, unitPrice: orderItems.unitPrice }).from(orderItems).where(eq(orderItems.orderId, o.id));
+    return { cep: s.data.cep, declared: declaredOf(lines) };
   });
   const body = {
-    from: { postal_code: from }, to: { postal_code: d.recipient.cep },
+    from: { postal_code: from.cep }, to: { postal_code: d.recipient.cep },
     package: { width: d.pkg.width, length: d.pkg.length, height: d.pkg.height, weight: d.pkg.weightG / 1000 },
-    options: { insurance_value: 0, receipt: false, own_hand: false },
+    // cotação com o seguro que a etiqueta vai usar: valor declarado para as transportadoras (Jadlog…); Correios é cotado de novo com 0 abaixo
+    options: { insurance_value: insuranceFor(0, from.declared), receipt: false, own_hand: false },
   };
   const calc = (b: object) => meFetch<MeQuote[]>(actor, "shipping.manage", "/api/v2/me/shipment/calculate", { method: "POST", body: JSON.stringify(b) }, fetcher)
     .then((x) => (Array.isArray(x) ? x : []));
-  const r = await calc(body);
-  // Correios sempre na comparação: se a conta não devolveu, pede PAC, SEDEX e Mini Envios explicitamente
-  // (vem com preço ou com o motivo do Melhor Envio para não atender).
-  if (!r.some((q) => CORREIOS_IDS.includes(Number(q.id)))) {
-    try { r.push(...await calc({ ...body, services: CORREIOS_IDS.join(",") })); } catch { /* segue só com o que veio */ }
-  }
+  // transportadoras com o valor declarado; Correios sempre na comparação, com seguro mínimo (vem com preço ou com o motivo para não atender)
+  const first = await calc(body);
+  const r = first.filter((q) => !CORREIOS_IDS.includes(Number(q.id)));
+  try { r.push(...(await calc({ ...body, options: { ...body.options, insurance_value: 0 }, services: CORREIOS_IDS.join(",") })).filter((q) => CORREIOS_IDS.includes(Number(q.id)))); }
+  catch { r.push(...first.filter((q) => CORREIOS_IDS.includes(Number(q.id)))); }
   const quotes: Quote[] = r.map((q) => ({
     id: Number(q.id), carrier: q.company?.name ?? "—", service: q.name ?? "—",
     price: Number(q.custom_price ?? q.price ?? 0), days: q.custom_delivery_time ?? q.delivery_time ?? null, error: q.error ?? null,
@@ -222,7 +230,7 @@ export async function buyLabel(actor: Actor, input: z.input<typeof buySchema>, f
       address: to.logradouro, number: to.numero, complement: to.complemento ?? "", district: to.bairro, city: to.cidade, state_abbr: to.uf, country_id: "BR", postal_code: to.cep },
     products: lines.map((l) => ({ name: l.description.slice(0, 60), quantity: l.qty, unitary_value: Number(l.unitPrice) })),
     volumes: [{ width: d.pkg.width, length: d.pkg.length, height: d.pkg.height, weight: d.pkg.weightG / 1000 }],
-    options: { insurance_value: 0, receipt: false, own_hand: false, reverse: false, non_commercial: true, platform: "ERP Guardiões",
+    options: { insurance_value: insuranceFor(d.serviceId, declaredOf(lines)), receipt: false, own_hand: false, reverse: false, non_commercial: true, platform: "ERP Guardiões",
       tags: [{ tag: formatOrderNumber(o.number), url: null }] },
   };
   const item = await meFetch<MeCartItem>(actor, "shipping.manage", "/api/v2/me/cart", { method: "POST", body: JSON.stringify(cart) }, fetcher);
