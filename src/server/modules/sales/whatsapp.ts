@@ -11,9 +11,25 @@ export const LINKS = {
   album: `${SITE}/origem`,
   loja: `${SITE}/#kits`,
   avaliacao: "https://www.instagram.com/osguardioesdapalavra/",
-  rastreio: (code: string) => `https://rastreamento.correios.com.br/app/index.php?objetos=${encodeURIComponent(code)}`,
+  /** Correios: site dos Correios. Jadlog e outras: Melhor Rastreio (do Melhor Envio), que reconhece a transportadora pelo código. */
+  rastreio: (code: string, carrier?: string | null) => isCorreios(code, carrier)
+    ? `https://rastreamento.correios.com.br/app/index.php?objetos=${encodeURIComponent(code)}`
+    : `https://www.melhorrastreio.com.br/app/${carrierSlug(carrier)}/${encodeURIComponent(code)}`,
 };
 export const PREVISAO_ENVIO = "até 3 dias úteis";
+
+/** Transportadora no endereço do Melhor Rastreio (ex.: https://www.melhorrastreio.com.br/app/jadlog/644421411). */
+export function carrierSlug(carrier?: string | null) {
+  const c = String(carrier ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (!c || c.includes("jadlog")) return "jadlog";
+  return c.split(/[^a-z0-9]+/).filter(Boolean)[0] ?? "jadlog";
+}
+
+/** É dos Correios? Pela transportadora da etiqueta; sem etiqueta, pelo formato do código (AA123456789BR). */
+export function isCorreios(code: string, carrier?: string | null) {
+  if (carrier) return /correios/i.test(carrier);
+  return /^[A-Z]{2}\d{9}[A-Z]{2}$/i.test(code.trim());
+}
 
 export type TemplateKey =
   | "confirmado" | "separado" | "enviado" | "chegou" | "avaliacao" | "recompra" | "nao_pagou" | "pagamento_recusado"
@@ -111,13 +127,13 @@ export function whatsPlan(o: WhatsOrder): WhatsPlan {
   return { show: true, phone: normalizePhone(o.phone), options, lojista };
 }
 
-export type MessageVars = { customerName: string | null; pedido: string; kit?: string | null; rastreio?: string | null; link?: string | null };
+export type MessageVars = { customerName: string | null; pedido: string; kit?: string | null; rastreio?: string | null; carrier?: string | null; link?: string | null };
 
 export function renderMessage(body: string, v: MessageVars) {
   const r = (v.rastreio ?? "").trim();
   const map: Record<string, string> = {
     primeiro_nome: firstName(v.customerName) || "tudo bem", pedido: v.pedido, kit: v.kit ?? "",
-    rastreio: r || "(em breve)", link_rastreio: r ? LINKS.rastreio(r) : "", previsao_envio: PREVISAO_ENVIO,
+    rastreio: r || "(em breve)", link_rastreio: r ? LINKS.rastreio(r, v.carrier) : "", previsao_envio: PREVISAO_ENVIO,
     link_album: LINKS.album, link_loja: LINKS.loja, link_avaliacao: LINKS.avaliacao, link: v.link ?? LINKS.loja,
   };
   return body.replace(/\{(\w+)\}/g, (m, k) => map[k] ?? m);

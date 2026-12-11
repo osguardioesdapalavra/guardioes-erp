@@ -1,6 +1,6 @@
 /** WhatsApp no pedido: monta a mensagem da situação, grava no histórico ("WhatsApp: {modelo}") e devolve o link do WhatsApp. */
 import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
-import { customers, orderEvents, orderItems, orders } from "@/server/db/schema";
+import { customers, orderEvents, orderItems, orders, shipments } from "@/server/db/schema";
 import { DomainError } from "@/server/lib/errors";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor } from "@/server/modules/access/context";
@@ -22,7 +22,10 @@ export async function orderWhatsappSend(actor: Actor, orderId: string, keyIn?: s
     const key = (keyIn && plan.options.includes(keyIn as TemplateKey) ? keyIn : plan.options[0]) as TemplateKey;
     const lines = await tx.select({ d: orderItems.description, q: orderItems.qty }).from(orderItems).where(eq(orderItems.orderId, o.id)).orderBy(orderItems.id);
     const kit = lines.map((l) => (Number(l.q) > 1 ? `${Number(l.q)} × ${l.d}` : l.d)).join(", ");
-    const text = renderMessage(await templateBody(tx, key), { customerName: o.customerName, pedido: o.externalRef ?? formatOrderNumber(o.number), kit, rastreio: o.trackingCode });
+    // transportadora da etiqueta mais recente (link de rastreio certo: Correios ou Melhor Rastreio para Jadlog e outras)
+    const [ship] = await tx.select({ carrier: shipments.carrier }).from(shipments).where(eq(shipments.orderId, o.id)).orderBy(desc(shipments.createdAt)).limit(1);
+    const text = renderMessage(await templateBody(tx, key), { customerName: o.customerName, pedido: o.externalRef ?? formatOrderNumber(o.number), kit,
+      rastreio: o.trackingCode, carrier: ship?.carrier ?? null });
     const label = TEMPLATES[key].label;
     await logEvent(tx, ctx, o.id, o.status, o.status, `WhatsApp: ${label}`);
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "order.whatsapp", entityType: "order", entityId: o.id, data: { key }, ip: actor.ip });

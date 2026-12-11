@@ -10,6 +10,7 @@
  * - Status só anda pelo fluxo permitido; todo passo grava histórico imutável e auditoria.
  * - Pagamento é idempotente: repetir com a mesma referência não duplica; outra referência é conflito.
  */
+import { LINKS } from "./whatsapp";
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { addDays } from "@/server/lib/dates";
@@ -691,7 +692,7 @@ async function notifyShipped(actor: Actor, o: typeof orders.$inferSelect) {
     `Olá, ${first}!`, "",
     `Seu pedido ${n} dos Guardiões da Palavra saiu para entrega.`,
     track ? `Código de rastreio: ${track}` : "Assim que o código de rastreio estiver disponível, enviamos para você.",
-    track ? `Acompanhe aqui: https://melhorrastreio.com.br/rastreio/${encodeURIComponent(track)}` : "", "",
+    track ? `Acompanhe aqui: ${LINKS.rastreio(track)}` : "", "",
     "Qualquer dúvida, é só responder este e-mail.", "",
     "Guardiões da Palavra",
   ].filter((l, i, a) => l !== "" || a[i - 1] !== "").join("\n");

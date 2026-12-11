@@ -1,3 +1,4 @@
+import { LINKS } from "@/server/modules/sales/whatsapp";
 import Link from "next/link";
 import { deliverAction, pickAction, shipAction } from "@/app/actions/dispatch";
 import { ActionForm, Submit } from "@/app/ui/forms";
@@ -115,7 +116,7 @@ export default async function Page() {
                 <tr key={o.id}>
                   {act && <td><input type="checkbox" name="ids" value={o.id} aria-label={`Entregue ${formatOrderNumber(o.number)}`} /></td>}
                   <td>{who(o)}</td><td>{o.shippedAt ? new Date(o.shippedAt).toLocaleDateString("pt-BR", { timeZone: t.timezone }) : "—"}</td>
-                  <td className="mono small">{o.trackingCode ? <a href={`https://melhorrastreio.com.br/rastreio/${encodeURIComponent(o.trackingCode)}`} target="_blank" rel="noopener noreferrer">{o.trackingCode}</a> : "—"}</td>
+                  <td className="mono small">{o.trackingCode ? <a href={LINKS.rastreio(o.trackingCode)} target="_blank" rel="noopener noreferrer">{o.trackingCode}</a> : "—"}</td>
                 </tr>))}</tbody>
             </table></div>
             {act && <div style={{ marginTop: 12 }}><Submit className="btn btn-ghost">Marcar como entregues</Submit></div>}

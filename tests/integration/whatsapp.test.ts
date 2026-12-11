@@ -84,3 +84,15 @@ describe("WhatsApp: 3 pedidos", () => {
     expect(last.has(by("GP-MELI1").id)).toBe(false);
   });
 });
+
+describe("WhatsApp: link de rastreio pela transportadora", () => {
+  it("Correios no site dos Correios; Jadlog no Melhor Rastreio", async () => {
+    const { LINKS, renderMessage, TEMPLATES } = await import("@/server/modules/sales/whatsapp");
+    expect(LINKS.rastreio("AB123456789BR", "Correios")).toBe("https://rastreamento.correios.com.br/app/index.php?objetos=AB123456789BR");
+    expect(LINKS.rastreio("644421411", "Jadlog")).toBe("https://www.melhorrastreio.com.br/app/jadlog/644421411");
+    expect(LINKS.rastreio("644421411")).toBe("https://www.melhorrastreio.com.br/app/jadlog/644421411");
+    expect(LINKS.rastreio("AB123456789BR")).toContain("correios.com.br");
+    expect(renderMessage(TEMPLATES.enviado.body, { customerName: "Mari Meireles", pedido: "GP-1", rastreio: "644421411", carrier: "Jadlog" }))
+      .toContain("Acompanhe aqui: https://www.melhorrastreio.com.br/app/jadlog/644421411");
+  });
+});
