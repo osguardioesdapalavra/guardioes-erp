@@ -5,7 +5,7 @@ import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import {
   closeSellerCommissions, commercialMonth, commissionsOfMonth, dashboardGoal, endGoal, listGoals, listSellers, saveGoal, saveSeller,
 } from "@/server/modules/commercial/commercial";
-import { createConsignment, settleConsignment } from "@/server/modules/consignment/consignment";
+import { createConsignment, openConsignments, settleConsignment } from "@/server/modules/consignment/consignment";
 import { createCustomer } from "@/server/modules/customers/customers";
 import { financeOverview } from "@/server/modules/finance/finance";
 import { moveStock } from "@/server/modules/inventory/inventory";
@@ -53,7 +53,10 @@ describe("comercial", () => {
     // 4) consignação: remessa não conta; acerto com 4 vendidos conta para a vendedora
     const c = await createConsignment(actor, { customerId: loja.id, fromUnitId: unit, lines: [{ itemId: id("KIT-1"), qty: 10 }], packPrice: "28,00" });
     expect(c.sellerId).toBe(ana.id);
+    // Painel: 10 pacotes na rua, R$ 280 se vender tudo; não entra na meta
+    expect(await openConsignments(actor)).toMatchObject({ packs: 10, value: 28000n, list: [{ packs: 10, days: 0 }] });
     await settleConsignment(actor, c.id, { settledOn: today, homeUnitId: unit, lines: [{ itemId: id("PACOTE-ORIGEM"), counted: 6 }] });
+    expect(await openConsignments(actor)).toMatchObject({ packs: 6, value: 16800n });          // vendeu 4: saem da rua e vão para a meta
 
     const m = await commercialMonth(actor);
     expect(m.totals).toMatchObject({ pacotes: 3 + 30 + 4, pedidos: 3, clientes: 2, novos: 2 });

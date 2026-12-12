@@ -8,6 +8,7 @@ import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL } from "@/server/lib/money";
 import { loadDashboard, weekTable, type Pace } from "@/server/modules/insights/dashboard";
+import { openConsignments } from "@/server/modules/consignment/consignment";
 import { commercialMonth, dashboardGoal } from "@/server/modules/commercial/commercial";
 import { myNotices } from "@/server/modules/workspace/notices";
 import { todaySummary } from "@/server/modules/workspace/today";
@@ -39,12 +40,13 @@ export default async function Painel() {
     after(async () => { try { if (await shouldAutoSync(actor)) await syncFromSite(actor); } catch { /* aparece na tela de pedidos */ } });
   }
   const finOk = can(t, "finance.read");
-  const [d, ov, demand, fin, fi, com, notices, td, sc] = await Promise.all([
+  const [d, ov, demand, fin, fi, com, notices, td, sc, cons] = await Promise.all([
     loadDashboard(t), orgOverview(t), salesOk ? productionDemand(t) : Promise.resolve({ orders: 0, rows: [] }),
     finOk ? financeOverview(t).then((x) => x.totals) : Promise.resolve(null),
     finOk ? financeInsights(t, { weeks: 8, months: 4, historyDays: 30 }) : Promise.resolve(null),
     salesOk ? commercialMonth(t) : Promise.resolve(null),
     myNotices(t), todaySummary(t), myShortcuts(t),
+    salesOk ? openConsignments(t) : Promise.resolve(null),
   ]);
   const rs = (c: bigint) => Number(c) / 100;
   const MON = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
@@ -141,6 +143,16 @@ export default async function Painel() {
               <div className="dash-big"><b>{fmtNum(com.totals.pacotes)}</b><span>pacotes</span></div>
               <p className="muted">{formatBRL(com.totals.faturamento)} em {com.totals.pedidos} pedido(s).{" "}
                 {can(t, "sales.manage") ? <Link href="/app/comercial/metas">Defina a meta do mês</Link> : "Sem meta definida"} para acompanhar o ritmo aqui.</p>
+            </div>
+          )}
+          {cons && cons.packs > 0 && (
+            <div className="dash-consign">
+              <p><b>Em consignação:</b> {fmtNum(cons.packs)} pacote(s) em {cons.list.length} lojista(s) · {formatBRL(cons.value)} se vender tudo.
+                <span className="muted"> Não conta na meta nem no a receber: o que o lojista vender entra no acerto.</span></p>
+              <ul>{cons.list.map((c) => (
+                <li key={c.id}><Link href={`/app/pedidos/${c.id}`}>{c.name}</Link> · {c.packs} pacote(s) · {formatBRL(c.value)}
+                  {c.days !== null ? ` · enviado há ${c.days} dia(s)` : ""}
+                  {c.nextOn ? <span className={c.late ? "badge danger" : "muted"}>{c.late ? ` acerto atrasado (${ddmm(c.nextOn)})` : ` · próximo acerto ${ddmm(c.nextOn)}`}</span> : null}</li>))}</ul>
             </div>
           )}
           <div className="tiles">

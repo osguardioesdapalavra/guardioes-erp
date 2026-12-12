@@ -244,6 +244,11 @@ a.tile:hover { outline: 2px solid var(--line-2); }
 .goalbar-mark { position: absolute; top: 0; bottom: -6px; width: 3px; background: var(--text); border-radius: 2px; transform: translateX(-50%); }
 .goalbar-mark span { position: absolute; top: 0; left: 50%; transform: translateX(-50%); font-size: 12.5px; font-weight: 800; white-space: nowrap; }
 .dash-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text-2); }
+.dash-consign { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--sky); font-size: 13.5px; color: var(--text-2); }
+.dash-consign p { margin: 0; }
+.dash-consign ul { margin: 6px 0 0; padding-left: 18px; }
+.dash-consign li { margin: 2px 0; }
+.dash-consign .badge { margin-left: 6px; }
 .chart { width: 100%; height: auto; display: block; }
 .chart .grid { stroke: var(--line); stroke-width: 1; }
 .chart .tick { font-size: 12px; fill: var(--text-2); font-family: var(--font); }

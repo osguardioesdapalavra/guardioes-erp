@@ -338,3 +338,32 @@ export async function consignmentStockItems(actor: Actor) {
     return { stockItems: rows };
   });
 }
+
+/**
+ * Consignados abertos para o Painel: quantos pacotes estão em cada lojista e quanto valem se vender tudo.
+ * Não é venda nem a receber (vira venda no acerto); serve só para enxergar o que está "na rua".
+ */
+export async function openConsignments(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const rows = await tx.execute(sql`
+      select o.id, o.number, coalesce(c.trade_name, c.name, o.customer_name) as name,
+             coalesce(o.price_detail->>'precoPacotinho', c.consign_price::text, '0') as price,
+             coalesce(o.price_detail->>'acerto', c.settle_rule) as rule,
+             (o.shipped_at at time zone ${ctx.timezone})::date::text as shipped,
+             coalesce((select max(s.settled_on) from erp.consignment_settlements s where s.consignment_order_id = o.id)::text,
+                      (o.shipped_at at time zone ${ctx.timezone})::date::text) as last,
+             coalesce((select sum(b.on_hand) from erp.stock_balances b where b.unit_id = o.unit_id and b.on_hand > 0), 0)::int as packs
+        from erp.orders o left join erp.customers c on c.id = o.customer_id
+       where o.modality = 'consignacao' and o.status = 'enviado'
+       order by o.shipped_at`) as unknown as { id: string; number: number; name: string; price: string; rule: keyof typeof SETTLE_RULES;
+         shipped: string | null; last: string | null; packs: number }[];
+    const today = todayIn(ctx.timezone);
+    const list = rows.filter((r) => r.packs > 0).map((r) => {
+      const every = SETTLE_DAYS[r.rule];
+      const nextOn = every && r.last ? addDays(r.last, every) : null;
+      const days = r.shipped ? Math.round((Date.parse(today) - Date.parse(r.shipped)) / 86400000) : null;
+      return { id: r.id, number: r.number, name: r.name, packs: r.packs, value: parseMoney(r.price) * BigInt(r.packs), days, nextOn, late: !!nextOn && nextOn < today };
+    });
+    return { list, packs: list.reduce((a, r) => a + r.packs, 0), value: list.reduce((a, r) => a + r.value, 0n) };
+  });
+}
