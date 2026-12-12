@@ -263,7 +263,9 @@ export type PlanParcel = { key: string; label: string; counterparty: string; cat
  * (adiantamento, como a Packster) e para nota "à vista" em cartão/pix/dinheiro/transferência.
  */
 export function paymentPlan(p: typeof purchases.$inferSelect, supplierName: string, freightDocs: { id: string; carrier: string | null; value: string }[],
-  today: string): PlanParcel[] {
+  today: string, allExpense = false): PlanParcel[] {
+  // nota só de despesa (equipamento, serviço): não é compra de material; a categoria é escolhida na tela
+  const nfCategory = allExpense ? "Outras despesas" : "Compras de material";
   const freight = freightDocs.reduce((s, f) => s + parseMoney(f.value), 0n);
   const nfTotal = parseMoney(p.total) - freight;
   const issued = p.issuedOn ?? today;
@@ -276,9 +278,9 @@ export function paymentPlan(p: typeof purchases.$inferSelect, supplierName: stri
   if (nfTotal > 0n) {
     if (dups.length && sum === nfTotal) {
       dups.forEach((d, i) => out.push({ key: `dup${i}`, label: `${label} · parcela ${i + 1}/${dups.length}`, counterparty: supplierName,
-        category: "Compras de material", amount: parseMoney(d.amount), dueOn: d.dueOn, suggestPaid: upfront || d.dueOn <= issued }));
+        category: nfCategory, amount: parseMoney(d.amount), dueOn: d.dueOn, suggestPaid: upfront || d.dueOn <= issued }));
     } else {
-      out.push({ key: "nf", label, counterparty: supplierName, category: "Compras de material", amount: nfTotal, dueOn: issued, suggestPaid: upfront });
+      out.push({ key: "nf", label, counterparty: supplierName, category: nfCategory, amount: nfTotal, dueOn: issued, suggestPaid: upfront });
     }
   }
   for (const f of freightDocs) {
@@ -318,6 +320,7 @@ export const paymentsSchema = z.array(z.object({
   paidOn: z.string().trim().optional().transform((v) => v || null).refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data inválida."),
   accountId: z.union([z.literal(""), z.uuid()]).optional().transform((v) => v || null),
   dueOn: z.string().trim().optional().transform((v) => v || null).refine((v) => v === null || /^\d{4}-\d{2}-\d{2}$/.test(v), "Data inválida."),
+  category: z.string().trim().max(60).optional().transform((v) => v || null),
 })).max(60).optional();
 
 export async function postPurchase(actor: Actor, purchaseId: string, paymentsIn?: z.input<typeof paymentsSchema>) {
@@ -351,7 +354,8 @@ export async function postPurchase(actor: Actor, purchaseId: string, paymentsIn?
     const today = todayIn(ctx.timezone);
     const accs = await financeAccountsTx(tx, ctx.orgId);
     const bank = accs.find((a) => a.kind === "banco") ?? accs[0];
-    for (const parcel of paymentPlan(p, sup?.name ?? "Fornecedor", fdocs, today)) {
+    const allExpense = lines.length > 0 && lines.every((x) => x.l.treatment === "despesa");
+    for (const parcel of paymentPlan(p, sup?.name ?? "Fornecedor", fdocs, today, allExpense)) {
       const pay = payments?.find((x) => x.key === parcel.key);
       const paid = pay ? pay.paid : parcel.suggestPaid;   // sem escolha na tela: segue a sugestão (adiantamento, à vista)
       const paidOn = pay?.paidOn ?? p.issuedOn ?? today;
@@ -359,7 +363,7 @@ export async function postPurchase(actor: Actor, purchaseId: string, paymentsIn?
       const account = paid ? accs.find((a) => a.id === pay?.accountId) ?? bank : null;
       await tx.insert(finEntries).values({
         orgId: ctx.orgId, direction: "pagar", status: paid ? "liquidado" : "aberto", description: parcel.label.slice(0, 200),
-        category: parcel.category, counterparty: parcel.counterparty.slice(0, 160), amount: toDecimalString(parcel.amount),
+        category: pay?.category ?? parcel.category, counterparty: parcel.counterparty.slice(0, 160), amount: toDecimalString(parcel.amount),
         dueOn: pay?.dueOn ?? parcel.dueOn, settledOn: paid ? paidOn : null, accountId: account?.id ?? null, purchaseId: p.id, createdBy: ctx.userId,
       });
     }
@@ -639,7 +643,8 @@ export async function getPurchase(actor: Actor, purchaseId: string) {
     const people = await tx.select({ id: users.id, name: users.name }).from(users)
       .where(inArray(users.id, [row.p.createdBy, row.p.postedBy, row.p.canceledBy].filter((x): x is string => !!x)));
     const nameOf = (id: string | null) => people.find((x) => x.id === id)?.name ?? null;
-    const plan = paymentPlan(row.p, row.supplier.name, freightDocs, todayIn(ctx.timezone));
+    const plan = paymentPlan(row.p, row.supplier.name, freightDocs, todayIn(ctx.timezone),
+      lines.length > 0 && lines.every(({ l }) => l.treatment === "despesa"));
     // como cada linha foi ligada: pelo código do fornecedor (já conhecido) ou pelo nome (conferir); sugestões para as soltas
     const known = new Set((await tx.select({ code: supplierItemCodes.supplierCode }).from(supplierItemCodes)
       .where(eq(supplierItemCodes.supplierId, row.p.supplierId))).map((k) => k.code));

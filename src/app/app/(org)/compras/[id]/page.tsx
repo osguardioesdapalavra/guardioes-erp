@@ -5,6 +5,7 @@ import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { formatCost, unitCostLabel } from "@/server/lib/cost";
 import { formatBRL, parseMoney } from "@/server/lib/money";
+import { PAY_CATEGORIES } from "@/server/modules/finance/finance";
 import { getPurchase, purchaseFormOptions } from "@/server/modules/purchasing/purchasing";
 import { requireTenant } from "@/server/web/session";
 import { CreateItemsDialog } from "./create-items-dialog";
@@ -90,9 +91,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 <h3 style={{ margin: "0 0 4px" }}>Pagamento</h3>
                 <p className="muted small" style={{ marginTop: 0 }}>
                   {p.installments?.length ? "Parcelas lidas da nota. " : ""}{p.paymentHint ? `Na nota: ${p.paymentHint}. ` : ""}
-                  Marque o que já foi pago (adiantamento, cartão, pix). O resto vai para A pagar com o vencimento abaixo.</p>
+                  Marque o que já foi pago (adiantamento, cartão, pix). O resto vai para A pagar com o vencimento abaixo.
+                  A categoria diz onde a conta entra no Financeiro (ex.: câmera ou ferramenta → Equipamentos).</p>
                 <div className="table-wrap"><table>
-                  <thead><tr><th>Parcela</th><th>Valor</th><th>Vencimento</th><th>Já paga?</th><th>Pago em</th><th>Conta</th></tr></thead>
+                  <thead><tr><th>Parcela</th><th>Valor</th><th>Vencimento</th><th>Já paga?</th><th>Pago em</th><th>Conta</th><th>Categoria</th></tr></thead>
                   <tbody>{d.plan.map((x) => (
                     <tr key={x.key}>
                       <td><input type="hidden" name="parcelKey" value={x.key} />{x.label}<span className="sub">{x.counterparty}</span></td>
@@ -102,6 +104,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                       <td><input type="date" name={`paidOn_${x.key}`} defaultValue={x.dueOn <= today ? x.dueOn : today} max={today} aria-label={`Data do pagamento de ${x.label}`} style={{ width: 150 }} /></td>
                       <td><select name={`acc_${x.key}`} aria-label={`Conta de ${x.label}`} defaultValue={d.accounts.find((a) => a.kind === "banco")?.id}>
                         {d.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></td>
+                      <td><select name={`cat_${x.key}`} aria-label={`Categoria de ${x.label}`} defaultValue={x.category}>
+                        {[...new Set([x.category, ...PAY_CATEGORIES])].map((c) => <option key={c} value={c}>{c}</option>)}</select></td>
                     </tr>))}</tbody>
                 </table></div>
                 <div className="row" style={{ marginTop: 10, gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>

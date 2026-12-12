@@ -157,6 +157,19 @@ describe("compras · sem XML parcelada", () => {
   });
 });
 
+describe("compras · nota só de despesa", () => {
+  it("câmera (despesa): sugere 'Outras despesas' e grava a categoria escolhida na tela", async () => {
+    const { actor, unit } = await setup();
+    const sup = await createSupplier(actor, { name: "Loja de Eletrônicos" });
+    const p = (await createPurchase(actor, { supplierId: sup.id, unitId: unit, issuedOn: "2026-12-09",
+      lines: [{ treatment: "despesa", itemId: null, description: "Câmera de segurança", qty: 1, unitPrice: "179,00" }] }))!;
+    const d = await getPurchase(actor, p.id);
+    expect(d.plan.map((x) => x.category)).toEqual(["Outras despesas"]);
+    await postPurchase(actor, p.id, d.plan.map((x) => ({ key: x.key, paid: true, paidOn: "2026-12-09", category: "Equipamentos" })));
+    expect((await getPurchase(actor, p.id)).entries.map((e) => [e.category, e.amount, e.status])).toEqual([["Equipamentos", "179.00", "liquidado"]]);
+  });
+});
+
 describe("compras · mesmo item de fornecedores diferentes", () => {
   it("mesmo produto (marca, linha e cor) de outro fornecedor: reconhece pelo nome; outra marca ou tom vira item novo", async () => {
     const { actor, unit } = await setup();

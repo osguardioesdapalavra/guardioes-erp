@@ -75,6 +75,7 @@ export async function mapLinesAction(_: FormState, f: FormData): Promise<FormSta
     if (str(f, "op") === "lancar") {
       const payments = f.getAll("parcelKey").map(String).map((key) => ({
         key, paid: f.get(`paid_${key}`) === "on", paidOn: str(f, `paidOn_${key}`), accountId: str(f, `acc_${key}`), dueOn: str(f, `due_${key}`),
+        category: str(f, `cat_${key}`),
       }));
       await postPurchase(await actorOf(), id, payments);
       for (const p of [`/app/compras/${id}`, "/app/financeiro", "/app/estoque", "/app"]) revalidatePath(p);
