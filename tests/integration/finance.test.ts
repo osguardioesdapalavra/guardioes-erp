@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { listItems } from "@/server/modules/catalog/catalog";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { cancelEntry, createEntry, financeOverview, reopenEntry, saveAccount, settleEntries } from "@/server/modules/finance/finance";
+import { counterpartyNames, looksSame, normName } from "@/server/modules/finance/counterparty";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { importFiscalDocs, mapPurchaseLines, postPurchase } from "@/server/modules/purchasing/purchasing";
 import { cancelOrder, createOrder, getOrder } from "@/server/modules/sales/orders";
@@ -127,3 +128,19 @@ describe("financeiro · a receber nasce dos pedidos", () => {
   });
 });
 
+
+describe("financeiro · um nome por fornecedor", () => {
+  it("sugere os nomes, junta grafias iguais, pede confirmação para parecido e cadastra o fornecedor novo", async () => {
+    const { actor } = await setup();
+    const base = { direction: "pagar" as const, description: "Manutenção", category: "Outras despesas", amount: "50", dueOn: "2026-12-01" };
+    await createEntry(actor, { ...base, counterparty: "Formigari Informática" });
+    expect(await counterpartyNames(actor, "pagar")).toContain("Formigari Informática");     // virou fornecedor cadastrado
+    const [same] = await createEntry(actor, { ...base, counterparty: "FORMIGARI INFORMATICA LTDA" });
+    expect(same.counterparty).toBe("Formigari Informática");                                // mesma empresa, outra grafia
+    await expect(createEntry(actor, { ...base, counterparty: "Formigari" })).rejects.toMatchObject({ code: "validation" });
+    const [other] = await createEntry(actor, { ...base, counterparty: "Formigari", counterpartyNew: true });
+    expect(other.counterparty).toBe("Formigari");
+    expect(normName("Formigari Informática LTDA.")).toBe("formigari informatica");
+    expect(looksSame("Kalunga", "Casa do Construtor")).toBe(false);
+  });
+});

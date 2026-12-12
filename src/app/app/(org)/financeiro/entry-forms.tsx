@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { createEntryAction, transferAction, updateEntryAction } from "@/app/actions/finance";
+import { useEffect, useId, useState } from "react";
+import { counterpartyNamesAction, createEntryAction, transferAction, updateEntryAction } from "@/app/actions/finance";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
 
@@ -47,6 +47,23 @@ function PaidFields({ prefix, accounts, forms, defaultAccount, defaultForm = "Pi
 }
 
 /** "+ Despesa" / "+ Receita": janela curta; forma e conta só aparecem se já foi pago. */
+/** Fornecedor/cliente: sugere os nomes já usados enquanto digita (um nome por empresa). */
+function CounterpartyField({ direction, label, defaultValue }: { direction: "pagar" | "receber"; label: string; defaultValue?: string }) {
+  const [names, setNames] = useState<string[]>([]);
+  const list = `cp-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  useEffect(() => { let on = true; counterpartyNamesAction(direction).then((n) => { if (on) setNames(n); }); return () => { on = false; }; }, [direction]);
+  return (
+    <div>
+      <Field name="counterparty" label={label} defaultValue={defaultValue} list={list} autoComplete="off"
+        placeholder="Comece a digitar e escolha" />
+      <datalist id={list}>{names.map((n) => <option key={n} value={n} />)}</datalist>
+      <label className="small muted" style={{ display: "flex", gap: 6, alignItems: "center", marginTop: -6 }}>
+        <input type="checkbox" name="counterpartyNew" /> É outro {direction === "pagar" ? "fornecedor" : "cliente"} (nome novo)
+      </label>
+    </div>
+  );
+}
+
 export function NewEntryDialog({ direction, today, accounts, cats, forms }: {
   direction: "receber" | "pagar"; today: string; accounts: Acc[]; cats: Cats; forms: readonly string[];
 }) {
@@ -62,7 +79,7 @@ export function NewEntryDialog({ direction, today, accounts, cats, forms }: {
           <Field name="description" label="Descrição" required placeholder={pay ? "ex.: Energia elétrica, Filamento, Contador" : "ex.: Venda na feira"} />
           <div className="grid grid-2" style={{ gap: 12 }}>
             <CategorySelect id={`${p}-cat`} cats={cats[direction]} />
-            <Field name="counterparty" label={pay ? "Fornecedor (opcional)" : "Cliente (opcional)"} />
+            <CounterpartyField direction={direction} label={pay ? "Fornecedor (opcional)" : "Cliente (opcional)"} />
           </div>
           <div className="grid grid-2" style={{ gap: 12 }}>
             <Field name="amount" label={mode === "parcelada" ? "Valor total (R$)" : "Valor (R$)"} inputMode="decimal" required />
@@ -103,7 +120,7 @@ export function EditEntryDialog({ r, accounts, cats, forms, today }: { r: EntryR
           <Field name="description" label="Descrição" defaultValue={r.description} required />
           <div className="grid grid-2" style={{ gap: 12 }}>
             <CategorySelect id={`ed-${r.id}-cat`} cats={cats[r.direction]} defaultValue={r.category} />
-            <Field name="counterparty" label={r.direction === "pagar" ? "Fornecedor" : "Cliente"} defaultValue={r.counterparty ?? ""} />
+            <CounterpartyField direction={r.direction} label={r.direction === "pagar" ? "Fornecedor" : "Cliente"} defaultValue={r.counterparty ?? ""} />
           </div>
           <div className="grid grid-2" style={{ gap: 12 }}>
             <Field name="amount" label="Valor (R$)" inputMode="decimal" defaultValue={comma(r.amount)} readOnly={lockAmount}

@@ -22,6 +22,7 @@ import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
+import { resolveCounterpartyTx } from "@/server/modules/finance/counterparty";
 
 export const RECEIVE_CATEGORIES = ["Vendas", "Vendas consignado", "Outras receitas", "Aporte do sócio"] as const;
 export const SHIPPING_LABEL_CATEGORY = "Frete de entrega (etiquetas)";
@@ -206,6 +207,7 @@ export const entrySchema = z.object({
   description: z.string().trim().min(2, "Descreva o lançamento.").max(200),
   category: z.string().trim().min(2, "Escolha a categoria.").max(60),
   counterparty: z.string().trim().max(160).optional().transform((v) => v || null),
+  counterpartyNew: z.boolean().default(false),   // "é outro fornecedor": grava mesmo parecido com um existente
   amount: money("Valor"),
   dueOn: dateStr,
   repeatMonths: z.coerce.number().int().min(1).max(24).default(1),   // despesa fixa: repete o MESMO valor todo mês
@@ -233,13 +235,14 @@ export async function createEntry(actor: Actor, input: z.input<typeof entrySchem
   if (d.settleNow && n > 1) throw new DomainError("validation", "Lançamento em várias vezes não pode nascer pago: lance e dê baixa na primeira.");
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     await accountsTx(tx, ctx.orgId);
+    const counterparty = await resolveCounterpartyTx(tx, ctx.orgId, d.direction, d.counterparty, d.counterpartyNew);
     // parcelado: divide em centavos; a diferença do arredondamento vai na primeira parcela
     const each = d.installments > 1 ? d.amount / BigInt(d.installments) : d.amount;
     const first = d.installments > 1 ? d.amount - each * BigInt(d.installments - 1) : d.amount;
     const rows = Array.from({ length: n }, (_, i) => ({
       orgId: ctx.orgId, direction: d.direction, status: d.settleNow ? "liquidado" as const : "aberto" as const,
       description: n > 1 ? `${d.description} (${i + 1}/${n})` : d.description,
-      category: d.category, counterparty: d.counterparty, amount: toDecimalString(i === 0 ? first : each), dueOn: plusMonths(d.dueOn, i),
+      category: d.category, counterparty, amount: toDecimalString(i === 0 ? first : each), dueOn: plusMonths(d.dueOn, i),
       settledOn: d.settleNow ? d.dueOn : null, accountId: d.settleNow ? d.accountId : null, notes: d.notes, createdBy: ctx.userId,
       paymentMethod: d.settleNow ? d.paymentMethod : null, paymentDetail: d.settleNow ? d.paymentDetail : null,
     }));
@@ -378,6 +381,7 @@ export const updateSchema = z.object({
   description: z.string().trim().min(2, "Descreva o lançamento.").max(200),
   category: z.string().trim().min(2, "Escolha a categoria.").max(60),
   counterparty: z.string().trim().max(160).optional().transform((v) => v || null),
+  counterpartyNew: z.boolean().default(false),
   amount: z.union([z.string(), z.number()]).optional(),       // só em aberto e que não venha de pedido
   dueOn: dateStr,
   notes: z.string().trim().max(500).optional().transform((v) => v || null),
@@ -396,8 +400,10 @@ export async function updateEntry(actor: Actor, id: string, input: z.input<typeo
     if (!r) throw new DomainError("not_found", "Lançamento não encontrado.");
     if (r.status === "cancelado") throw new DomainError("invalid_state", "Lançamento cancelado não se edita.");
     if (r.transferId) throw new DomainError("invalid_state", "Transferência: cancele e faça de novo.");
+    const counterparty = d.counterparty === r.counterparty ? d.counterparty
+      : await resolveCounterpartyTx(tx, ctx.orgId, r.direction, d.counterparty, d.counterpartyNew);
     const set: Partial<typeof finEntries.$inferInsert> = {
-      description: d.description, category: d.category, counterparty: d.counterparty, notes: d.notes, dueOn: d.dueOn, updatedAt: new Date(),
+      description: d.description, category: d.category, counterparty, notes: d.notes, dueOn: d.dueOn, updatedAt: new Date(),
     };
     const amountTxt = d.amount === undefined ? "" : String(d.amount).trim();
     if (amountTxt) {

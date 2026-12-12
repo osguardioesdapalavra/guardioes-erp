@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { cancelEntry, createEntry, createTransfer, reopenEntry, saveAccount, settleEntries, updateEntry, updateEntryDue } from "@/server/modules/finance/finance";
+import { counterpartyNames } from "@/server/modules/finance/counterparty";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
 
@@ -16,7 +17,7 @@ export async function createEntryAction(_: FormState, f: FormData): Promise<Form
     const times = str(f, "times") || "1";
     const rows = await createEntry(await actorOf(), {
       direction: str(f, "direction") as "receber" | "pagar", description: str(f, "description"), category: str(f, "category"),
-      counterparty: str(f, "counterparty"), amount: str(f, "amount"), dueOn: str(f, "dueOn"),
+      counterparty: str(f, "counterparty"), counterpartyNew: str(f, "counterpartyNew") === "on", amount: str(f, "amount"), dueOn: str(f, "dueOn"),
       repeatMonths: mode === "mensal" ? times : str(f, "repeatMonths") || "1", installments: mode === "parcelada" ? times : "1",
       settleNow: str(f, "settleNow") === "on", accountId: str(f, "accountId"),
       paymentMethod: str(f, "paymentMethod") as never, paymentDetail: str(f, "paymentDetail"), notes: str(f, "notes"),
@@ -28,7 +29,7 @@ export async function createEntryAction(_: FormState, f: FormData): Promise<Form
 export async function updateEntryAction(_: FormState, f: FormData): Promise<FormState> {
   try {
     await updateEntry(await actorOf(), str(f, "id"), {
-      description: str(f, "description"), category: str(f, "category"), counterparty: str(f, "counterparty"), amount: str(f, "amount"),
+      description: str(f, "description"), category: str(f, "category"), counterparty: str(f, "counterparty"), counterpartyNew: str(f, "counterpartyNew") === "on", amount: str(f, "amount"),
       dueOn: str(f, "dueOn"), notes: str(f, "notes"), settledOn: str(f, "settledOn"), accountId: str(f, "accountId"),
       paymentMethod: str(f, "paymentMethod") as never, paymentDetail: str(f, "paymentDetail"),
     });
@@ -96,4 +97,9 @@ export async function saveAccountAction(_: FormState, f: FormData): Promise<Form
     });
     return done("Conta salva.");
   } catch (e) { return toFormState(e); }
+}
+
+/** Nomes para sugerir no campo Fornecedor/Cliente enquanto digita. */
+export async function counterpartyNamesAction(direction: "pagar" | "receber"): Promise<string[]> {
+  try { return await counterpartyNames(await actorOf(), direction === "receber" ? "receber" : "pagar"); } catch { return []; }
 }
