@@ -11,14 +11,14 @@ import { and, asc, desc, eq, inArray, isNull, lte, or, gte, sql } from "drizzle-
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
 import { customers, finEntries, goals, items, sellerCommissions, sellers } from "@/server/db/schema";
-import { todayIn } from "@/server/lib/dates";
+import { addDays, todayIn } from "@/server/lib/dates";
 import { DomainError } from "@/server/lib/errors";
 import { parseMoney, toDecimalString } from "@/server/lib/money";
 import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { pace } from "@/server/modules/insights/dashboard";
-import { channelKey, groupBy, inScope, loadSales, measure, METRICS, monthEnd, prevMonth, SCOPES, type Metric, type SaleRow, type Scope } from "./metrics";
+import { channelKey, groupBy, inScope, loadSales, measure, METRICS, monthEnd, prevMonth, SCOPES, TIPOS, type Metric, type SaleRow, type Scope } from "./metrics";
 
 export const COMMISSION_CATEGORY_SELLERS = "Comissões de vendedores";
 const dup = (e: unknown) => { const x = e as { code?: string; cause?: { code?: string } }; return x?.code === "23505" || x?.cause?.code === "23505"; };
@@ -98,7 +98,9 @@ export const goalSchema = z.object({
   if (d.scope !== "empresa" && !d.scopeRef) c.addIssue({ code: "custom", path: ["scopeRef"], message: `Escolha ${SCOPES[d.scope].toLowerCase()}.` });
   if (d.toMonth && d.toMonth < d.fromMonth) c.addIssue({ code: "custom", path: ["toMonth"], message: "O fim vem depois do início." });
   if (d.onDashboard && d.scope !== "empresa") c.addIssue({ code: "custom", path: ["onDashboard"], message: "No painel vai só meta da empresa toda." });
-  if (["clientes_ativos", "clientes_novos"].includes(d.metric) && d.scope === "cliente") c.addIssue({ code: "custom", path: ["metric"], message: "Meta de clientes não faz sentido para um cliente só." });
+  if (["clientes_ativos", "clientes_novos", "carteira_ativa"].includes(d.metric) && d.scope === "cliente") c.addIssue({ code: "custom", path: ["metric"], message: "Meta de clientes não faz sentido para um cliente só." });
+  if (d.metric === "carteira_ativa" && (d.scope === "canal" || (d.scope === "tipo" && d.scopeRef !== "lojista"))) c.addIssue({ code: "custom", path: ["metric"], message: "Carteira ativa conta lojistas: use empresa, vendedor, segmento ou tipo Lojistas." });
+  if (d.scope === "tipo" && d.scopeRef && !(d.scopeRef in TIPOS)) c.addIssue({ code: "custom", path: ["scopeRef"], message: "Escolha Lojistas ou Consumidor final." });
 }).transform((d) => ({ ...d, scopeRef: d.scope === "empresa" ? null : d.scopeRef }));
 
 const firstOf = (m: string) => `${m}-01`;
@@ -154,13 +156,14 @@ async function goalsOfMonth(tx: Tx, month: string) {
 }
 
 export type GoalProgress = ReturnType<typeof progressOf>;
-function progressOf(g: typeof goals.$inferSelect, rows: SaleRow[], month: string, today: string, label: string) {
+function progressOf(g: typeof goals.$inferSelect, rows: SaleRow[], month: string, today: string, label: string, rows60: SaleRow[] = rows) {
   const money = METRICS[g.metric].money;
   const target = money ? Math.round(Number(g.target) * 100) : Number(g.target);
-  const mine = rows.filter((r) => inScope(r, g.scope, g.scopeRef));
+  // carteira ativa olha os últimos 60 dias, não só o mês
+  const mine = (g.metric === "carteira_ativa" ? rows60 : rows).filter((r) => inScope(r, g.scope, g.scopeRef));
   const done = measure(mine, g.metric, firstOf(month));
-  // ticket médio não acumula: compara direto com o alvo
-  const p = g.metric === "ticket_medio" ? null : pace({ target, done, start: firstOf(month), end: monthEnd(month), today });
+  // ticket médio e carteira não acumulam no mês: compara direto com o alvo
+  const p = g.metric === "ticket_medio" || g.metric === "carteira_ativa" ? null : pace({ target, done, start: firstOf(month), end: monthEnd(month), today });
   return { goal: g, label, money, target, done, pct: target ? Math.round((done / target) * 100) : 0, pace: p };
 }
 
@@ -179,11 +182,13 @@ export async function monthTx(tx: Tx, ctx: TenantCtx, month?: string) {
   // mês anterior até o mesmo dia (comparação justa no meio do mês)
   const sameDay = m === today.slice(0, 7) ? Number(today.slice(8, 10)) : 31;
   const prevTo = [monthEnd(pm), `${pm}-${String(sameDay).padStart(2, "0")}`].sort()[0];
-  const [rows, prevRows, gs, sl, cs] = await Promise.all([
+  const winEnd = m === today.slice(0, 7) ? today : to;
+  const [rows, prevRows, gs, sl, cs, rows60] = await Promise.all([
     loadSales(tx, ctx.timezone, from, to), loadSales(tx, ctx.timezone, firstOf(pm), prevTo), goalsOfMonth(tx, m),
     tx.select().from(sellers).orderBy(asc(sellers.name)),
     tx.select({ id: customers.id, name: customers.name, tradeName: customers.tradeName, segment: customers.segment, defaultModality: customers.defaultModality,
       sellerId: customers.sellerId, city: customers.city, uf: customers.uf }).from(customers).where(isNull(customers.archivedAt)),
+    loadSales(tx, ctx.timezone, addDays(winEnd, -59), winEnd),
   ]);
   const itemIds = [...new Set(rows.flatMap((r) => r.lines.map((l) => l.itemId)))];
   const itemNames = itemIds.length ? new Map((await tx.select({ id: items.id, name: items.name }).from(items).where(inArray(items.id, itemIds))).map((i) => [i.id, i.name])) : new Map<string, string>();
@@ -197,9 +202,10 @@ export async function monthTx(tx: Tx, ctx: TenantCtx, month?: string) {
       case "cliente": return `${what} · ${custName.get(g.scopeRef!) ?? "cliente"}`;
       case "canal": return `${what} · ${g.scopeRef === "site_embaixador" ? "Site · Embaixador" : g.scopeRef}`;
       case "segmento": return `${what} · ${g.scopeRef}`;
+      case "tipo": return `${what} · ${TIPOS[g.scopeRef as keyof typeof TIPOS] ?? g.scopeRef}`;
     }
   };
-  const goalsP = gs.map((g) => progressOf(g, rows, m, today, labelOf(g)));
+  const goalsP = gs.map((g) => progressOf(g, rows, m, today, labelOf(g), rows60));
   const total = (rs: SaleRow[]) => ({
     pacotes: measure(rs, "pacotes"), faturamento: BigInt(measure(rs, "faturamento")), pedidos: rs.length,
     ticket: BigInt(measure(rs, "ticket_medio")), clientes: measure(rs, "clientes_ativos"), novos: measure(rs, "clientes_novos", from),

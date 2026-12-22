@@ -7,7 +7,7 @@ import { can } from "@/server/modules/access/context";
 import { todayIn } from "@/server/lib/dates";
 import { formatBRL } from "@/server/lib/money";
 import { listGoals, listSellers } from "@/server/modules/commercial/commercial";
-import { METRICS, SCOPES } from "@/server/modules/commercial/metrics";
+import { METRICS, SCOPES, TIPOS } from "@/server/modules/commercial/metrics";
 import { customerOptions, customerSegments } from "@/server/modules/customers/customers";
 import { CHANNEL_FILTER_LABEL, CHANNEL_GROUPS } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
@@ -27,7 +27,8 @@ export default async function Page() {
   const refName = (scope: string, ref: string | null) => scope === "empresa" ? "Empresa toda"
     : scope === "vendedor" ? sellers.find((s) => s.value === ref)?.label ?? "vendedor"
     : scope === "cliente" ? cs.find((c) => c.id === ref)?.name ?? "cliente"
-    : scope === "canal" ? CHANNEL_FILTER_LABEL[ref as keyof typeof CHANNEL_FILTER_LABEL] ?? ref : ref;
+    : scope === "canal" ? CHANNEL_FILTER_LABEL[ref as keyof typeof CHANNEL_FILTER_LABEL] ?? ref
+    : scope === "tipo" ? TIPOS[ref as keyof typeof TIPOS] ?? ref : ref;
   const val = (metric: keyof typeof METRICS, v: string) => METRICS[metric].money ? formatBRL(BigInt(Math.round(Number(v) * 100))) : fmtNum(Number(v));
   const active = gs.filter((g) => !g.toMonth || g.toMonth >= `${month}-01`);
   const old = gs.filter((g) => g.toMonth && g.toMonth < `${month}-01`);

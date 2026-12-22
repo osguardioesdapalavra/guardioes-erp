@@ -1098,8 +1098,8 @@ export const sellers = erp.table("sellers", {
 export const goals = erp.table("goals", {
   id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id").notNull(),
-  metric: text("metric").$type<"pacotes" | "faturamento" | "pedidos" | "clientes_ativos" | "clientes_novos" | "ticket_medio">().notNull(),
-  scope: text("scope").$type<"empresa" | "vendedor" | "canal" | "cliente" | "segmento">().notNull().default("empresa"),
+  metric: text("metric").$type<"pacotes" | "faturamento" | "pedidos" | "clientes_ativos" | "clientes_novos" | "ticket_medio" | "carteira_ativa">().notNull(),
+  scope: text("scope").$type<"empresa" | "vendedor" | "canal" | "cliente" | "segmento" | "tipo">().notNull().default("empresa"),
   scopeRef: text("scope_ref"),
   target: numeric("target", { precision: 14, scale: 2 }).notNull(),
   fromMonth: date("from_month", { mode: "string" }).notNull(),

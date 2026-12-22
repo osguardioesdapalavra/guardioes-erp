@@ -21,14 +21,16 @@ export const METRICS = {
   clientes_ativos: { label: "Clientes que compraram", unit: "clientes", money: false, short: "Clientes ativos" },
   clientes_novos: { label: "Clientes novos", unit: "clientes", money: false, short: "Clientes novos" },
   ticket_medio: { label: "Ticket médio", unit: "R$", money: true, short: "Ticket médio" },
+  carteira_ativa: { label: "Lojistas ativos (compraram em 60 dias)", unit: "lojistas", money: false, short: "Carteira ativa" },
 } as const;
 export type Metric = keyof typeof METRICS;
-export const SCOPES = { empresa: "Empresa toda", vendedor: "Vendedor", canal: "Canal", cliente: "Ponto de venda / cliente", segmento: "Segmento" } as const;
+export const SCOPES = { empresa: "Empresa toda", vendedor: "Vendedor", canal: "Canal", cliente: "Ponto de venda / cliente", segmento: "Segmento", tipo: "Tipo de cliente" } as const;
+export const TIPOS = { lojista: "Lojistas", consumidor: "Consumidor final" } as const;
 export type Scope = keyof typeof SCOPES;
 
 export type SaleRow = {
   id: string; number: number; day: string; channel: string; embaixador: boolean; sellerId: string | null; customerId: string | null;
-  customerName: string; segment: string | null; modality: string; net: Cents; packs: number; firstDay: string | null;
+  customerName: string; segment: string | null; reseller: boolean; modality: string; net: Cents; packs: number; firstDay: string | null;
   lines: { itemId: string; qty: number; packs: number }[];
 };
 
@@ -41,14 +43,14 @@ export async function loadSales(tx: Tx, tz: string, from: string, to: string): P
   const day = saleDay(tz);
   const orders = (await tx.execute(sql`
     select o.id, o.number, ${day}::text as day, o.channel::text as channel, o.partner_id is not null as emb, o.seller_id, o.customer_id,
-           coalesce(c.trade_name, c.name, o.customer_name) as customer_name, c.segment, o.modality::text as modality,
+           coalesce(c.trade_name, c.name, o.customer_name) as customer_name, c.segment, coalesce(c.reseller, false) as reseller, o.modality::text as modality,
            (o.total - o.shipping)::text as net,
            (select min(case when x.modality = 'faturada' then (x.created_at at time zone ${tz})::date else (x.paid_at at time zone ${tz})::date end)::text
               from erp.orders x where x.customer_id = o.customer_id and x.status <> 'cancelado' and x.modality in ('venda','faturada')) as first_day
       from erp.orders o left join erp.customers c on c.id = o.customer_id
      where o.status <> 'cancelado' and o.modality in ('venda','faturada') and ${day} between ${from}::date and ${to}::date
      order by 3`)) as unknown as { id: string; number: number; day: string; channel: string; emb: boolean; seller_id: string | null;
-       customer_id: string | null; customer_name: string; segment: string | null; modality: string; net: string; first_day: string | null }[];
+       customer_id: string | null; customer_name: string; segment: string | null; reseller: boolean; modality: string; net: string; first_day: string | null }[];
   if (!orders.length) return [];
   const lines = (await tx.execute(sql`
     select oi.order_id, oi.item_id, sum(oi.qty)::int as qty from erp.order_items oi
@@ -58,7 +60,7 @@ export async function loadSales(tx: Tx, tz: string, from: string, to: string): P
   for (const l of lines) byOrder.set(l.order_id, (byOrder.get(l.order_id) ?? 0) + (packs.get(l.item_id) ?? 0) * l.qty);
   return orders.map((o) => ({
     id: o.id, number: o.number, day: o.day, channel: o.channel, embaixador: o.emb, sellerId: o.seller_id, customerId: o.customer_id,
-    customerName: o.customer_name, segment: o.segment, modality: o.modality, net: parseMoney(o.net), packs: byOrder.get(o.id) ?? 0, firstDay: o.first_day,
+    customerName: o.customer_name, segment: o.segment, reseller: o.reseller, modality: o.modality, net: parseMoney(o.net), packs: byOrder.get(o.id) ?? 0, firstDay: o.first_day,
     lines: lines.filter((l) => l.order_id === o.id).map((l) => ({ itemId: l.item_id, qty: l.qty, packs: (packs.get(l.item_id) ?? 0) * l.qty })),
   }));
 }
@@ -73,6 +75,7 @@ export function inScope(r: SaleRow, scope: Scope, ref: string | null) {
     case "canal": return channelKey(r) === ref || (ref === "site_todos" && r.channel === "site");
     case "cliente": return r.customerId === ref;
     case "segmento": return (r.segment ?? "") === (ref ?? "");
+    case "tipo": return ref === "lojista" ? r.reseller : !r.reseller;
   }
 }
 
@@ -85,12 +88,14 @@ export function measure(rs: SaleRow[], metric: Metric, monthStart?: string): num
     case "clientes_ativos": return new Set(rs.map((r) => r.customerId ?? r.customerName)).size;
     case "clientes_novos": return new Set(rs.filter((r) => r.firstDay && (!monthStart || r.firstDay >= monthStart)).map((r) => r.customerId)).size;
     case "ticket_medio": return rs.length ? Math.round(rs.reduce((a, r) => a + Number(r.net), 0) / rs.length) : 0;
+    // as vendas dos últimos 60 dias (monthTx carrega a janela): lojistas distintos que compraram
+    case "carteira_ativa": return new Set(rs.filter((r) => r.reseller && r.customerId).map((r) => r.customerId)).size;
   }
 }
 
 /** Somatório por dia (para a curva do mês). */
 export function dailyOf(rs: SaleRow[], metric: Metric) {
-  if (metric === "ticket_medio" || metric === "clientes_ativos" || metric === "clientes_novos") metric = "pedidos";   // curva acumulada só faz sentido para somas
+  if (metric === "ticket_medio" || metric === "clientes_ativos" || metric === "clientes_novos" || metric === "carteira_ativa") metric = "pedidos";   // curva acumulada só faz sentido para somas
   const days = new Map<string, SaleRow[]>();
   for (const r of rs) days.set(r.day, [...(days.get(r.day) ?? []), r]);
   return [...days.entries()].sort().map(([d, list]) => ({ d, n: measure(list, metric), v: list.reduce((a, r) => a + r.net, 0n), orders: list.length }));
