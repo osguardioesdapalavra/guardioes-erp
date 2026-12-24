@@ -5,6 +5,7 @@ import { can } from "@/server/modules/access/context";
 import { actionsFor, menuFor } from "@/server/modules/access/menu";
 import { CommandBar } from "@/app/ui/command-bar";
 import { NoticeBell } from "@/app/ui/notice-bell";
+import { MenuCloser } from "@/app/ui/menu-closer";
 import { requireTenant } from "@/server/web/session";
 import { recoveryBadge } from "@/server/modules/sales/recovery";
 import { ordersBadge } from "@/server/modules/sales/seen";
@@ -68,6 +69,7 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
           </div>
         </header>
         <main className="content">{children}</main>
+        <MenuCloser />
         <BottomNav
           main={flat.filter((i) => ["painel", "pedidos", "producao", "financeiro"].includes(i.key)).map((i) => ({ href: i.href, label: i.label, exact: i.exact, match: i.match, icon: i.icon ?? "" }))}
           more={[...flat.filter((i) => !["painel", "pedidos", "producao", "financeiro"].includes(i.key)).map((i) => ({ href: i.href, label: i.label, match: i.match, icon: "" })),
