@@ -817,3 +817,64 @@ dl.kv > div { display: contents; }
 .whats-menu button { text-align: left; padding: 7px 10px; font: inherit; font-size: 13px; background: none; border: 0; cursor: pointer; }
 .whats-menu button:hover { background: #eef8f1; }
 .whats-menu button + button { border-top: 1px solid var(--line, #deded8); }
+
+/* ------------------------------------------------------------ lançar no estilo Mobills (0048): valor grande, data em um toque, cartões */
+:root { --card-green: #2c6e5c; --card-green-bg: #e3f0ec; }
+.btn-green { background: var(--card-green); color: #fff; box-shadow: 0 3px 0 #1d4d40; }
+.btn-green:hover { background: #24604f; }
+.btn-pay { background: var(--danger); color: #fff; box-shadow: 0 3px 0 #8f1d2f; padding-inline: 28px; }
+.field .label { font-weight: 800; font-size: 13px; color: var(--text); }
+input.big-money { border: 0; border-bottom: 2px solid var(--navy); border-radius: 0; font-size: 32px; font-weight: 800; padding: 4px 0; background: transparent; min-height: 52px; }
+input.big-money:focus { outline: none; border-bottom-width: 3px; }
+input.big-money.tone-red { color: var(--danger); border-color: var(--danger); }
+input.big-money.tone-green { color: var(--card-green); border-color: var(--card-green); }
+.date-chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.date-chips button { min-height: 40px; padding: 0 18px; border-radius: 20px; border: 0; background: #eceadf; color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+.date-chips button.on { color: #fff; background: var(--navy-2); }
+.date-chips.tone-red button.on { background: var(--danger); }
+.date-chips.tone-green button.on { background: var(--card-green); }
+.date-chips input[type="date"] { width: auto; min-height: 40px; }
+.choice-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.choice { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border: 1px solid var(--line-2); border-radius: 12px; font-weight: 800; cursor: pointer; background: #fff; }
+.choice.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.choice input { position: absolute; opacity: 0; pointer-events: none; }
+.choice:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.tip { padding: 10px 14px; border-radius: 12px; font-size: 14px; }
+.tip.tone-green { background: var(--card-green-bg); color: var(--card-green); }
+
+/* cartões no financeiro */
+.card-tile { flex: 1 1 220px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); text-decoration: none; color: var(--text); display: flex; flex-direction: column; gap: 4px; }
+.card-tile .k { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 800; color: var(--text-2); }
+.card-tile .v { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--danger); }
+.limit-bar { height: 8px; border-radius: 4px; background: #eceadf; overflow: hidden; }
+.limit-bar > span { display: block; height: 100%; background: var(--card-green); }
+.inv-badge { font-size: 11px; font-weight: 800; padding: 1px 9px; border-radius: 10px; background: var(--card-green-bg); color: var(--card-green); white-space: nowrap; }
+.inv-badge.vencida { background: var(--danger-bg); color: var(--danger); }
+.inv-badge.fechada { background: var(--warn-bg); color: var(--warn); }
+.inv-badge.paga, .inv-badge.zerada { background: var(--ok-bg); color: var(--ok); }
+
+/* tela da fatura */
+.inv-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.inv-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 24px; background: var(--card-green); color: #fff;
+  font-family: var(--font-title); font-size: 21px; font-weight: 700; }
+.inv-layout { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+.inv-main { flex: 999 1 560px; min-width: 0; }
+.inv-side { flex: 1 1 260px; display: flex; flex-direction: column; gap: 12px; }
+.inv-stat { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; }
+.inv-stat .k { font-size: 13px; color: var(--text-2); }
+.inv-stat .v { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.month-pill { display: inline-block; padding: 6px 18px; border: 2px solid currentColor; border-radius: 20px; font-weight: 800; }
+
+/* botão + Novo no menu lateral */
+.new-menu { position: relative; }
+.new-menu > summary { list-style: none; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border-radius: 24px;
+  background: var(--yellow); color: var(--navy); font-weight: 800; font-size: 16px; cursor: pointer; box-shadow: 0 4px 0 rgba(0,0,0,.25); }
+.new-menu > summary::-webkit-details-marker { display: none; }
+.new-menu .menu-pop { position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 60; background: #fff; border-radius: 16px;
+  box-shadow: 0 18px 50px rgba(19,32,107,.3); padding: 6px; display: flex; flex-direction: column; }
+.new-menu .menu-pop a { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px; color: var(--text); text-decoration: none; }
+.new-menu .menu-pop a:hover, .new-menu .menu-pop a:focus-visible { background: var(--surface-2); }
+.new-menu .menu-pop b { display: block; font-size: 14px; }
+.new-menu .menu-pop small { color: var(--text-2); font-size: 12px; }
+.new-menu .ico { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; }
+.new-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 8px; }

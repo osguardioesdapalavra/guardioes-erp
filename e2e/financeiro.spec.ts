@@ -107,7 +107,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(page.locator(".modality-card.on")).toContainText("Consignação");
   await page.getByLabel("Item 1").selectOption({ label: "KIT-1 · 1 Blind Box" });
   await page.getByLabel("Quantidade 1").fill("30");
-  await expect(page.getByLabel("Preço por pacotinho (R$)")).toHaveValue("29,90");
+  await expect(page.getByLabel("Preço por pacotinho (R$)")).toHaveValue("25,90");   // tabela Revenda desde 08/12
   await page.getByLabel("Sai de qual unidade").selectOption({ label: "Unidade principal" });
   await page.getByRole("button", { name: "Criar consignação e registrar remessa" }).click();
   await expect(page.getByRole("heading", { name: /Consignado P0000\d/ })).toContainText("Em consignação");
@@ -117,7 +117,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await acerto.getByLabel("Sobrou de PACOTE-ORIGEM").fill("10");
   await acerto.getByLabel("Recolhido volta para / reposição sai de").selectOption({ label: "Unidade principal" });
   await acerto.getByRole("button", { name: "Registrar acerto" }).click();
-  await expect(page.locator(".toast-tx").last()).toContainText("20 vendido(s), R$ 598,00 a receber");
+  await expect(page.locator(".toast-tx").last()).toContainText("20 vendido(s), R$ 518,00 a receber");
   if (SHOTS) { await page.reload(); await page.screenshot({ path: `${SHOTS}/35-consignado-no-pedido.png`, fullPage: true }); }
 
   // documentos: termo de consignação → link do cliente → aceite
@@ -167,23 +167,23 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByLabel("Buscar", { exact: true }).fill("Shalom");
   await page.getByRole("button", { name: "Filtrar" }).click();
   await expect(page.getByRole("row", { name: /Livraria Shalom/ })).toHaveCount(2);   // acerto do consignado + pedido faturado
-  const row = page.getByRole("row", { name: /Livraria Shalom/ }).filter({ hasText: "R$ 598,00" });
+  const row = page.getByRole("row", { name: /Livraria Shalom/ }).filter({ hasText: "R$ 518,00" });
   await expect(row).toContainText("A vencer");
   await row.getByRole("checkbox").check();
   const bar = page.locator(".bulk-bar");
   await expect(bar).toContainText("1 marcado(s)");
   await bar.locator("select[name=accountId]").selectOption({ label: "Banco" });
   await bar.getByRole("button", { name: "Dar baixa nos marcados" }).click();
-  await expect(page.getByRole("row", { name: /Livraria Shalom/ }).filter({ hasText: "R$ 598,00" })).toContainText("Recebido");
+  await expect(page.getByRole("row", { name: /Livraria Shalom/ }).filter({ hasText: "R$ 518,00" })).toContainText("Recebido");
   await expect(bar).toHaveCount(0);
 
   // despesa nova pela janela, já paga, e saque do Mercado Pago para o banco
-  await page.getByRole("button", { name: "+ Despesa" }).click();
+  await page.getByRole("button", { name: "+ Despesa", exact: true }).click();
   const dlg = page.locator("dialog[open]");
   await dlg.getByLabel("Descrição").fill("Energia elétrica");
   await dlg.getByLabel("Categoria").selectOption("Outras despesas");
-  await dlg.getByLabel("Valor (R$)").fill("180,00");
-  await dlg.getByLabel("Já foi pago").check();
+  await dlg.getByLabel("Valor", { exact: true }).fill("180,00");
+  await dlg.getByLabel("Foi paga").check();
   await dlg.getByLabel("Forma de pagamento").selectOption("Pix");
   await dlg.getByRole("button", { name: "Lançar" }).click();
   await expect(page.locator(".toast-tx").last()).toContainText("Lançamento criado");

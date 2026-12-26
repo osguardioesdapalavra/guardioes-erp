@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { cancelEntry, createEntry, createTransfer, reopenEntry, saveAccount, settleEntries, updateEntry, updateEntryDue } from "@/server/modules/finance/finance";
 import { counterpartyNames } from "@/server/modules/finance/counterparty";
+import { createCardPurchase, payInvoice, saveCard } from "@/server/modules/finance/cards";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
 
@@ -102,4 +103,36 @@ export async function saveAccountAction(_: FormState, f: FormData): Promise<Form
 /** Nomes para sugerir no campo Fornecedor/Cliente enquanto digita. */
 export async function counterpartyNamesAction(direction: "pagar" | "receber"): Promise<string[]> {
   try { return await counterpartyNames(await actorOf(), direction === "receber" ? "receber" : "pagar"); } catch { return []; }
+}
+
+// ---------------------------------------------------------------- cartão de crédito
+
+export async function saveCardAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const id = str(f, "id") || null;
+    await saveCard(await actorOf(), id, {
+      name: str(f, "name"), limit: str(f, "limit"), owner: str(f, "owner") as "empresa", brand: str(f, "brand") as never,
+      payAccountId: str(f, "payAccountId"), closingDay: str(f, "closingDay"), dueDay: str(f, "dueDay"),
+    });
+    return done(id ? "Cartão salvo." : "Cartão cadastrado.");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function cardPurchaseAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const kind = str(f, "kind") === "estorno" ? "estorno" : "compra";
+    const rows = await createCardPurchase(await actorOf(), {
+      cardId: str(f, "cardId"), kind, description: str(f, "description"), category: str(f, "category") || (kind === "estorno" ? "Estornos no cartão" : ""),
+      counterparty: str(f, "counterparty"), counterpartyNew: str(f, "counterpartyNew") === "on", amount: str(f, "amount"),
+      purchasedOn: str(f, "purchasedOn"), installments: str(f, "installments") || "1", notes: str(f, "notes"),
+    });
+    return done(kind === "estorno" ? "Estorno lançado na fatura." : rows.length > 1 ? `Compra lançada em ${rows.length} faturas.` : "Compra lançada na fatura.");
+  } catch (e) { return toFormState(e); }
+}
+
+export async function payInvoiceAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await payInvoice(await actorOf(), { cardId: str(f, "cardId"), dueOn: str(f, "dueOn"), fromId: str(f, "fromId"), amount: str(f, "amount"), on: str(f, "on") });
+    return done("Pagamento da fatura registrado.");
+  } catch (e) { return toFormState(e); }
 }

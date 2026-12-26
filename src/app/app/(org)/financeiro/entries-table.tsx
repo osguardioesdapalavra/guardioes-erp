@@ -15,6 +15,7 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00
 const cents = (v: string) => BigInt(Math.round(Number(v) * 100));
 
 function Situation({ r, today }: { r: EntryRowData; today: string }) {
+  if (r.card_due_on) return <span className="inv-badge" title={`No cartão ${r.account_name ?? ""}`}>{r.direction === "receber" ? "Estorno" : "Cartão"} · fatura {ddmm(r.card_due_on)}</span>;
   if (r.status === "liquidado") return <span className="badge ok">{r.direction === "pagar" ? "Pago" : "Recebido"}</span>;
   if (r.due_on < today) { const n = daysBetween(r.due_on, today); return <span className="badge danger">Vencido há {n} dia{n > 1 ? "s" : ""}</span>; }
   if (r.due_on === today) return <span className="badge warn">Vence hoje</span>;
@@ -63,7 +64,7 @@ export function EntriesTable({ rows, today, accounts, cats, forms, manage }: {
                   <summary aria-label={`Mais ações: ${r.description}`}>⋯</summary>
                   <div className="menu-pop">
                     <EditEntryDialog r={r} accounts={accounts} cats={cats} forms={forms} today={today} />
-                    {r.status === "liquidado" && <ActionForm action={entryOpAction} className="" confirm="Desfazer a baixa? O lançamento volta para em aberto.">
+                    {r.status === "liquidado" && !r.card_due_on && <ActionForm action={entryOpAction} className="" confirm="Desfazer a baixa? O lançamento volta para em aberto.">
                       <input type="hidden" name="id" value={r.id} /><input type="hidden" name="op" value="reopen" />
                       <Submit className="menu-item" pendingText="…">Desfazer baixa</Submit></ActionForm>}
                     {!r.order_id && !r.purchase_id && <ActionForm action={entryOpAction} className="" confirm="Cancelar este lançamento?">

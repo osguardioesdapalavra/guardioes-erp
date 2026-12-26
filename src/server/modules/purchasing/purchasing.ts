@@ -10,7 +10,7 @@
  * - A mesma NF-e não entra duas vezes (chave única); o mesmo CT-e não soma frete duas vezes na mesma nota.
  * - Nota lançada é imutável. Cancelar exige permissão de aprovação e o material ainda em estoque.
  */
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
 import {
@@ -27,6 +27,7 @@ import { parseOrThrow } from "@/server/modules/identity/identity";
 import { applyBalance, costIn, costOut, insertMovement } from "@/server/modules/inventory/inventory";
 import { addDays, todayIn } from "@/server/lib/dates";
 import { accountsTx as financeAccountsTx } from "@/server/modules/finance/finance";
+import { createCardPurchaseTx } from "@/server/modules/finance/cards";
 import { bestMatch, shortName, type Candidate } from "./match";
 import { DocError, gramsPerUnitFromText, parseFiscalXml, type CteDoc, type NfeDoc } from "./nfe";
 
@@ -41,6 +42,15 @@ const docField = z.string().trim().nullish().transform((v) => (v ? normalizeCnpj
   .refine((v) => v === null || (v.length === 11 ? isValidCpf(v) : v.length === 14 && isValidCnpj(v)), "CPF ou CNPJ inválido.");
 
 // ---------------------------------------------------------------- fornecedores
+
+/** Linha da nota: entra no estoque, é despesa (serviço, peça) ou é equipamento (impressora, secador: patrimônio, não estoque). */
+export type Treatment = "estoque" | "despesa" | "equipamento";
+type NonStock = false | "despesa" | "equipamento";
+/** Nota inteira fora do estoque? Só equipamento → "equipamento"; senão → "despesa". */
+function nonStockOf(ts: string[]): NonStock {
+  if (!ts.length || ts.some((t) => t === "estoque")) return false;
+  return ts.every((t) => t === "equipamento") ? "equipamento" : "despesa";
+}
 
 export const supplierSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome do fornecedor.").max(160),
@@ -95,7 +105,7 @@ async function supplierByDoc(tx: Tx, orgId: string, doc: string | null, name: st
 // ---------------------------------------------------------------- cálculo da nota
 
 type LineIn = {
-  treatment: "estoque" | "despesa"; itemId: string | null; supplierCode: string | null; description: string; ncm: string | null;
+  treatment: Treatment; itemId: string | null; supplierCode: string | null; description: string; ncm: string | null;
   purchaseUnit: string | null; qty: string; factor: string; unitPrice: string; lineTotal: Cents;
   own?: { freight: Cents; insurance: Cents; discount: Cents; other: Cents };   // valores que a NF-e já traz por item
 };
@@ -144,7 +154,7 @@ export const purchaseSchema = z.object({
   freight: moneyField, insurance: moneyField, otherCosts: moneyField, discount: moneyField,
   notes: optText(1000),
   lines: z.array(z.object({
-    treatment: z.enum(["estoque", "despesa"]).default("estoque"),
+    treatment: z.enum(["estoque", "despesa", "equipamento"]).default("estoque"),
     itemId: z.uuid().nullish().transform((v) => v ?? null),
     supplierCode: optText(60),
     description: z.string().trim().min(1, "Descreva o item.").max(200),
@@ -263,9 +273,9 @@ export type PlanParcel = { key: string; label: string; counterparty: string; cat
  * (adiantamento, como a Packster) e para nota "à vista" em cartão/pix/dinheiro/transferência.
  */
 export function paymentPlan(p: typeof purchases.$inferSelect, supplierName: string, freightDocs: { id: string; carrier: string | null; value: string }[],
-  today: string, allExpense = false): PlanParcel[] {
-  // nota só de despesa (equipamento, serviço): não é compra de material; a categoria é escolhida na tela
-  const nfCategory = allExpense ? "Outras despesas" : "Compras de material";
+  today: string, expense: NonStock = false): PlanParcel[] {
+  // nota sem material para o estoque: só equipamento → Equipamentos; despesa (serviço, peça) → Outras despesas (a categoria pode mudar na tela)
+  const nfCategory = expense === "equipamento" ? "Equipamentos" : expense ? "Outras despesas" : "Compras de material";
   const freight = freightDocs.reduce((s, f) => s + parseMoney(f.value), 0n);
   const nfTotal = parseMoney(p.total) - freight;
   const issued = p.issuedOn ?? today;
@@ -323,8 +333,15 @@ export const paymentsSchema = z.array(z.object({
   category: z.string().trim().max(60).optional().transform((v) => v || null),
 })).max(60).optional();
 
-export async function postPurchase(actor: Actor, purchaseId: string, paymentsIn?: z.input<typeof paymentsSchema>) {
+export const cardPaySchema = z.object({
+  cardId: z.uuid("Escolha o cartão."),
+  installments: z.coerce.number().int().min(1, "Mínimo 1 parcela.").max(24, "Até 24 parcelas.").default(1),
+}).nullish();
+
+/** Lança a nota: estoque, custo médio e o pagamento. Com `card`, a nota (sem o frete do CT-e) vai para a fatura do cartão. */
+export async function postPurchase(actor: Actor, purchaseId: string, paymentsIn?: z.input<typeof paymentsSchema>, cardIn?: z.input<typeof cardPaySchema>) {
   const payments = parseOrThrow(paymentsSchema, paymentsIn);
+  const card = parseOrThrow(cardPaySchema, cardIn);
   return runAs(actor, "purchasing.manage", async (tx, ctx) => {
     const p = await lockDraft(tx, purchaseId);
     const lines = await tx.select({ l: purchaseItems, item: items }).from(purchaseItems).leftJoin(items, eq(items.id, purchaseItems.itemId))
@@ -354,9 +371,11 @@ export async function postPurchase(actor: Actor, purchaseId: string, paymentsIn?
     const today = todayIn(ctx.timezone);
     const accs = await financeAccountsTx(tx, ctx.orgId);
     const bank = accs.find((a) => a.kind === "banco") ?? accs[0];
-    const allExpense = lines.length > 0 && lines.every((x) => x.l.treatment === "despesa");
+    const allExpense = nonStockOf(lines.map((x) => x.l.treatment));
+    const onCard: { amount: bigint; category: string }[] = [];
     for (const parcel of paymentPlan(p, sup?.name ?? "Fornecedor", fdocs, today, allExpense)) {
       const pay = payments?.find((x) => x.key === parcel.key);
+      if (card && !parcel.key.startsWith("cte")) { onCard.push({ amount: parcel.amount, category: pay?.category ?? parcel.category }); continue; }
       const paid = pay ? pay.paid : parcel.suggestPaid;   // sem escolha na tela: segue a sugestão (adiantamento, à vista)
       const paidOn = pay?.paidOn ?? p.issuedOn ?? today;
       if (paid && paidOn > today) throw new DomainError("validation", `${parcel.label}: data de pagamento no futuro.`);
@@ -367,8 +386,15 @@ export async function postPurchase(actor: Actor, purchaseId: string, paymentsIn?
         dueOn: pay?.dueOn ?? parcel.dueOn, settledOn: paid ? paidOn : null, accountId: account?.id ?? null, purchaseId: p.id, createdBy: ctx.userId,
       });
     }
+    if (card && onCard.length) {
+      await createCardPurchaseTx(tx, ctx, {
+        cardId: card.cardId, kind: "compra", description: `${p.number ? `NF ${p.number}` : "Compra sem nota"} · ${sup?.name ?? "Fornecedor"}`.slice(0, 180),
+        category: onCard[0].category, counterparty: (sup?.name ?? null)?.slice(0, 160) ?? null, amount: onCard.reduce((a, x) => a + x.amount, 0n),
+        purchasedOn: p.issuedOn && p.issuedOn <= today ? p.issuedOn : today, installments: card.installments, notes: null, purchaseId: p.id,
+      });
+    }
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "purchase.posted", entityType: "purchase", entityId: p.id,
-      data: { number: p.number, total: p.total, lines: lines.length }, ip: actor.ip });
+      data: { number: p.number, total: p.total, lines: lines.length, card: card ?? undefined }, ip: actor.ip });
     return saved;
   });
 }
@@ -392,6 +418,9 @@ export async function cancelPurchase(actor: Actor, purchaseId: string, reason: s
       await insertMovement(tx, ctx, { itemId: item.id, unitId: p.unitId, kind: "saida", qty: `-${l.stockQty}`, balanceAfter: bal.on_hand,
         unitCost: l.landedUnitCost, reason: `Cancelamento da compra ${p.number ? `NF ${p.number}` : ""}: ${r}`.slice(0, 300), refType: REF, refId: p.id });
     }
+    // compra no cartão sai da fatura junto (o "a pagar" em aberto o financeiro cancela sozinho)
+    await tx.update(finEntries).set({ status: "cancelado", canceledAt: new Date() })
+      .where(and(eq(finEntries.purchaseId, p.id), isNotNull(finEntries.cardDueOn), ne(finEntries.status, "cancelado")));
     const [saved] = await tx.update(purchases).set({ status: "cancelada", canceledAt: new Date(), canceledBy: ctx.userId, cancelReason: r })
       .where(eq(purchases.id, p.id)).returning();
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "purchase.canceled", entityType: "purchase", entityId: p.id, data: { reason: r }, ip: actor.ip });
@@ -489,7 +518,7 @@ async function addFreightToPosted(tx: Tx, ctx: TenantCtx, purchaseId: string, ex
   const old = await tx.select().from(purchaseItems).where(eq(purchaseItems.purchaseId, p.id)).orderBy(asc(purchaseItems.lineNo));
   const h = { freight: parseMoney(p.freight) + extra, insurance: parseMoney(p.insurance), other: parseMoney(p.otherCosts), discount: parseMoney(p.discount) };
   const lines: LineIn[] = old.map((o) => ({
-    treatment: o.treatment as "estoque" | "despesa", itemId: o.itemId, supplierCode: o.supplierCode, description: o.description, ncm: o.ncm,
+    treatment: o.treatment as Treatment, itemId: o.itemId, supplierCode: o.supplierCode, description: o.description, ncm: o.ncm,
     purchaseUnit: o.purchaseUnit, qty: o.qty, factor: o.factor, unitPrice: o.unitPrice, lineTotal: parseMoney(o.lineTotal),
     own: { freight: 0n, insurance: parseMoney(o.insuranceShare), discount: parseMoney(o.discountShare), other: parseMoney(o.otherShare) },
   }));   // mesmo rateio do rascunho (reprice): frete total dividido pelo valor das linhas
@@ -525,7 +554,7 @@ async function reprice(tx: Tx, ctx: TenantCtx, purchaseId: string, extraFreight:
   const old = await tx.select().from(purchaseItems).where(eq(purchaseItems.purchaseId, p.id)).orderBy(asc(purchaseItems.lineNo));
   const h = { freight: parseMoney(p.freight) + extraFreight, insurance: parseMoney(p.insurance), other: parseMoney(p.otherCosts), discount: parseMoney(p.discount) };
   const lines: LineIn[] = old.map((o) => ({
-    treatment: o.treatment as "estoque" | "despesa", itemId: o.itemId, supplierCode: o.supplierCode, description: o.description, ncm: o.ncm,
+    treatment: o.treatment as Treatment, itemId: o.itemId, supplierCode: o.supplierCode, description: o.description, ncm: o.ncm,
     purchaseUnit: o.purchaseUnit, qty: o.qty, factor: o.factor, unitPrice: o.unitPrice, lineTotal: parseMoney(o.lineTotal),
     own: { freight: 0n, insurance: parseMoney(o.insuranceShare), discount: parseMoney(o.discountShare), other: parseMoney(o.otherShare) },
   }));
@@ -537,7 +566,7 @@ async function reprice(tx: Tx, ctx: TenantCtx, purchaseId: string, extraFreight:
 
 export const mappingSchema = z.array(z.object({
   lineNo: z.number().int().positive(),
-  treatment: z.enum(["estoque", "despesa"]),
+  treatment: z.enum(["estoque", "despesa", "equipamento"]),
   itemId: z.uuid().nullish().transform((v) => v ?? null),
   factor: factorField,
 })).max(200);
@@ -560,7 +589,7 @@ export async function mapPurchaseLines(actor: Actor, purchaseId: string, input: 
     const lines: LineIn[] = old.map((o) => {
       const m = by.get(o.lineNo);
       return {
-        treatment: (m?.treatment ?? o.treatment) as "estoque" | "despesa", itemId: m ? (m.treatment === "despesa" ? null : m.itemId) : o.itemId,
+        treatment: (m?.treatment ?? o.treatment) as Treatment, itemId: m ? (m.treatment !== "estoque" ? null : m.itemId) : o.itemId,
         supplierCode: o.supplierCode, description: o.description, ncm: o.ncm, purchaseUnit: o.purchaseUnit, qty: o.qty,
         factor: m?.factor ?? o.factor, unitPrice: o.unitPrice, lineTotal: parseMoney(o.lineTotal),
         own: { freight: parseMoney(o.freightShare), insurance: parseMoney(o.insuranceShare), discount: parseMoney(o.discountShare), other: parseMoney(o.otherShare) },
@@ -644,7 +673,7 @@ export async function getPurchase(actor: Actor, purchaseId: string) {
       .where(inArray(users.id, [row.p.createdBy, row.p.postedBy, row.p.canceledBy].filter((x): x is string => !!x)));
     const nameOf = (id: string | null) => people.find((x) => x.id === id)?.name ?? null;
     const plan = paymentPlan(row.p, row.supplier.name, freightDocs, todayIn(ctx.timezone),
-      lines.length > 0 && lines.every(({ l }) => l.treatment === "despesa"));
+      nonStockOf(lines.map(({ l }) => l.treatment)));
     // como cada linha foi ligada: pelo código do fornecedor (já conhecido) ou pelo nome (conferir); sugestões para as soltas
     const known = new Set((await tx.select({ code: supplierItemCodes.supplierCode }).from(supplierItemCodes)
       .where(eq(supplierItemCodes.supplierId, row.p.supplierId))).map((k) => k.code));
@@ -655,10 +684,12 @@ export async function getPurchase(actor: Actor, purchaseId: string) {
       const m = bestMatch({ description: l.description }, cands);
       return [l.lineNo, m ? { by: "sugestao" as const, itemId: m.item.id, label: `${m.item.sku} · ${m.item.name}` } : null];
     })) as Record<number, { by: "codigo" | "nome" | "sugestao"; itemId?: string; label?: string } | null>;
-    const accounts = row.p.status === "rascunho" ? await financeAccountsTx(tx, ctx.orgId) : [];
+    const allAcc = row.p.status === "rascunho" ? await financeAccountsTx(tx, ctx.orgId) : [];
+    const accounts = allAcc.filter((a) => a.kind !== "cartao");
+    const cards = allAcc.filter((a) => a.kind === "cartao").map((a) => ({ id: a.id, name: a.name, owner: a.cardOwner, closingDay: a.closingDay ?? 1, dueDay: a.dueDay ?? 10 }));
     const entries = row.p.status === "rascunho" ? [] : await tx.select().from(finEntries).where(eq(finEntries.purchaseId, row.p.id)).orderBy(asc(finEntries.dueOn));
     const suggestedNames = Object.fromEntries(lines.map(({ l }) => [l.lineNo, shortName(l.description)])) as Record<number, string>;
-    return { suggestedNames, linkInfo, plan, accounts, entries, purchase: row.p, supplier: row.supplier, lines, freightDocs, unit, createdByName: nameOf(row.p.createdBy),
+    return { suggestedNames, linkInfo, plan, accounts, cards, entries, purchase: row.p, supplier: row.supplier, lines, freightDocs, unit, createdByName: nameOf(row.p.createdBy),
       postedByName: nameOf(row.p.postedBy), canceledByName: nameOf(row.p.canceledBy) };
   });
 }

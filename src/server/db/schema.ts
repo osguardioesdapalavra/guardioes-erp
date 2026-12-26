@@ -679,6 +679,13 @@ export const finAccounts = erp.table("fin_accounts", {
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
   archivedAt: ts("archived_at"),
+  /** cartão de crédito (0048): kind = 'cartao' */
+  cardLimit: numeric("card_limit", { precision: 14, scale: 2 }),
+  closingDay: smallint("closing_day"),
+  dueDay: smallint("due_day"),
+  payAccountId: uuid("pay_account_id"),
+  cardOwner: text("card_owner"),
+  brand: text("brand"),
 });
 
 export const finEntries = erp.table("fin_entries", {
@@ -711,6 +718,8 @@ export const finEntries = erp.table("fin_entries", {
   /** Arca do Embaixador que gerou a despesa de marketing (0027) */
   partnerArkId: uuid("partner_ark_id"),
   sellerCommissionId: uuid("seller_commission_id"),
+  /** fatura do cartão em que a compra (ou o pagamento) cai: data de vencimento da fatura (0048) */
+  cardDueOn: date("card_due_on"),
 });
 
 export const consignmentPoints = erp.table("consignment_points", {

@@ -9,6 +9,7 @@ import { PAY_CATEGORIES } from "@/server/modules/finance/finance";
 import { getPurchase, purchaseFormOptions } from "@/server/modules/purchasing/purchasing";
 import { requireTenant } from "@/server/web/session";
 import { CreateItemsDialog } from "./create-items-dialog";
+import { PayMode } from "./pay-mode";
 
 export const metadata = { title: "Nota de compra" };
 
@@ -51,7 +52,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
       {draft && unlinked.length > 0 && (
         <div className="alert warn" style={{ marginTop: 16 }}>
-          {unlinked.length} linha(s) ainda sem item do catálogo. Ligue cada uma a um item (ou marque como despesa) para poder lançar.
+          {unlinked.length} linha(s) ainda sem item do catálogo. Ligue cada uma a um item (ou marque como equipamento ou despesa) para poder lançar.
         </div>
       )}
 
@@ -71,7 +72,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                     {l.supplierCode ? ` · cód. ${l.supplierCode}` : ""}</span></td>
                   <td><label className="sr-only" htmlFor={`t-${l.lineNo}`}>Tipo da linha {l.lineNo}</label>
                     <select id={`t-${l.lineNo}`} name="lineTreatment" defaultValue={l.treatment} style={{ minWidth: 110 }}>
-                      <option value="estoque">Estoque</option><option value="despesa">Despesa</option></select></td>
+                      <option value="estoque">Estoque</option><option value="equipamento">Equipamento</option><option value="despesa">Despesa</option></select></td>
                   <td><label className="sr-only" htmlFor={`i-${l.lineNo}`}>Item da linha {l.lineNo}</label>
                     <select id={`i-${l.lineNo}`} name="lineItem" defaultValue={l.itemId ?? d.linkInfo[l.lineNo]?.itemId ?? ""}>
                       <option value="">—</option>
@@ -88,13 +89,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             </table></div>
             {d.plan.length > 0 && (
               <div style={{ marginTop: 16 }}>
-                <h3 style={{ margin: "0 0 4px" }}>Pagamento</h3>
+                <h3 style={{ margin: "0 0 4px" }}>Como foi pago</h3>
+                <p className="muted small" style={{ marginTop: 0 }}>{p.paymentHint ? `Na nota: ${p.paymentHint}. ` : ""}
+                  Equipamento (impressora, secador) não entra no estoque: vira patrimônio na categoria Equipamentos.</p>
+                <PayMode cards={d.cards} purchasedOn={p.issuedOn && p.issuedOn <= today ? p.issuedOn : today} total={p.total}>
                 <p className="muted small" style={{ marginTop: 0 }}>
-                  {p.installments?.length ? "Parcelas lidas da nota. " : ""}{p.paymentHint ? `Na nota: ${p.paymentHint}. ` : ""}
-                  Marque o que já foi pago (adiantamento, cartão, pix). O resto vai para A pagar com o vencimento abaixo.
-                  A categoria diz onde a conta entra no Financeiro (ex.: câmera ou ferramenta → Equipamentos).</p>
+                  {p.installments?.length ? "Parcelas lidas da nota. " : ""}Ligue “Foi paga” no que já saiu da conta. O resto fica no A pagar com o vencimento.
+                  A categoria diz onde a conta entra no Financeiro.</p>
                 <div className="table-wrap"><table>
-                  <thead><tr><th>Parcela</th><th>Valor</th><th>Vencimento</th><th>Já paga?</th><th>Pago em</th><th>Conta</th><th>Categoria</th></tr></thead>
+                  <thead><tr><th>Parcela</th><th>Valor</th><th>Vencimento</th><th>Foi paga?</th><th>Pago em</th><th>Conta</th><th>Categoria</th></tr></thead>
                   <tbody>{d.plan.map((x) => (
                     <tr key={x.key}>
                       <td><input type="hidden" name="parcelKey" value={x.key} />{x.label}<span className="sub">{x.counterparty}</span></td>
@@ -118,6 +121,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   <button type="submit" name="op" value="parcelar" className="btn btn-ghost btn-sm">Refazer parcelas</button>
                   <span className="muted small">Para compra sem XML ou parcelamento diferente do da nota.</span>
                 </div>
+                </PayMode>
               </div>
             )}
             <div className="row" style={{ marginTop: 12, flexWrap: "wrap" }}>
@@ -132,10 +136,10 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               <tr key={l.id}>
                 <td>{l.lineNo}</td>
                 <td>{l.description}<span className="sub">{qtyLabel(l.qty)} {l.purchaseUnit ?? "un"} × {formatCost(l.unitPrice, 4)}</span></td>
-                <td>{l.treatment === "despesa" ? <span className="badge">Despesa</span> : sku ? <>{sku} · {itemName}</> : "—"}</td>
-                <td>{l.treatment === "despesa" ? "—" : `${qtyLabel(l.stockQty)} ${unit ?? ""}`}</td>
+                <td>{l.treatment !== "estoque" ? <span className="badge">{l.treatment === "equipamento" ? "Equipamento" : "Despesa"}</span> : sku ? <>{sku} · {itemName}</> : "—"}</td>
+                <td>{l.treatment !== "estoque" ? "—" : `${qtyLabel(l.stockQty)} ${unit ?? ""}`}</td>
                 <td className="money">{brl(l.landedTotal)}</td>
-                <td className="money">{l.treatment === "despesa" ? "—" : unitCostLabel(l.landedUnitCost, unit ?? "un")}</td>
+                <td className="money">{l.treatment !== "estoque" ? "—" : unitCostLabel(l.landedUnitCost, unit ?? "un")}</td>
               </tr>))}</tbody>
           </table></div>
         )}

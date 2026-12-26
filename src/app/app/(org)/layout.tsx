@@ -6,6 +6,7 @@ import { actionsFor, menuFor } from "@/server/modules/access/menu";
 import { CommandBar } from "@/app/ui/command-bar";
 import { NoticeBell } from "@/app/ui/notice-bell";
 import { MenuCloser } from "@/app/ui/menu-closer";
+import { NewMenu } from "@/app/ui/new-menu";
 import { requireTenant } from "@/server/web/session";
 import { recoveryBadge } from "@/server/modules/sales/recovery";
 import { ordersBadge } from "@/server/modules/sales/seen";
@@ -30,6 +31,7 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
           <img className="brand-mark" src="/icon-192.png" alt="" width={36} height={36} />
           <span><b>{process.env.APP_NAME ?? "ERP 3D"}</b><small>Gestão para fábricas 3D</small></span>
         </Link>
+        {can(t, "finance.manage") && <NewMenu purchases={can(t, "purchasing.manage")} />}
         <nav className="nav nav-group" aria-label="Principal">
           {menu.map((g, gi) => (
             <div key={gi} className="nav-sec">

@@ -65,12 +65,12 @@ export function PurchaseForm({ action, items, units, suppliers }: {
           <tbody>{rows.map((r, i) => (
             <tr key={i}>
               <td><label className="sr-only" htmlFor={`it-${i}`}>Item {i + 1}</label>
-                <select id={`it-${i}`} name="lineItem" value={r.itemId} disabled={r.treatment === "despesa"}
+                <select id={`it-${i}`} name="lineItem" value={r.itemId} disabled={r.treatment !== "estoque"}
                   onChange={(e) => { const it = items.find((x) => x.id === e.target.value); set(i, { itemId: e.target.value, desc: r.desc || it?.name || "" }); }}>
-                  <option value="">{r.treatment === "despesa" ? "(despesa)" : "Escolha…"}</option>
+                  <option value="">{r.treatment !== "estoque" ? `(${r.treatment})` : "Escolha…"}</option>
                   {items.map((o) => <option key={o.id} value={o.id}>{o.sku} · {o.name} ({o.unit})</option>)}
                 </select>
-                {r.treatment === "despesa" && <input type="hidden" name="lineItem" value="" />}</td>
+                {r.treatment !== "estoque" && <input type="hidden" name="lineItem" value="" />}</td>
               <td><label className="sr-only" htmlFor={`de-${i}`}>Descrição {i + 1}</label>
                 <input id={`de-${i}`} name="lineDesc" value={r.desc} onChange={(e) => set(i, { desc: e.target.value })} /></td>
               <td><label className="sr-only" htmlFor={`q-${i}`}>Quantidade {i + 1}</label>
@@ -79,8 +79,8 @@ export function PurchaseForm({ action, items, units, suppliers }: {
               <td><label className="sr-only" htmlFor={`p-${i}`}>Preço {i + 1}</label>
                 <input id={`p-${i}`} name="linePrice" inputMode="decimal" value={r.price} onChange={(e) => set(i, { price: e.target.value })} /></td>
               <td><label className="sr-only" htmlFor={`t-${i}`}>Tipo {i + 1}</label>
-                <select id={`t-${i}`} name="lineTreatment" value={r.treatment} onChange={(e) => set(i, { treatment: e.target.value, itemId: e.target.value === "despesa" ? "" : r.itemId })}>
-                  <option value="estoque">Estoque</option><option value="despesa">Despesa</option></select></td>
+                <select id={`t-${i}`} name="lineTreatment" value={r.treatment} onChange={(e) => set(i, { treatment: e.target.value, itemId: e.target.value !== "estoque" ? "" : r.itemId })}>
+                  <option value="estoque">Estoque</option><option value="equipamento">Equipamento</option><option value="despesa">Despesa</option></select></td>
               <td>{rows.length > 1 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>Remover</button>}</td>
             </tr>))}</tbody>
         </table></div>

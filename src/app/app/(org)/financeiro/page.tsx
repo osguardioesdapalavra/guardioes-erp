@@ -3,6 +3,8 @@ import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { formatBRL } from "@/server/lib/money";
 import { accountBalances, listEntries, PAY_CATEGORIES, PAYMENT_FORMS, RECEIVE_CATEGORIES, type EntryFilter } from "@/server/modules/finance/finance";
+import { cardsSummary } from "@/server/modules/finance/cards";
+import { CardPurchaseDialog } from "./card-forms";
 import { requireTenant } from "@/server/web/session";
 import { EntriesTable } from "./entries-table";
 import { NewEntryDialog, TransferDialog } from "./entry-forms";
@@ -10,7 +12,8 @@ import { FinTabs } from "./tabs";
 
 export const metadata = { title: "Financeiro" };
 
-type SP = { m?: string; d?: string; st?: string; q?: string; cat?: string; conta?: string; v?: string };
+type SP = { m?: string; d?: string; st?: string; q?: string; cat?: string; conta?: string; v?: string; novo?: string; n?: string };
+const INV = { aberta: "fatura aberta", fechada: "fatura fechada", vencida: "fatura vencida", paga: "fatura paga", zerada: "sem compras" } as const;
 const ST = ["vencidos", "hoje", "avencer", "liquidados"] as const;
 
 const shiftMonth = (m: string, n: number) => {
@@ -27,7 +30,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
   const dir = sp.d === "receber" || sp.d === "pagar" ? sp.d : sp.v === "pagar" ? "pagar" : sp.v === "receber" ? "receber" : undefined;
   const st = (ST as readonly string[]).includes(sp.st ?? "") ? sp.st as EntryFilter["st"] : sp.v === "liquidados" ? "liquidados" : undefined;
   const f: EntryFilter = { month: sp.m, dir, st, q: sp.q?.trim() || undefined, category: sp.cat || undefined, accountId: /^[0-9a-f-]{36}$/.test(sp.conta ?? "") ? sp.conta : undefined };
-  const [data, balances] = await Promise.all([listEntries(t, f), accountBalances(t)]);
+  const [data, allBalances, cards] = await Promise.all([listEntries(t, f), accountBalances(t), cardsSummary(t)]);
+  const balances = allBalances.filter((a) => a.kind !== "cartao");
+  // veio do botão "+ Novo": abre a janela certa (um número novo a cada clique)
+  const novo = (k: string) => (sp.novo === k ? Number(sp.n) || 1 : false);
   const { month, today, chips, rows, totals, categories } = data;
   const manage = can(t, "finance.manage");
   const qs = (p: Record<string, string | undefined>) => {
@@ -62,9 +68,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         <div><h1>Financeiro</h1>
           <p>Pedidos viram a receber e compras viram a pagar sozinhos. Aqui você lança o resto, dá baixa e acompanha o mês.</p></div>
         {manage && <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          <NewEntryDialog direction="pagar" today={today} accounts={accounts} cats={cats} forms={PAYMENT_FORMS} />
-          <NewEntryDialog direction="receber" today={today} accounts={accounts} cats={cats} forms={PAYMENT_FORMS} />
-          <TransferDialog accounts={accounts} today={today} />
+          <NewEntryDialog direction="pagar" today={today} accounts={accounts} cats={cats} forms={PAYMENT_FORMS} autoOpen={novo("despesa")} cards={cards} />
+          <CardPurchaseDialog cards={cards} cats={cats.pagar} today={today} triggerClass="btn btn-green" autoOpen={novo("cartao")} />
+          <NewEntryDialog direction="receber" today={today} accounts={accounts} cats={cats} forms={PAYMENT_FORMS} autoOpen={novo("receita")} />
+          <TransferDialog accounts={accounts} today={today} autoOpen={novo("transferencia")} />
         </div>}
       </div>
 
@@ -77,6 +84,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
             <div className="k">{a.name}</div>
             <div className="v" style={a.balance < 0n ? { color: "var(--danger)" } : undefined}>{formatBRL(a.balance)}</div>
             {a.incoming > 0n && <div className="muted small">+ {formatBRL(a.incoming)} a liberar</div>}
+          </Link>
+        ))}
+        {cards.map((c) => (
+          <Link key={c.id} className="card-tile" href={`/app/financeiro/cartoes/${c.id}`}>
+            <div className="k"><span>{c.name}{c.owner === "socio" ? " (pessoal)" : ""}</span><span className={`inv-badge ${c.invoice.status}`}>{INV[c.invoice.status]}</span></div>
+            <div className="v">{formatBRL(c.invoice.open > 0n ? c.invoice.open : 0n)}</div>
+            <div className="muted small">vence {c.invoice.dueOn.split("-").reverse().slice(0, 2).join("/")}{c.overdue > 0n ? ` · ${formatBRL(c.overdue)} vencido` : ""}</div>
+            {c.limit !== null && c.limit > 0n && <div className="limit-bar" title="Limite usado"><span style={{ width: `${Math.min(100, Number((c.used * 100n) / c.limit))}%` }} /></div>}
           </Link>
         ))}
       </div>

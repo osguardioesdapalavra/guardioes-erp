@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useState, useSyncExternalStore } from "react";
+import { createContext, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
 const noop = () => () => {};
@@ -12,14 +12,23 @@ export const ModalClose = createContext<(() => void) | null>(null);
  * menus ou formulários sem formulário-dentro-de-formulário. `children` recebe a função de fechar.
  * Cada abertura começa do zero (o conteúdo é remontado): nada de mensagem ou campo da vez anterior.
  */
-export function Modal({ trigger, triggerClass = "btn btn-ghost btn-sm", title, size = "sm", children }: {
+export function Modal({ trigger, triggerClass = "btn btn-ghost btn-sm", title, size = "sm", autoOpen = false, children }: {
   trigger: React.ReactNode; triggerClass?: string; title: string; size?: "sm" | "md";
+  /** abre sozinha (ex.: veio do botão "+ Novo"): um número novo a cada pedido de abrir */
+  autoOpen?: number | false;
   children: React.ReactNode | ((close: () => void) => React.ReactNode);
 }) {
   const [el, setEl] = useState<HTMLDialogElement | null>(null);   // estado (não ref): a função de fechar pode ir para os filhos
   const mounted = useSyncExternalStore(noop, () => true, () => false);
   const [opened, setOpened] = useState(0);
   const close = () => el?.close();
+  useEffect(() => {
+    if (!autoOpen || !el || el.open) return;
+    el.showModal();
+    // tira o ?novo= do endereço: recarregar a página depois de salvar não abre de novo
+    const u = new URL(window.location.href);
+    if (u.searchParams.has("novo")) { u.searchParams.delete("novo"); u.searchParams.delete("n"); window.history.replaceState(null, "", u); }
+  }, [autoOpen, el]);
   return (
     <>
       <button type="button" className={triggerClass} onClick={() => { setOpened((n) => n + 1); el?.showModal(); }}>{trigger}</button>

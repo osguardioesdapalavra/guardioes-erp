@@ -37,7 +37,7 @@ function purchaseFields(f: FormData): PurchaseInput {
   const ids = f.getAll("lineItem").map(String), descs = f.getAll("lineDesc").map(String), qtys = f.getAll("lineQty").map(String),
     prices = f.getAll("linePrice").map(String), kinds = f.getAll("lineTreatment").map(String);
   const lines = ids.map((itemId, i) => ({ itemId: itemId || null, description: descs[i] ?? "", qty: qtys[i] ?? "", unitPrice: prices[i] ?? "",
-    treatment: (kinds[i] === "despesa" ? "despesa" : "estoque") as "estoque" | "despesa" }))
+    treatment: (kinds[i] === "despesa" || kinds[i] === "equipamento" ? kinds[i] : "estoque") as "estoque" | "despesa" | "equipamento" }))
     .filter((l) => l.itemId || l.description.trim() || l.qty.trim());
   return {
     supplierId: str(f, "supplierId"), unitId: str(f, "unitId"), number: str(f, "number"), series: str(f, "series"),
@@ -65,7 +65,8 @@ export async function mapLinesAction(_: FormState, f: FormData): Promise<FormSta
     const nos = f.getAll("lineNo").map(Number), items = f.getAll("lineItem").map(String), factors = f.getAll("lineFactor").map(String),
       kinds = f.getAll("lineTreatment").map(String);
     await mapPurchaseLines(await actorOf(), id, nos.map((lineNo, i) => ({
-      lineNo, treatment: kinds[i] === "despesa" ? "despesa" : "estoque", itemId: kinds[i] === "despesa" ? null : items[i] || null, factor: factors[i],
+      lineNo, treatment: kinds[i] === "despesa" || kinds[i] === "equipamento" ? kinds[i] as "despesa" : "estoque",
+      itemId: kinds[i] === "despesa" || kinds[i] === "equipamento" ? null : items[i] || null, factor: factors[i],
     })));
     if (str(f, "op") === "parcelar") {
       const plan = await splitInstallments(await actorOf(), id, { count: str(f, "splitCount"), firstDueOn: str(f, "splitFirst"), everyDays: str(f, "splitEvery") || "30" });
@@ -77,9 +78,10 @@ export async function mapLinesAction(_: FormState, f: FormData): Promise<FormSta
         key, paid: f.get(`paid_${key}`) === "on", paidOn: str(f, `paidOn_${key}`), accountId: str(f, `acc_${key}`), dueOn: str(f, `due_${key}`),
         category: str(f, `cat_${key}`),
       }));
-      await postPurchase(await actorOf(), id, payments);
+      const card = str(f, "payMode") === "cartao" ? { cardId: str(f, "cardId"), installments: str(f, "cardInstallments") || "1" } : null;
+      await postPurchase(await actorOf(), id, payments, card);
       for (const p of [`/app/compras/${id}`, "/app/financeiro", "/app/estoque", "/app"]) revalidatePath(p);
-      return { ok: true, message: "Nota lançada: estoque, custo médio e contas a pagar atualizados.", at: Date.now() };
+      return { ok: true, message: card ? "Nota lançada: estoque atualizado e compra na fatura do cartão." : "Nota lançada: estoque, custo médio e contas a pagar atualizados.", at: Date.now() };
     }
     revalidatePath(`/app/compras/${id}`);
     return { ok: true, message: "Linhas salvas.", at: Date.now() };

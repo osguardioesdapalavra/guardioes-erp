@@ -23,6 +23,14 @@ import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { resolveCounterpartyTx } from "@/server/modules/finance/counterparty";
+import { invoiceDueFor, openInvoicesTx } from "@/server/modules/finance/cards";
+
+const CARD_MSG = "Compra no cartão de crédito: use “Despesa no cartão”, que já põe na fatura certa.";
+async function assertNotCard(tx: Tx, accountId: string | null) {
+  if (!accountId) return;
+  const [a] = await tx.select({ kind: finAccounts.kind }).from(finAccounts).where(eq(finAccounts.id, accountId));
+  if (a?.kind === "cartao") throw new DomainError("validation", CARD_MSG, { accountId: "Escolha uma conta (não um cartão)." });
+}
 
 export const RECEIVE_CATEGORIES = ["Vendas", "Vendas consignado", "Outras receitas", "Aporte do sócio"] as const;
 export const SHIPPING_LABEL_CATEGORY = "Frete de entrega (etiquetas)";
@@ -30,7 +38,7 @@ export const PAY_CATEGORIES = ["Compras de material", "Embalagem", "Frete e envi
   "Comissões de Embaixadores", "Marketing · Embaixadores", "Marketing · Arca do Embaixador", "Ferramentas e sistemas", "Contador", "Impostos", "Equipamentos", "Retirada do sócio", "Outras despesas"] as const;
 /** Como foi pago/recebido (fica gravado na baixa). */
 export const PAYMENT_FORMS = ["Pix", "Boleto", "Cartão de crédito", "Cartão de débito", "Transferência", "Dinheiro", "Débito automático", "Outro"] as const;
-export const ACCOUNT_KINDS = { banco: "Banco", carteira: "Carteira digital", dinheiro: "Dinheiro", marketplace: "Marketplace" } as const;
+export const ACCOUNT_KINDS = { banco: "Banco", carteira: "Carteira digital", dinheiro: "Dinheiro", marketplace: "Marketplace", cartao: "Cartão de crédito" } as const;
 
 /** Dias até o canal liberar o dinheiro (padrão; o vencimento pode ser editado no lançamento). */
 const RELEASE_DAYS: Record<string, number> = { site: 0, mercado_livre: 13, shopee: 15, tiktok: 15 };
@@ -176,6 +184,9 @@ export async function financeOverview(actor: Actor, f: { view?: "receber" | "pag
         from erp.fin_accounts a left join erp.fin_entries e on e.account_id = a.id
        where a.archived_at is null group by a.id`) as unknown as { id: string; moved: string }[];
     const accounts = acc.map((a) => ({ ...a, balance: parseMoney(a.openingBalance) + parseMoney(bal.find((b) => b.id === a.id)?.moved ?? "0") }));
+    // faturas de cartão em aberto entram no "a pagar" pelo vencimento da fatura
+    const inv = await openInvoicesTx(tx);
+    const invSum = (p: (x: (typeof inv)[number]) => boolean) => inv.filter(p).reduce((a, x) => a + x.open, 0n);
     const view = f.view ?? "receber";
     const where = view === "liquidados" ? eq(finEntries.status, "liquidado")
       : and(eq(finEntries.status, "aberto"), eq(finEntries.direction, view));
@@ -186,9 +197,11 @@ export async function financeOverview(actor: Actor, f: { view?: "receber" | "pag
     return {
       today, accounts, entries, view,
       totals: {
-        cash: accounts.reduce((s, a) => s + a.balance, 0n),
+        cash: accounts.filter((a) => a.kind !== "cartao").reduce((s, a) => s + a.balance, 0n),
         recOpen: m("rec_open"), recLate: m("rec_late"), recLateN: Number(t.rec_late_n), rec30: m("rec_30"),
-        payOpen: m("pay_open"), payLate: m("pay_late"), payLateN: Number(t.pay_late_n), pay30: m("pay_30"),
+        payOpen: m("pay_open") + invSum(() => true), payLate: m("pay_late") + invSum((x) => x.dueOn < today),
+        payLateN: Number(t.pay_late_n) + inv.filter((x) => x.dueOn < today).length,
+        pay30: m("pay_30") + invSum((x) => x.dueOn >= today && x.dueOn <= in30),
       },
     };
   });
@@ -235,6 +248,7 @@ export async function createEntry(actor: Actor, input: z.input<typeof entrySchem
   if (d.settleNow && n > 1) throw new DomainError("validation", "Lançamento em várias vezes não pode nascer pago: lance e dê baixa na primeira.");
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     await accountsTx(tx, ctx.orgId);
+    if (d.settleNow) await assertNotCard(tx, d.accountId);
     const counterparty = await resolveCounterpartyTx(tx, ctx.orgId, d.direction, d.counterparty, d.counterpartyNew);
     // parcelado: divide em centavos; a diferença do arredondamento vai na primeira parcela
     const each = d.installments > 1 ? d.amount / BigInt(d.installments) : d.amount;
@@ -268,6 +282,7 @@ export async function settleEntries(actor: Actor, input: z.input<typeof settleSc
   const d = parseOrThrow(settleSchema, input);
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     if (d.settledOn > addDays(todayIn(ctx.timezone), 0)) throw new DomainError("validation", "A data não pode ser no futuro.");
+    await assertNotCard(tx, d.accountId);
     const rows = await tx.select().from(finEntries).where(inArray(finEntries.id, d.ids)).for("update");
     if (rows.length !== d.ids.length) throw new DomainError("not_found", "Lançamento não encontrado.");
     if (rows.some((r) => r.status !== "aberto")) throw new DomainError("invalid_state", "Algum lançamento escolhido já não está em aberto.");
@@ -310,6 +325,7 @@ export async function reopenEntry(actor: Actor, id: string) {
     const [r] = await tx.select().from(finEntries).where(eq(finEntries.id, id)).for("update");
     if (!r || r.status !== "liquidado") throw new DomainError("invalid_state", "Só dá para desfazer a baixa de um lançamento liquidado.");
     if (r.transferId) throw new DomainError("invalid_state", "É uma transferência entre contas: cancele a transferência.");
+    if (r.cardDueOn) throw new DomainError("invalid_state", "Compra no cartão: edite ou cancele a compra.");
     // desfaz também o desconto dado na baixa (volta ao valor original anotado)
     const disc = /\s*(?:· )?Desconto de [\d.,]+ \(valor original ([\d.,]+)\)/.exec(r.notes ?? "");
     const amount = disc ? disc[1].replace(",", ".") : r.amount;
@@ -365,6 +381,10 @@ export async function saveAccount(actor: Actor, id: string | null, input: z.inpu
   const d = parseOrThrow(accountSchema, input);
   return runAs(actor, "finance.manage", async (tx, ctx) => {
     const values = { name: d.name, kind: d.kind, openingBalance: d.openingBalance, openingOn: d.openingOn };
+    if (id) {
+      const [old] = await tx.select({ kind: finAccounts.kind }).from(finAccounts).where(eq(finAccounts.id, id));
+      if (old?.kind === "cartao") throw new DomainError("invalid_state", "Cartão se edita em “Editar cartão”.");
+    }
     const [a] = id
       ? await tx.update(finAccounts).set(values).where(eq(finAccounts.id, id)).returning()
       : await tx.insert(finAccounts).values({ orgId: ctx.orgId, ...values }).returning();
@@ -417,10 +437,22 @@ export async function updateEntry(actor: Actor, id: string, input: z.input<typeo
         set.amount = toDecimalString(v);
       }
     }
-    if (r.status === "liquidado") {
+    if (r.status === "liquidado" && r.cardDueOn) {
+      // compra no cartão: fica no cartão; mudar a data de uma compra à vista muda a fatura
+      if (!d.settledOn) throw new DomainError("validation", "Informe a data da compra.", { settledOn: "Obrigatório." });
+      if (d.settledOn > todayIn(ctx.timezone)) throw new DomainError("validation", "A data não pode ser no futuro.", { settledOn: "No futuro." });
+      set.dueOn = r.dueOn;
+      if (d.settledOn !== r.settledOn) {
+        if (/\(\d+\/\d+\)$/.test(r.description)) throw new DomainError("invalid_state", "Compra parcelada: para mudar a data, cancele as parcelas e lance de novo.", { settledOn: "Parcelada." });
+        const [c] = await tx.select().from(finAccounts).where(eq(finAccounts.id, r.accountId!));
+        const due = invoiceDueFor(d.settledOn, c.closingDay ?? 1, c.dueDay ?? 10);
+        Object.assign(set, { settledOn: d.settledOn, cardDueOn: due, dueOn: due });
+      }
+    } else if (r.status === "liquidado") {
       if (!d.settledOn) throw new DomainError("validation", "Informe a data do pagamento.", { settledOn: "Obrigatório." });
       if (d.settledOn > todayIn(ctx.timezone)) throw new DomainError("validation", "A data não pode ser no futuro.", { settledOn: "No futuro." });
       if (!d.accountId) throw new DomainError("validation", "Escolha a conta.", { accountId: "Escolha a conta." });
+      await assertNotCard(tx, d.accountId);
       Object.assign(set, { settledOn: d.settledOn, accountId: d.accountId, paymentMethod: d.paymentMethod, paymentDetail: d.paymentDetail });
     }
     await tx.update(finEntries).set(set).where(eq(finEntries.id, id));
@@ -536,7 +568,7 @@ export async function listEntries(actor: Actor, f: EntryFilter = {}) {
       select e.id, e.direction::text as direction, e.status::text as status, e.description, e.category, e.counterparty,
              e.amount::text as amount, e.fee::text as fee, e.due_on::text as due_on, e.settled_on::text as settled_on,
              e.account_id, a.name as account_name, e.order_id, e.purchase_id, e.notes, e.payment_method, e.payment_detail, e.auto_settle,
-             o.number as order_number
+             o.number as order_number, a.kind as account_kind, e.card_due_on::text as card_due_on
         from erp.fin_entries e
         left join erp.fin_accounts a on a.id = e.account_id
         left join erp.orders o on o.id = e.order_id
@@ -546,7 +578,7 @@ export async function listEntries(actor: Actor, f: EntryFilter = {}) {
       id: string; direction: "receber" | "pagar"; status: "aberto" | "liquidado"; description: string; category: string; counterparty: string | null;
       amount: string; fee: string; due_on: string; settled_on: string | null; account_id: string | null; account_name: string | null;
       order_id: string | null; purchase_id: string | null; notes: string | null; payment_method: string | null; payment_detail: string | null;
-      auto_settle: boolean; order_number: number | null }[];
+      auto_settle: boolean; order_number: number | null; account_kind: string | null; card_due_on: string | null }[];
     const cats = await tx.execute(sql`select distinct category from erp.fin_entries where status <> 'cancelado' and transfer_id is null order by 1`) as unknown as { category: string }[];
     const value = (r: (typeof rows)[number]) => r.direction === "receber" ? parseMoney(r.amount) - parseMoney(r.fee) : parseMoney(r.amount) + parseMoney(r.fee);
     const m = (k: string) => parseMoney(String(chips[k]));

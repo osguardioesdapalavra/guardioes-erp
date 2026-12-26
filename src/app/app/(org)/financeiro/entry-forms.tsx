@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 import { counterpartyNamesAction, createEntryAction, transferAction, updateEntryAction } from "@/app/actions/finance";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
+import { CardPurchaseForm, type CardLite } from "./card-forms";
 
 type Acc = { id: string; name: string };
 type Cats = { receber: readonly string[]; pagar: readonly string[] };
@@ -13,6 +15,7 @@ export type EntryRowData = {
   counterparty: string | null; amount: string; fee: string; due_on: string; settled_on: string | null; account_id: string | null;
   account_name: string | null; order_id: string | null; purchase_id: string | null; notes: string | null;
   payment_method: string | null; payment_detail: string | null; order_number: number | null; value: string;
+  account_kind?: string | null; card_due_on?: string | null;
 };
 
 const comma = (v: string) => v.replace(".", ",");
@@ -64,27 +67,33 @@ function CounterpartyField({ direction, label, defaultValue }: { direction: "pag
   );
 }
 
-export function NewEntryDialog({ direction, today, accounts, cats, forms }: {
-  direction: "receber" | "pagar"; today: string; accounts: Acc[]; cats: Cats; forms: readonly string[];
+export function NewEntryDialog({ direction, today, accounts, cats, forms, autoOpen = false, cards = [] }: {
+  direction: "receber" | "pagar"; today: string; accounts: Acc[]; cats: Cats; forms: readonly string[]; autoOpen?: number | false; cards?: CardLite[];
 }) {
   const [mode, setMode] = useState<"unica" | "parcelada" | "mensal">("unica");
+  const [via, setVia] = useState<"conta" | "cartao">("conta");
   const [paid, setPaid] = useState(false);
   const pay = direction === "pagar";
   const p = `new-${direction}`;
   return (
-    <Modal trigger={pay ? "+ Despesa" : "+ Receita"} triggerClass={pay ? "btn btn-primary" : "btn btn-accent"} title={pay ? "Nova despesa" : "Nova receita"} size="md">
-      {() => (
+    <Modal trigger={pay ? "+ Despesa" : "+ Receita"} triggerClass={pay ? "btn btn-primary" : "btn btn-accent"} title={pay ? "Nova despesa" : "Nova receita"} size="md" autoOpen={autoOpen}>
+      {() => (<>
+        {pay && <div className="choice-row" role="radiogroup" aria-label="Pago com" style={{ marginBottom: 12 }}>
+          <label className={`choice ${via === "conta" ? "on" : ""}`}><input type="radio" name="via" checked={via === "conta"} onChange={() => setVia("conta")} /> Conta</label>
+          <label className={`choice ${via === "cartao" ? "on" : ""}`}><input type="radio" name="via" checked={via === "cartao"} onChange={() => setVia("cartao")} /> Cartão de crédito</label>
+        </div>}
+        {pay && via === "cartao" ? <CardPurchaseForm cards={cards} cats={cats.pagar} today={today} /> : (
         <ActionForm action={createEntryAction} resetOnOk onOk={() => { setPaid(false); setMode("unica"); }}>
           <input type="hidden" name="direction" value={direction} />
+          {pay && <p className="muted small" style={{ margin: 0 }}>Tem nota fiscal de material? <Link href="/app/compras/importar">Importe o XML</Link>: entra no estoque e no a pagar de uma vez.</p>}
+          <div className="field"><label htmlFor={`${p}-v`}>{mode === "parcelada" ? "Valor total" : "Valor"}</label>
+            <input id={`${p}-v`} name="amount" className={`big-money ${pay ? "tone-red" : "tone-green"}`} inputMode="decimal" placeholder="R$ 0,00" required /></div>
           <Field name="description" label="Descrição" required placeholder={pay ? "ex.: Energia elétrica, Filamento, Contador" : "ex.: Venda na feira"} />
           <div className="grid grid-2" style={{ gap: 12 }}>
             <CategorySelect id={`${p}-cat`} cats={cats[direction]} />
             <CounterpartyField direction={direction} label={pay ? "Fornecedor (opcional)" : "Cliente (opcional)"} />
           </div>
-          <div className="grid grid-2" style={{ gap: 12 }}>
-            <Field name="amount" label={mode === "parcelada" ? "Valor total (R$)" : "Valor (R$)"} inputMode="decimal" required />
-            <Field name="dueOn" label={paid ? (pay ? "Pago em" : "Recebido em") : mode === "unica" ? "Vencimento" : "1º vencimento"} type="date" defaultValue={today} required />
-          </div>
+          <Field name="dueOn" label={paid ? (pay ? "Pago em" : "Recebido em") : mode === "unica" ? "Vencimento" : "1º vencimento"} type="date" defaultValue={today} required />
           <div className="grid grid-2" style={{ gap: 12 }}>
             <div className="field"><label htmlFor={`${p}-mode`}>Repetição</label>
               <select id={`${p}-mode`} name="mode" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} disabled={paid}>
@@ -96,14 +105,15 @@ export function NewEntryDialog({ direction, today, accounts, cats, forms }: {
           </div>
           {mode === "unica" && (
             <label className="check"><input type="checkbox" name="settleNow" checked={paid} onChange={(e) => setPaid(e.target.checked)} />
-              {pay ? " Já foi pago" : " Já foi recebido"}</label>
+              {pay ? " Foi paga" : " Foi recebida"}</label>
           )}
           {paid && <PaidFields prefix={p} accounts={accounts} forms={forms} />}
           <Field name="notes" label="Observação (opcional)" />
           <div className="row" style={{ gap: 10 }}><Submit pendingText="Lançando…">Lançar</Submit>
             <span className="muted small">A janela fica aberta para você lançar a próxima.</span></div>
         </ActionForm>
-      )}
+        )}
+      </>)}
     </Modal>
   );
 }
@@ -127,7 +137,14 @@ export function EditEntryDialog({ r, accounts, cats, forms, today }: { r: EntryR
               help={paid ? "Para mudar o valor, desfaça a baixa." : r.order_id ? "Vem do pedido: ajuste no pedido." : undefined} />
             <Field name="dueOn" label="Vencimento" type="date" defaultValue={r.due_on} required />
           </div>
-          {paid && (
+          {paid && r.card_due_on && (
+            <>
+              <Field name="settledOn" label="Data da compra" type="date" defaultValue={r.settled_on ?? today} max={today} required
+                help={`No cartão ${r.account_name ?? ""}, fatura que vence em ${r.card_due_on.split("-").reverse().join("/")}.`} />
+              <input type="hidden" name="accountId" value={r.account_id ?? ""} />
+            </>
+          )}
+          {paid && !r.card_due_on && (
             <>
               <Field name="settledOn" label={r.direction === "pagar" ? "Pago em" : "Recebido em"} type="date" defaultValue={r.settled_on ?? today} max={today} required />
               <PaidFields prefix={`ed-${r.id}`} accounts={accounts} forms={forms} defaultAccount={r.account_id} defaultForm={r.payment_method} defaultDetail={r.payment_detail} />
@@ -142,11 +159,11 @@ export function EditEntryDialog({ r, accounts, cats, forms, today }: { r: EntryR
 }
 
 /** Transferência entre contas (ex.: saque do Mercado Pago para o Banco). Não é receita nem despesa. */
-export function TransferDialog({ accounts, today, triggerClass = "btn btn-ghost" }: { accounts: Acc[]; today: string; triggerClass?: string }) {
+export function TransferDialog({ accounts, today, triggerClass = "btn btn-ghost", autoOpen = false }: { accounts: Acc[]; today: string; triggerClass?: string; autoOpen?: number | false }) {
   const mp = accounts.find((a) => a.name === "Mercado Pago")?.id;
   const banco = accounts.find((a) => a.name === "Banco")?.id;
   return (
-    <Modal trigger="Transferir entre contas" triggerClass={triggerClass} title="Transferência entre contas">
+    <Modal trigger="Transferir entre contas" triggerClass={triggerClass} title="Transferência entre contas" autoOpen={autoOpen}>
       {(close) => (
         <ActionForm action={transferAction} onOk={close}>
           <p className="muted small" style={{ marginTop: 0 }}>Ex.: saque do Mercado Pago para o banco. Não entra como receita nem despesa: só move o saldo.</p>

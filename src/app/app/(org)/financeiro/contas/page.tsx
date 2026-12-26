@@ -6,6 +6,8 @@ import { can } from "@/server/modules/access/context";
 import { todayIn } from "@/server/lib/dates";
 import { formatBRL } from "@/server/lib/money";
 import { ACCOUNT_KINDS, accountBalances } from "@/server/modules/finance/finance";
+import { cardsSummary } from "@/server/modules/finance/cards";
+import { CardDialog } from "../card-forms";
 import { requireTenant } from "@/server/web/session";
 import { TransferDialog } from "../entry-forms";
 import { FinTabs } from "../tabs";
@@ -32,14 +34,18 @@ function AccountFields({ a }: { a?: { id: string; name: string; kind: string; op
 export default async function Page() {
   const t = await requireTenant();
   if (!can(t, "finance.read")) return <NoAccess />;
-  const balances = await accountBalances(t);
+  const [all, cards] = await Promise.all([accountBalances(t), cardsSummary(t)]);
+  const balances = all.filter((a) => a.kind !== "cartao");
+  const accLite = balances.map((a) => ({ id: a.id, name: a.name }));
   const manage = can(t, "finance.manage");
   const total = balances.reduce((a, b) => a + b.balance, 0n);
   return (
     <>
       <div className="page-head">
-        <div><h1>Contas</h1><p>Onde o dinheiro está. Clique numa conta para ver o extrato com o saldo dia a dia.</p></div>
-        {manage && <TransferDialog accounts={balances.map((a) => ({ id: a.id, name: a.name }))} today={todayIn(t.timezone)} />}
+        <div><h1>Contas e cartões</h1><p>Onde o dinheiro está e o que se deve no cartão. Clique numa conta para ver o extrato com o saldo dia a dia.</p></div>
+        {manage && <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <CardDialog accounts={accLite} triggerClass="btn btn-green" />
+          <TransferDialog accounts={accLite} today={todayIn(t.timezone)} /></div>}
       </div>
       <FinTabs on="contas" />
       <section className="card">
@@ -59,6 +65,26 @@ export default async function Page() {
         </table></div>
         <p className="muted small" style={{ marginTop: 8 }}>Saldo de hoje = saldo inicial + tudo que foi baixado na conta (entradas, saídas e transferências).
           Se não bate com o banco, confira o saldo inicial ou o extrato do mês.</p>
+      </section>
+      <section className="card">
+        <div className="card-head"><h2>Cartões de crédito</h2></div>
+        {cards.length === 0 ? (
+          <p className="muted" style={{ margin: 0 }}>Nenhum cartão. Cadastre com o dia de fechamento e de vencimento: as compras caem na fatura certa sozinhas.</p>
+        ) : (
+          <div className="table-wrap"><table>
+            <thead><tr><th>Cartão</th><th>De quem</th><th>Fecha / vence</th><th className="num">Fatura</th><th className="num">Limite livre</th><th></th></tr></thead>
+            <tbody>{cards.map((c) => (
+              <tr key={c.id}>
+                <td><Link href={`/app/financeiro/cartoes/${c.id}`}><b>{c.name}</b></Link>{c.brand && <div className="muted small">{c.brand}</div>}</td>
+                <td>{c.owner === "socio" ? "Pessoal do sócio" : "Empresa"}</td>
+                <td>dia {c.closingDay} / dia {c.dueDay}<div className="muted small">melhor dia para comprar: {c.bestDay}</div></td>
+                <td className="num money">{formatBRL(c.invoice.open > 0n ? c.invoice.open : 0n)}<div className="muted small">vence {c.invoice.dueOn.split("-").reverse().join("/")}</div></td>
+                <td className="num money">{c.free === null ? "—" : formatBRL(c.free)}</td>
+                <td><Link className="btn btn-ghost btn-sm" href={`/app/financeiro/cartoes/${c.id}`}>Fatura</Link></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
       </section>
       {manage && (
         <div className="grid grid-2">

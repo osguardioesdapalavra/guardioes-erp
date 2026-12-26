@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-const MENUS = "details.row-menu, details.period-pick";
+const MENUS = "details.row-menu, details.period-pick, details.new-menu";
 
 /**
  * Menus de "⋯" (details nativo) se comportam como menu: fecham ao clicar fora, ao apertar Esc,

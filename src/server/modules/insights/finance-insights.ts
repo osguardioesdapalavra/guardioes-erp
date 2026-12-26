@@ -15,10 +15,11 @@
 import { inArray, sql } from "drizzle-orm";
 import type { Tx } from "@/server/db/client";
 import { items } from "@/server/db/schema";
+import { openInvoicesTx } from "@/server/modules/finance/cards";
 import { parseMicro } from "@/server/lib/cost";
 import { expandToStock } from "@/server/modules/sales/orders";
 import { addDays, daysBetween, todayIn } from "@/server/lib/dates";
-import { parseMoney, type Cents } from "@/server/lib/money";
+import { parseMoney, toDecimalString, type Cents } from "@/server/lib/money";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import { syncFromOperations } from "@/server/modules/finance/finance";
 import { couponLabel } from "@/server/modules/marketing/partners";
@@ -47,9 +48,9 @@ export async function financeInsights(actor: Actor, opts: { weeks?: number; mont
 
     // ---------------- saldo de hoje
     const [{ opening, moved }] = await tx.execute(sql`
-      select (select coalesce(sum(opening_balance), 0) from erp.fin_accounts where archived_at is null)::text as opening,
+      select (select coalesce(sum(opening_balance), 0) from erp.fin_accounts where archived_at is null and kind <> 'cartao')::text as opening,
              (select coalesce(sum(${SIGNED}), 0) from erp.fin_entries e join erp.fin_accounts a on a.id = e.account_id
-               where a.archived_at is null and e.status = 'liquidado' and e.settled_on <= ${today}::date)::text as moved`) as unknown as [{ opening: string; moved: string }];
+               where a.archived_at is null and a.kind <> 'cartao' and e.status = 'liquidado' and e.settled_on <= ${today}::date)::text as moved`) as unknown as [{ opening: string; moved: string }];
     const cashNow = parseMoney(opening) + parseMoney(moved);
 
     // ---------------- caixa projetado (semanas a partir de hoje)
@@ -58,6 +59,8 @@ export async function financeInsights(actor: Actor, opts: { weeks?: number; mont
       select e.direction::text as direction, e.due_on::text as due_on, (${VAL})::text as v
         from erp.fin_entries e
        where e.status = 'aberto' and e.transfer_id is null and e.due_on <= ${horizon}::date`) as unknown as { direction: "receber" | "pagar"; due_on: string; v: string }[];
+    // fatura de cartão: o dinheiro sai da conta no vencimento da fatura (o saldo do cartão não é caixa)
+    for (const f of await openInvoicesTx(tx)) if (f.dueOn <= horizon) open.push({ direction: "pagar", due_on: f.dueOn, v: toDecimalString(f.open) });
     const cash: CashWeek[] = [];
     let bal = cashNow;
     for (let i = 0; i < weeks; i++) {
@@ -76,10 +79,10 @@ export async function financeInsights(actor: Actor, opts: { weeks?: number; mont
     const hStart = addDays(today, -(historyDays - 1));
     const [{ before }] = await tx.execute(sql`
       select coalesce(sum(${SIGNED}), 0)::text as before from erp.fin_entries e join erp.fin_accounts a on a.id = e.account_id
-       where a.archived_at is null and e.status = 'liquidado' and e.settled_on < ${hStart}::date`) as unknown as [{ before: string }];
+       where a.archived_at is null and a.kind <> 'cartao' and e.status = 'liquidado' and e.settled_on < ${hStart}::date`) as unknown as [{ before: string }];
     const daily = await tx.execute(sql`
       select e.settled_on::text as d, sum(${SIGNED})::text as v from erp.fin_entries e join erp.fin_accounts a on a.id = e.account_id
-       where a.archived_at is null and e.status = 'liquidado' and e.settled_on between ${hStart}::date and ${today}::date
+       where a.archived_at is null and a.kind <> 'cartao' and e.status = 'liquidado' and e.settled_on between ${hStart}::date and ${today}::date
        group by 1`) as unknown as { d: string; v: string }[];
     const byDay = new Map(daily.map((r) => [r.d, parseMoney(r.v)]));
     let run = parseMoney(opening) + parseMoney(before);

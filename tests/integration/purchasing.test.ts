@@ -9,6 +9,8 @@ import {
   cancelPurchase, createItemsFromLines, createPurchase, createSupplier, discardPurchase, getPurchase, importFiscalDocs,
   listPurchases, mapPurchaseLines, postPurchase, splitInstallments, updatePurchase,
 } from "@/server/modules/purchasing/purchasing";
+import { saveCard } from "@/server/modules/finance/cards";
+import { addDays, todayIn } from "@/server/lib/dates";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
 beforeEach(resetDb);
@@ -310,5 +312,27 @@ describe("compras · permissões e isolamento", () => {
     expect(await avg(g.actor, it.id)).toBe("0.125000");
     await moveStock(g.actor, { itemId: it.id, unitId: g.unit, kind: "entrada", qty: 500, reason: "achei meio rolo sem nota" });
     expect(await avg(g.actor, it.id)).toBe("0.125000");   // entrada sem custo entra pelo médio
+  });
+});
+
+describe("compras · equipamento e pagamento no cartão (0048)", () => {
+  it("impressora como equipamento não entra no estoque; nota no cartão vai para a fatura; cancelar tira da fatura", async () => {
+    const { actor, unit } = await setup();
+    const sup = await createSupplier(actor, { name: "Snapmaker Brasil" });
+    const card = await saveCard(actor, null, { name: "Nubank PJ", owner: "empresa", closingDay: 1, dueDay: 8 });
+    const on = addDays(todayIn("America/Sao_Paulo"), -2);
+    const p = (await createPurchase(actor, { supplierId: sup.id, unitId: unit, issuedOn: on,
+      lines: [{ treatment: "equipamento", itemId: null, description: "Impressora 3D Snapmaker U1", qty: 1, unitPrice: "9.000,00" }] }))!;
+    const d = await getPurchase(actor, p.id);
+    expect(d.plan.map((x) => x.category)).toEqual(["Equipamentos"]);
+    expect(d.cards.map((c) => c.name)).toEqual(["Nubank PJ"]);
+    expect(d.accounts.some((a) => a.kind === "cartao")).toBe(false);
+    await postPurchase(actor, p.id, undefined, { cardId: card.id, installments: 10 });
+    const e = (await getPurchase(actor, p.id)).entries;
+    expect(e).toHaveLength(10);
+    expect(e.every((x) => x.accountId === card.id && x.status === "liquidado" && x.category === "Equipamentos" && x.cardDueOn)).toBe(true);
+    expect(e[0].description).toMatch(/Snapmaker Brasil \(1\/10\)/);
+    await cancelPurchase(actor, p.id, "teste de cancelamento");
+    expect((await getPurchase(actor, p.id)).entries.every((x) => x.status === "cancelado")).toBe(true);
   });
 });
