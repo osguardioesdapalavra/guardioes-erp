@@ -97,7 +97,7 @@ describe("estoque", () => {
     const { actor, pla, atelie } = await setup();
     await moveStock(actor, { itemId: pla, unitId: atelie, kind: "entrada", qty: "100", reason: "sobra" });
     await expect(moveStock(actor, { itemId: pla, unitId: atelie, kind: "saida", qty: "100.001", reason: "demais" }))
-      .rejects.toMatchObject({ code: "invalid_state", message: expect.stringContaining("Saldo insuficiente") });
+      .rejects.toMatchObject({ code: "invalid_state", message: expect.stringContaining("no estoque: há") });
     const { rows } = await listMovements(actor);
     expect(rows).toHaveLength(1);   // a saída recusada não deixou rastro parcial
   });
@@ -119,7 +119,7 @@ describe("estoque", () => {
     await moveStock(actor, { itemId: p.id, unitId: atelie, kind: "entrada", qty: 3, reason: "embalados" });
     const r = await reserveStock(actor, { itemId: p.id, unitId: atelie, qty: 2, refType: "pedido", refId: "GP-AAAAA" });
     await expect(moveStock(actor, { itemId: p.id, unitId: atelie, kind: "saida", qty: 2, reason: "outra venda" }))
-      .rejects.toMatchObject({ code: "invalid_state", message: expect.stringContaining("disponível") });
+      .rejects.toMatchObject({ code: "invalid_state", message: expect.stringContaining("livres") });
     await expect(reserveStock(actor, { itemId: p.id, unitId: atelie, qty: 2, refType: "pedido", refId: "GP-BBBBB" }))
       .rejects.toMatchObject({ code: "invalid_state" });
     // reserva repetida para a mesma origem não duplica

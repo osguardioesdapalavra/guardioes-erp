@@ -79,9 +79,13 @@ export async function applyBalance(tx: Tx, orgId: string, itemId: string, unitId
         .where(and(eq(stockBalances.itemId, itemId), eq(stockBalances.unitId, unitId)));
       const onHand = cur?.onHand ?? "0", reserved = cur?.reserved ?? "0";
       const disp = (Number(onHand) - Number(reserved)).toFixed(3);
+      // diz QUAL item falta e onde (antes só dizia o saldo, e com vários filamentos não dava para saber qual)
+      const [info] = await tx.execute(sql`select i.name as item, u.name as unit from erp.items i, erp.units u
+        where i.id = ${itemId} and u.id = ${unitId}`) as unknown as { item: string; unit: string }[];
+      const who = info ? `${info.item} (${info.unit})` : "este item";
       throw new DomainError("invalid_state", Number(reserved) === 0
-        ? `Saldo insuficiente: há ${formatQty(onHand, unitLabel)} nesta unidade.`
-        : `Saldo disponível insuficiente: ${formatQty(disp, unitLabel)} livres (${formatQty(reserved, unitLabel)} reservados).`);
+        ? `Falta ${who} no estoque: há ${formatQty(onHand, unitLabel)}. Lance a compra ou um ajuste de entrada desse item e tente de novo.`
+        : `Falta ${who} livre no estoque: ${formatQty(disp, unitLabel)} livres (${formatQty(reserved, unitLabel)} reservados).`);
     }
     throw e;
   }

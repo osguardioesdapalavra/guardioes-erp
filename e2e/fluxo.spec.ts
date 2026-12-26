@@ -212,7 +212,7 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
   await mov.getByLabel("Quantidade").fill("1500");
   await mov.getByLabel("Motivo").fill("Impressão grande demais");
   await mov.getByRole("button", { name: "Registrar" }).click();
-  await expect(mov.locator(".alert.error")).toContainText("Saldo insuficiente: há 1.000 g");
+  await expect(mov.locator(".alert.error")).toContainText("no estoque: há 1.000 g");
   await expect(mov.getByLabel("Motivo")).toHaveValue("Impressão grande demais");   // nada se perdeu
   await mov.getByLabel("Quantidade").fill("620");
   await mov.getByRole("button", { name: "Registrar" }).click();
