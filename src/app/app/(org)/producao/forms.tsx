@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { DateChips } from "@/app/ui/date-chips";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
 import { SearchSelect } from "@/app/ui/search-select";
@@ -14,6 +15,30 @@ type Profile = { id?: string; isDefault?: boolean; itemId: string; filamentItemI
 const colorsOf = (p: Profile) => (p.colors?.length ? p.colors.map((c) => ({ itemId: c.filamentItemId, grams: String(Number(c.grams)) }))
   : [{ itemId: p.filamentItemId ?? "", grams: String(Number(p.trayGrams)) }]);
 const n = (v: string) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+const num = (v: string) => Number(String(v).replace(",", ".")) || 0;
+const g = (x: number) => x.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+
+/** O quadro "Vai acontecer": o que muda no estoque e no custo, em português, antes de confirmar. */
+function Happen({ lines, warn }: { lines: React.ReactNode[]; warn?: React.ReactNode[] }) {
+  const w = (warn ?? []).filter(Boolean);
+  return (
+    <div className="happen">
+      <b className="happen-k">Vai acontecer</b>
+      <ul>{lines.filter(Boolean).map((l, i) => <li key={i}>{l}</li>)}</ul>
+      {w.length > 0 && <ul className="happen-warn">{w.map((l, i) => <li key={i}>{l}</li>)}</ul>}
+    </div>
+  );
+}
+
+/** Aviso de filamento que falta no estoque (o mesmo bloqueio que o sistema faz ao gravar). */
+function shortages(fils: { itemId: string; grams: string }[], filaments: { id: string; name: string; onHand?: string }[]) {
+  return fils.flatMap((f) => {
+    const it = filaments.find((x) => x.id === f.itemId);
+    if (!it || it.onHand === undefined) return [];
+    const have = Number(it.onHand);
+    return num(f.grams) > have ? [<>Falta <b>{it.name}</b> no estoque: tem {g(have)} g, a bandeja pede {g(num(f.grams))} g. Lance a compra (ou o ajuste) antes de finalizar.</>] : [];
+  });
+}
 
 // última impressora/unidade/filamento usados ficam no navegador (só conveniência; pode faltar)
 const LAST = "erp.producao.ultima";
@@ -51,8 +76,9 @@ export function OpDialog({ action, items, printers, itemId, pieces, dueOn, label
             <select id="op-item" name="itemId" defaultValue={itemId ?? items.find((i) => i.hasProfile)?.id}>
               {items.map((i) => <option key={i.id} value={i.id} disabled={!i.hasProfile}>{i.name}{i.hasProfile ? "" : " (sem ficha técnica)"}</option>)}</select></div>
           <div className="grid grid-2">
-            <Field name="pieces" label="Peças boas a produzir" inputMode="numeric" defaultValue={pieces ? String(pieces) : ""} required
-              help="A OP só fecha quando chegar nessas peças boas; bandeja que falhar não conta." />
+            <div className="field"><label htmlFor="op-pieces">Peças boas a produzir</label>
+              <input id="op-pieces" name="pieces" className="big-money" inputMode="numeric" defaultValue={pieces ? String(pieces) : ""} required />
+              <span className="help">A OP só fecha quando chegar nessas peças boas; bandeja que falhar não conta.</span></div>
             <div className="field"><label htmlFor="op-pr">Impressora</label>
               <select id="op-pr" name="printerId" defaultValue=""><option value="">a da ficha padrão</option>{printers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></div>
           </div>
@@ -141,11 +167,13 @@ export function PrintForm({ action, printable, filaments, printers, units, profi
   return (
     <ActionForm action={action} onOk={() => { saveLast({ printerId: v.printerId, unitId: v.unitId, filamentId: fils[0]?.itemId }); onDone?.(); }}>
       {opId && <input type="hidden" name="productionOrderId" value={opId} />}
-      {!opId && <div className="field"><label htmlFor="pf-purpose">Tipo</label>
-        <select id="pf-purpose" name="purpose" value={v.purpose} onChange={(e) => set({ purpose: e.target.value })}>
-          <option value="producao">Produção (peças boas vão para o estoque)</option>
-          <option value="teste">Teste ou protótipo (só gasta filamento)</option>
-        </select></div>}
+      {!opId && <div className="field"><span className="label">Tipo</span>
+        <input type="hidden" name="purpose" value={v.purpose} />
+        <div className="choice-row" role="radiogroup" aria-label="Tipo de bandeja">
+          <label className={`choice ${v.purpose === "producao" ? "on" : ""}`}><input type="radio" name="pfPurpose" checked={v.purpose === "producao"} onChange={() => set({ purpose: "producao" })} /> Produção</label>
+          <label className={`choice ${v.purpose === "teste" ? "on" : ""}`}><input type="radio" name="pfPurpose" checked={v.purpose === "teste"} onChange={() => set({ purpose: "teste" })} /> Teste ou protótipo</label>
+        </div>
+        <span className="help">{test ? "Só gasta filamento: não põe peça no estoque de venda." : "As peças boas vão para o estoque."}</span></div>}
       {test ? (
         <>
           <Field name="testLabel" label="O que foi testado" required value={v.testLabel} onChange={(e) => set({ testLabel: e.target.value })}
@@ -186,8 +214,9 @@ export function PrintForm({ action, printable, filaments, printers, units, profi
       </fieldset>
       {start ? (
         <div className="grid grid-2">
-          <Field name="planned" label="Peças nesta bandeja" inputMode="numeric" value={v.planned} onChange={(e) => scaleTo(e.target.value)} required
-            help="Livre: a ficha diz o máximo, você decide quantas." />
+          <div className="field"><label htmlFor="pf-planned">Peças nesta bandeja</label>
+            <input id="pf-planned" name="planned" className="big-money" inputMode="numeric" value={v.planned} onChange={(e) => scaleTo(e.target.value)} required />
+            <span className="help">Livre: a ficha diz o máximo, você decide quantas.</span></div>
           <Field name="plannedHours" label="Tempo previsto (horas)" inputMode="decimal" value={v.hours} onChange={(e) => set({ hours: e.target.value })} required
             help="ex.: 13h35m = 13,58" />
         </div>
@@ -200,16 +229,29 @@ export function PrintForm({ action, printable, filaments, printers, units, profi
         </div>
       )}
       <div className="grid grid-2">
-        {!start && <Field name="printedOn" label="Data" type="date" defaultValue={today} required />}
+        {!start && <DateChips name="printedOn" label="Data" today={today} max={today} />}
         <div className="field"><label htmlFor="pf-unit">Unidade</label>
           <select id="pf-unit" name="unitId" value={v.unitId} onChange={(e) => set({ unitId: e.target.value })}>
             {units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
       </div>
       {(test || start) && <Field name="notes" label={start ? "Observação (opcional)" : "O que aconteceu (opcional)"} placeholder={start ? "ex.: placa texturizada, cola" : "ex.: suporte soltou, mudei a orientação"} />}
-      <p className="muted small">{start
-        ? "Nada sai do estoque agora. A bandeja fica em “Na máquina agora”; quando terminar, clique em Finalizar e diga o que aconteceu."
-        : test ? "Teste tira o filamento do estoque e conta como custo de desenvolvimento do mês. Não encarece o produto e não põe peça no estoque de venda."
-        : "O custo da bandeja é dividido só pelas peças boas. Bandeja que falhou inteira entra como perda de produção no mês."}</p>
+      {(() => {
+        const piece = printable.find((i) => i.id === v.itemId)?.name ?? (test ? v.testLabel || "a peça de teste" : "a peça");
+        const machine = printers.find((x) => x.id === v.printerId)?.name ?? "a impressora";
+        const filTxt = <>{g(totalGrams)} g de filamento ({fils.length} {fils.length === 1 ? "cor" : "cores"})</>;
+        return start ? (
+          <Happen lines={[<>A bandeja de <b>{v.planned || "?"} {piece}</b> começa na <b>{machine}</b> e aparece em “Na máquina agora”.</>,
+            <>Nada sai do estoque agora: ao finalizar, você diz quantas saíram boas e quanto filamento gastou.</>,
+            v.hours ? <>Previsão: {String(v.hours).replace(".", ",")} h e {filTxt}.</> : null]}
+            warn={shortages(fils, filaments)} />
+        ) : (
+          <Happen lines={[test ? <>Sai {filTxt} do estoque, como custo de desenvolvimento do mês. Nenhuma peça entra no estoque de venda.</>
+              : <>Entram <b>{v.good || 0} {piece}</b> no estoque e sai {filTxt}.</>,
+            !test && failed > 0 ? <>{failed} {failed === 1 ? "peça perdida" : "peças perdidas"}: o custo da bandeja fica só nas boas.</> : null,
+            !test && Number(v.good) === 0 && Number(v.planned) > 0 ? <>Nenhuma peça boa: o custo vai para Perdas de produção do mês.</> : null]}
+            warn={shortages(fils, filaments)} />
+        );
+      })()}
       <div><Submit>{start ? (test ? "Iniciar teste" : "Iniciar impressão") : test ? "Lançar teste" : "Lançar bandeja"}</Submit></div>
     </ActionForm>
   );
@@ -229,7 +271,8 @@ export function PackForm({ action, packs, figures, units, today, laborSet, qty: 
       <div className="grid grid-3">
         <div className="field"><label htmlFor="pk-out">Pacote</label>
           <select id="pk-out" name="outputItemId">{packs.map((p) => <option key={p.id} value={p.id}>{p.sku}</option>)}</select></div>
-        <Field name="qty" label="Quantos pacotes" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} required />
+        <div className="field"><label htmlFor="pk-qty">Quantos pacotes</label>
+          <input id="pk-qty" name="qty" className="big-money" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} required /></div>
         <Field name="minutes" label="Minutos gastos" inputMode="decimal" help={laborSet ? "Entra no custo pela hora de mão de obra." : "Opcional."} />
       </div>
       <div className="field">
@@ -245,10 +288,13 @@ export function PackForm({ action, packs, figures, units, today, laborSet, qty: 
         )}
       </div>
       <div className="grid grid-2">
-        <Field name="packedOn" label="Data" type="date" defaultValue={today} required />
+        <DateChips name="packedOn" label="Data" today={today} max={today} />
         <div className="field"><label htmlFor="pk-unit">Unidade</label>
           <select id="pk-unit" name="unitId" value={unitId} onChange={(e) => setUnitId(e.target.value)}>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></div>
       </div>
+      <Happen lines={[<>Entram <b>{qty || 0} pacotes</b> no estoque da unidade {units.find((u) => u.id === unitId)?.name ?? ""}.</>,
+        <>Saem {total} {total === 1 ? "figura" : "figuras"} e a composição do pacote (sachê, ficha), sozinha.</>]}
+        warn={[total !== Number(qty) && Number(qty) > 0 ? <>As figuras escolhidas ({total}) não batem com os pacotes ({qty}).</> : null]} />
       <div><Submit>Lançar embalagem</Submit></div>
     </ActionForm>
   );
@@ -280,7 +326,7 @@ export const OUTCOMES = [
 
 export function FinishDialog({ action, job, filaments, reasons, today, label = "Finalizar", triggerClass = "btn btn-primary btn-sm" }: {
   action: Act; reasons: readonly string[]; today: string; label?: string; triggerClass?: string;
-  filaments: { id: string; name: string }[];
+  filaments: { id: string; name: string; onHand?: string }[];
   job: { id: string; number: number; title: string; planned: number; plannedHours: string; elapsedH?: number; plan: { itemId: string; grams: string }[] };
 }) {
   return (
@@ -291,7 +337,7 @@ export function FinishDialog({ action, job, filaments, reasons, today, label = "
 }
 
 function FinishForm({ action, job, filaments, reasons, today, onDone }: {
-  action: Act; job: Parameters<typeof FinishDialog>[0]["job"]; filaments: { id: string; name: string }[]; reasons: readonly string[]; today: string; onDone: () => void;
+  action: Act; job: Parameters<typeof FinishDialog>[0]["job"]; filaments: { id: string; name: string; onHand?: string }[]; reasons: readonly string[]; today: string; onDone: () => void;
 }) {
   const ph = Number(job.plannedHours);
   // tempo desde o início (para a falha no meio), limitado ao previsto
@@ -318,13 +364,14 @@ function FinishForm({ action, job, filaments, reasons, today, onDone }: {
           <button key={o.v} type="button" role="radio" aria-checked={outcome === o.v} className={`outcome-btn ${o.v} ${outcome === o.v ? "on" : ""}`} onClick={() => pick(o.v)}>
             <b>{o.label}</b><small>{o.hint}</small></button>))}
       </div>
-      <div className="grid grid-3">
-        <Field name="good" label="Peças boas" inputMode="numeric" value={good} onChange={(e) => setGood(e.target.value)} readOnly={outcome !== "parcial"}
-          help={`de ${job.planned} na bandeja`} />
+      <div className="grid grid-2">
+        <div className="field"><label htmlFor={`fg-${job.id}`}>Peças boas</label>
+          <input id={`fg-${job.id}`} name="good" className="big-money tone-green" inputMode="numeric" value={good} onChange={(e) => setGood(e.target.value)} readOnly={outcome !== "parcial"} />
+          <span className="help">de {job.planned} na bandeja</span></div>
         <Field name="hours" label={outcome === "falha" ? "Parou com quantas horas" : "Tempo real (horas)"} inputMode="decimal" value={hours}
           onChange={(e) => (outcome === "falha" ? scale(e.target.value) : setHours(e.target.value))} required help={`previsto: ${job.plannedHours.replace(".", ",")} h`} />
-        <Field name="finishedOn" label="Data" type="date" defaultValue={today} max={today} required />
       </div>
+      <DateChips name="finishedOn" label="Terminou" today={today} max={today} />
       {outcome !== "ok" && (
         <div className="field"><label htmlFor={`fr-${job.id}`}>Motivo</label>
           <select id={`fr-${job.id}`} name="failureReason" required defaultValue=""><option value="" disabled>Escolha…</option>
@@ -342,8 +389,10 @@ function FinishForm({ action, job, filaments, reasons, today, onDone }: {
         <span className="muted small">Total: {total.toLocaleString("pt-BR", { maximumFractionDigits: 2 })} g</span>
       </fieldset>
       <Field name="notes" label="Observação (opcional)" maxLength={300} />
-      <p className="muted small">{outcome === "falha" ? "O filamento sai do estoque e o custo vai para Perdas de produção do mês. Nenhuma peça entra no estoque."
-        : "O filamento sai do estoque e as peças boas entram com o custo real da bandeja."}</p>
+      <Happen lines={[outcome === "falha" ? <>Nenhuma peça entra no estoque; o custo da bandeja vai para Perdas de produção do mês.</>
+          : <>Entram <b>{good || 0} {job.title}</b> no estoque, com o custo real da bandeja{Number(good) < job.planned ? ` (${job.planned - Number(good)} perdidas)` : ""}.</>,
+        <>Sai {g(total)} g de filamento do estoque.</>]}
+        warn={shortages(fils, filaments)} />
       <div><Submit pendingText="Salvando…">Finalizar bandeja</Submit></div>
     </ActionForm>
   );
