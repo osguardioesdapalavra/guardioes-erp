@@ -2,6 +2,9 @@ import Link from "next/link";
 import { restockAction, settleAction } from "@/app/actions/consignment";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
+import { DateChips } from "@/app/ui/date-chips";
+import { Happen } from "@/app/ui/happen";
+import { ReceivedNow } from "./received-now";
 import { can } from "@/server/modules/access/context";
 import { todayIn } from "@/server/lib/dates";
 import { formatBRL, parseMoney } from "@/server/lib/money";
@@ -53,15 +56,15 @@ export async function ConsignmentPanel({ orderId }: { orderId: string }) {
                       <td><input name={`restock_${s.itemId}`} inputMode="numeric" placeholder="0" aria-label={`Repor ${s.sku}`} style={{ width: 90 }} /></td></tr>
                   ))}</tbody>
                 </table></div>
-                <div className="grid grid-3" style={{ gap: 12, marginTop: 12 }}>
-                  <Field name="settledOn" label="Data do acerto" type="date" defaultValue={today} max={today} required />
+                <div style={{ marginTop: 12 }}><DateChips name="settledOn" label="Data do acerto" today={today} max={today} /></div>
+                <div className="grid grid-2" style={{ gap: 12 }}>
                   {unitSelect("homeUnitId", "Recolhido volta para / reposição sai de")}
                   <Field name="notes" label="Observação (opcional)" />
                 </div>
-                <label className="check"><input type="checkbox" name="paidNow" /> Recebi na hora</label>
-                <div className="field" style={{ maxWidth: 260 }}><label htmlFor={`pm-${orderId}`}>Forma (se recebeu)</label>
-                  <select id={`pm-${orderId}`} name="paymentMethod" defaultValue="pix">{PAYMENT_METHODS.map((m) => <option key={m} value={m}>{m}</option>)}</select></div>
+                <ReceivedNow methods={PAYMENT_METHODS} paymentDays={d.paymentDays} id={orderId} />
                 <label className="check"><input type="checkbox" name="close" /> Encerrar a consignação (recolho tudo o que sobrou)</label>
+                <Happen lines={[<>O que <b>sumiu</b> da contagem vira um pedido de venda a {formatBRL(price)} por pacotinho.</>,
+                  <>O que você <b>recolher</b> volta para o estoque da unidade escolhida; o que <b>repor</b> sai dela e fica com o cliente.</>]} />
                 <div><Submit pendingText="Registrando…">Registrar acerto</Submit></div>
               </ActionForm>
             </Modal>
@@ -76,6 +79,7 @@ export async function ConsignmentPanel({ orderId }: { orderId: string }) {
               </div>
               <RestockOthers orderId={orderId} have={d.stock.map((s) => s.itemId)} />
               <Field name="note" label="Observação (opcional)" />
+              <Happen lines={[<>As quantidades saem do estoque da unidade escolhida e passam a ficar com o cliente, a {formatBRL(price)} por pacotinho no próximo acerto.</>]} />
               <div><Submit>Registrar reposição</Submit></div>
             </ActionForm>
           </Modal>

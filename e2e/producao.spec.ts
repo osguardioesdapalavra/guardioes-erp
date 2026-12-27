@@ -23,9 +23,9 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
     const mov = page.locator("dialog[open]");
     await mov.getByLabel("Item").selectOption({ label });
     await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
-    await mov.getByLabel("Tipo").selectOption("entrada");
+    await mov.locator("label.choice", { hasText: "Entrada" }).click();
     await mov.getByLabel("Quantidade").fill(qty);
-    await mov.getByLabel("Custo unit. (entrada)").fill(cost);
+    await mov.getByLabel("Custo unitário (opcional)").fill(cost);
     await mov.getByLabel("Motivo").fill("Compra para produção");
     await mov.getByRole("button", { name: "Registrar" }).click();
     await expect(page.locator(".toast-tx").last()).toBeVisible();

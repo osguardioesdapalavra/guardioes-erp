@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { DateChips } from "@/app/ui/date-chips";
+import { Happen } from "@/app/ui/happen";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
 import { SearchSelect } from "@/app/ui/search-select";
@@ -17,18 +18,6 @@ const colorsOf = (p: Profile) => (p.colors?.length ? p.colors.map((c) => ({ item
 const n = (v: string) => Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
 const num = (v: string) => Number(String(v).replace(",", ".")) || 0;
 const g = (x: number) => x.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
-
-/** O quadro "Vai acontecer": o que muda no estoque e no custo, em português, antes de confirmar. */
-function Happen({ lines, warn }: { lines: React.ReactNode[]; warn?: React.ReactNode[] }) {
-  const w = (warn ?? []).filter(Boolean);
-  return (
-    <div className="happen">
-      <b className="happen-k">Vai acontecer</b>
-      <ul>{lines.filter(Boolean).map((l, i) => <li key={i}>{l}</li>)}</ul>
-      {w.length > 0 && <ul className="happen-warn">{w.map((l, i) => <li key={i}>{l}</li>)}</ul>}
-    </div>
-  );
-}
 
 /** Aviso de filamento que falta no estoque (o mesmo bloqueio que o sistema faz ao gravar). */
 function shortages(fils: { itemId: string; grams: string }[], filaments: { id: string; name: string; onHand?: string }[]) {

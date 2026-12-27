@@ -10,6 +10,7 @@ import { confirmPortalOrderAction, refusePortalOrderAction } from "@/app/actions
 import { InvoiceForm } from "./invoice-form";
 import { todayIn } from "@/server/lib/dates";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
+import { DateChips } from "@/app/ui/date-chips";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { formatCnpj } from "@/server/lib/documentos";
@@ -208,11 +209,12 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               <div className="card-head"><h2>Registrar pagamento</h2></div>
               <ActionForm action={payOrderAction}>
                 <input type="hidden" name="id" value={o.id} />
+                <div className="big-total">{formatBRL(parseMoney(o.total))}</div>
+                <DateChips name="paidOn" label="Quando entrou" today={todayIn(t.timezone)} max={todayIn(t.timezone)} tone="green" />
                 <SelectField name="paymentMethod" label="Forma" options={METHODS} />
-                <Field name="paidOn" label="Data do pagamento" type="date" help="Vazio = hoje." />
                 <Field name="paymentRef" label="Referência / comprovante" placeholder="Ex.: ID do Mercado Pago" help="Com referência, registrar de novo não duplica." />
                 {o.lotId && <label className="check"><input type="checkbox" name="overCapacity" /> Registrar acima do limite do lote (pagamento já recebido)</label>}
-                <div><Submit>Confirmar pagamento</Submit></div>
+                <div><Submit className="btn btn-green">Confirmar pagamento</Submit></div>
               </ActionForm>
             </section>
           )}

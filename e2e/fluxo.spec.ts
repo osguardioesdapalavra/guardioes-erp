@@ -197,9 +197,9 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
   const mov = page.locator("dialog[open]");
   await mov.getByLabel("Item").selectOption({ label: "PLA-AZUL-1KG · PLA Azul 1 kg (g)" });
   await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
-  await mov.getByLabel("Tipo").selectOption("entrada");
+  await mov.locator("label.choice", { hasText: "Entrada" }).click();
   await mov.getByLabel("Quantidade").fill("1000");
-  await mov.getByLabel("Custo unit. (entrada)").fill("0,12");
+  await mov.getByLabel("Custo unitário (opcional)").fill("0,12");
   await mov.getByLabel("Motivo").fill("Compra de 1 rolo");
   await mov.getByRole("button", { name: "Registrar" }).click();
   await expect(page.locator(".toast-tx").last()).toHaveText("Movimento registrado.");
@@ -208,7 +208,7 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
   await page.getByRole("button", { name: "Movimentar", exact: true }).click();
   await mov.getByLabel("Item").selectOption({ label: "PLA-AZUL-1KG · PLA Azul 1 kg (g)" });
   await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
-  await mov.getByLabel("Tipo").selectOption("saida");
+  await mov.locator("label.choice", { hasText: "Saída" }).click();
   await mov.getByLabel("Quantidade").fill("1500");
   await mov.getByLabel("Motivo").fill("Impressão grande demais");
   await mov.getByRole("button", { name: "Registrar" }).click();
@@ -285,7 +285,7 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
     await page.getByRole("button", { name: "Movimentar", exact: true }).click();
     const mov = page.locator("dialog[open]");
     await mov.getByLabel("Item").selectOption({ label });
-    await mov.getByLabel("Tipo").selectOption("entrada");
+    await mov.locator("label.choice", { hasText: "Entrada" }).click();
     await mov.getByLabel("Quantidade").fill(qty);
     await mov.getByLabel("Motivo").fill("Embalagem do lote");
     await mov.getByRole("button", { name: "Registrar" }).click();

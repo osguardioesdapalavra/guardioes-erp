@@ -886,3 +886,4 @@ input.big-money.tone-green { color: var(--card-green); border-color: var(--card-
 .happen-warn { margin-top: 8px !important; color: var(--danger); font-weight: 700; }
 input.big-money:not(.tone-red):not(.tone-green) { color: var(--navy); }
 input.big-money[readonly] { opacity: .85; }
+.big-total { font-size: 32px; font-weight: 800; color: var(--ok); font-variant-numeric: tabular-nums; margin: 0 0 10px; }

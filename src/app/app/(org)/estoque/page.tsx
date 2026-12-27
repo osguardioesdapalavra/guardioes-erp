@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { formatBRL } from "@/server/lib/money";
 import { unitCostLabel } from "@/server/lib/cost";
-import { countAction, moveAction, reservationAction, transferAction } from "@/app/actions/inventory";
-import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
+import { reservationAction } from "@/app/actions/inventory";
+import { CountDialog, MoveDialog, TransferDialog } from "./stock-forms";
+import { ActionForm, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
-import { Modal } from "@/app/ui/modal";
 import { listActiveReservations, listBalances, listMovements, stockItemOptions, unitOptions } from "@/server/modules/inventory/inventory";
 import { can } from "@/server/modules/access/context";
 import { formatQty } from "@/server/lib/qty";
@@ -28,13 +28,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ u
   const sp = await searchParams;
   const unitId = /^[0-9a-f-]{36}$/.test(sp.unidade ?? "") ? sp.unidade : undefined;   // tudo em paralelo
   const before = sp.antes && /^\d+$/.test(sp.antes) ? Number(sp.antes) : undefined;
-  const [unitsList, balances, itemsList, reservations, movs] = await Promise.all([
+  const [unitsList, balances, itemsList, reservations, movs, allBal] = await Promise.all([
     unitOptions(t), listBalances(t, { unitId, onlyLow: sp.baixo === "1" }), stockItemOptions(t), listActiveReservations(t),
-    listMovements(t, { before, limit: 30 }),
+    listMovements(t, { before, limit: 30 }), listBalances(t),
   ]);
+  // saldo por item e unidade, para as janelas mostrarem o antes → depois
+  const bal = Object.fromEntries(allBal.map((b) => [`${b.itemId}|${b.unitId}`, b.onHand]));
   const canMove = can(t, "inventory.move"), canAdjust = can(t, "inventory.adjust");
-  const itemOpts = [{ value: "", label: "Escolha o item" }, ...itemsList.map((i) => ({ value: i.id, label: `${i.sku} · ${i.name} (${i.unit})` }))];
-  const unitOpts = unitsList.map((u) => ({ value: u.id, label: u.name }));
   const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: t.timezone });
   const qs = (p: Record<string, string | undefined>) => {
     const u = new URLSearchParams(Object.entries({ unidade: unitId, baixo: sp.baixo, ...p }).filter(([, v]) => v) as [string, string][]);
@@ -49,53 +49,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ u
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {(canMove || canAdjust) && itemsList.length > 0 && unitsList.length > 0 && (
-            <Modal trigger="Movimentar" triggerClass="btn btn-primary" title="Movimentar estoque">
-            <ActionForm action={moveAction} resetOnOk>
-              <SelectField name="itemId" label="Item" options={itemOpts} defaultValue={sp.item ?? ""} />
-              <div className="grid grid-2">
-                <SelectField name="unitId" label="Unidade" options={unitOpts} />
-                <SelectField name="kind" label="Tipo" options={[
-                  ...(canMove ? [{ value: "entrada", label: "Entrada" }, { value: "saida", label: "Saída" }] : []),
-                  ...(canAdjust ? [{ value: "ajuste", label: "Ajuste (+/−)" }] : [])]} />
-              </div>
-              <div className="grid grid-2">
-                <Field name="qty" label="Quantidade" inputMode="decimal" required help="No ajuste, use − para tirar." />
-                <Field name="unitCost" label="Custo unit. (entrada)" inputMode="decimal" />
-              </div>
-              <Field name="reason" label="Motivo" required placeholder="Ex.: compra de 2 rolos, NF 123" />
-              <div className="grid grid-2">
-                <Field name="refType" label="Origem (opcional)" placeholder="compra, pedido…" />
-                <Field name="refId" label="Nº da origem" />
-              </div>
-              <div><Submit>Registrar</Submit></div>
-            </ActionForm>
-            </Modal>
+            <MoveDialog items={itemsList} units={unitsList} bal={bal} canMove={canMove} canAdjust={canAdjust} itemId={sp.item} />
           )}
-          {canMove && unitsList.length > 1 && itemsList.length > 0 && (
-            <Modal trigger="Transferir" triggerClass="btn btn-ghost" title="Transferir entre unidades">
-              <ActionForm action={transferAction} resetOnOk>
-                <SelectField name="itemId" label="Item" options={itemOpts} defaultValue={sp.item ?? ""} />
-                <div className="grid grid-2">
-                  <SelectField name="fromUnitId" label="De" options={unitOpts} />
-                  <SelectField name="toUnitId" label="Para" options={unitOpts} defaultValue={unitOpts[1]?.value} />
-                </div>
-                <Field name="qty" label="Quantidade" inputMode="decimal" required />
-                <Field name="reason" label="Motivo" required />
-                <div><Submit>Transferir</Submit></div>
-              </ActionForm>
-            </Modal>
-          )}
-          {canAdjust && itemsList.length > 0 && (
-            <Modal trigger="Contar um item" triggerClass="btn btn-ghost" title="Inventário de um item">
-              <ActionForm action={countAction} resetOnOk>
-                <SelectField name="itemId" label="Item" options={itemOpts} defaultValue={sp.item ?? ""} />
-                <SelectField name="unitId" label="Unidade" options={unitOpts} />
-                <Field name="counted" label="Quantidade contada" inputMode="decimal" required help="Filamento: pese o rolo e desconte o carretel." />
-                <Field name="reason" label="Observação" required placeholder="Ex.: contagem de fim de mês" />
-                <div><Submit>Registrar contagem</Submit></div>
-              </ActionForm>
-            </Modal>
-          )}
+          {canMove && unitsList.length > 1 && itemsList.length > 0 && <TransferDialog items={itemsList} units={unitsList} bal={bal} itemId={sp.item} />}
+          {canAdjust && itemsList.length > 0 && <CountDialog items={itemsList} units={unitsList} bal={bal} itemId={sp.item} />}
           <Link className="btn btn-accent" href="/app/estoque/contagem">Contagem em lote</Link>
         </div>
       </div>

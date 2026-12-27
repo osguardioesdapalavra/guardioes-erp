@@ -15,7 +15,7 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   const mov = page.locator("dialog[open]");
   await mov.getByLabel("Item").selectOption({ label: "PACOTE-ORIGEM · Pacote surpresa · Coleção Origem (un)" });
   await mov.getByLabel("Unidade").selectOption({ label: "Unidade principal" });
-  await mov.getByLabel("Tipo").selectOption("entrada");
+  await mov.locator("label.choice", { hasText: "Entrada" }).click();
   await mov.getByLabel("Quantidade").fill("30");
   await mov.getByLabel("Motivo").fill("Caixa para consignado");
   await mov.getByRole("button", { name: "Registrar" }).click();
