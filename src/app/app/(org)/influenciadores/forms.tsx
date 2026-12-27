@@ -7,6 +7,8 @@ import {
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { AddressFields } from "@/app/ui/address-fields";
 import { Modal } from "@/app/ui/modal";
+import { DateChips } from "@/app/ui/date-chips";
+import { Happen } from "@/app/ui/happen";
 import { toast } from "@/app/ui/toast";
 import { useState } from "react";
 import { envoyMessages, waLink, type EnvoyMsgData } from "./mensagens";
@@ -79,9 +81,10 @@ export function PayDialog({ payout, partnerId, accounts, today, label = "Pagar" 
         <ActionForm action={payPayoutAction} onOk={close}>
           <input type="hidden" name="payoutId" value={payout.id} />
           <input type="hidden" name="partnerId" value={partnerId} />
-          <p><b>Valor do Pix: R$ {br(payout.net)}</b>{payout.pix ? <> · chave <span className="mono">{payout.pix}</span></> : <span className="warn-text"> · sem chave Pix no cadastro</span>}</p>
-          <div className="grid grid-3">
-            <Field name="settledOn" label="Data do pagamento" type="date" defaultValue={today} max={today} required />
+          <div className="big-total" style={{ color: "var(--danger)" }}>R$ {br(payout.net)}</div>
+          <p className="small" style={{ marginTop: 0 }}>{payout.pix ? <>Chave Pix: <span className="mono">{payout.pix}</span></> : <span className="warn-text">Sem chave Pix no cadastro.</span>}</p>
+          <DateChips name="settledOn" label="Quando pagou" today={today} max={today} tone="red" />
+          <div className="grid grid-2">
             <SelectField name="accountId" label="Saiu da conta" options={accounts.map((a) => ({ value: a.id, label: a.name }))}
               defaultValue={accounts.find((a) => a.name === "Banco")?.id ?? accounts[0]?.id} />
             <SelectField name="paymentMethod" label="Forma" options={["Pix", "Transferência", "Dinheiro", "Outro"].map((v) => ({ value: v, label: v }))} defaultValue="Pix" />
@@ -97,7 +100,8 @@ export function PayDialog({ payout, partnerId, accounts, today, label = "Pagar" 
             <div className="field"><label htmlFor={`rec-${payout.id}`}>Comprovante do Pix (opcional)</label>
               <input id={`rec-${payout.id}`} name="receipt" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*" /></div>
           </div>
-          <div className="row"><Submit pendingText="Pagando…">Confirmar pagamento</Submit></div>
+          <Happen lines={[<>Sai <b>R$ {br(payout.net)}</b> da conta escolhida e o repasse #{payout.number} fica pago.</>, <>A {doc} anexada fica guardada no repasse.</>]} />
+          <div className="row"><Submit className="btn btn-pay" pendingText="Pagando…">Confirmar pagamento</Submit></div>
         </ActionForm>
       )}
     </Modal>
@@ -149,17 +153,23 @@ export function TaxForm({ id, taxDoc, taxId, legalName }: { id: string; taxDoc: 
 }
 
 export function AdjustmentDialog({ partnerId, today }: { partnerId: string; today: string }) {
+  const [sign, setSign] = useState<"+" | "-">("+");
   return (
     <Modal trigger="+ Ajuste" title="Ajuste no próximo repasse">
       {(close) => (
         <ActionForm action={adjustmentAction} onOk={close}>
           <input type="hidden" name="partnerId" value={partnerId} />
-          <SelectField name="sign" label="Tipo" options={[{ value: "+", label: "Acrescentar (bônus, diferença a favor)" }, { value: "-", label: "Descontar (adiantamento, correção)" }]} />
-          <div className="grid grid-2">
-            <Field name="amount" label="Valor (R$)" inputMode="decimal" required />
-            <Field name="adjDate" label="Data" type="date" defaultValue={today} required />
+          <input type="hidden" name="sign" value={sign} />
+          <div className="choice-row" role="radiogroup" aria-label="Tipo de ajuste">
+            <label className={`choice ${sign === "+" ? "on" : ""}`}><input type="radio" name="signRadio" checked={sign === "+"} onChange={() => setSign("+")} /> Acrescentar</label>
+            <label className={`choice ${sign === "-" ? "on" : ""}`}><input type="radio" name="signRadio" checked={sign === "-"} onChange={() => setSign("-")} /> Descontar</label>
           </div>
+          <span className="help">{sign === "+" ? "Bônus ou diferença a favor do Embaixador." : "Adiantamento ou correção."}</span>
+          <div className="field"><label htmlFor={`adj-${partnerId}`}>Valor</label>
+            <input id={`adj-${partnerId}`} name="amount" className={`big-money ${sign === "+" ? "tone-green" : "tone-red"}`} inputMode="decimal" placeholder="R$ 0,00" required /></div>
+          <DateChips name="adjDate" label="Data" today={today} />
           <Field name="description" label="Motivo" maxLength={200} required />
+          <Happen lines={[<>{sign === "+" ? "Soma" : "Desconta"} no próximo repasse do dia 10.</>]} />
           <div className="row"><Submit>Lançar ajuste</Submit></div>
         </ActionForm>
       )}

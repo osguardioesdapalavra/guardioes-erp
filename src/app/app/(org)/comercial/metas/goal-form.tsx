@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
+import { Happen } from "@/app/ui/happen";
 import type { FormState } from "@/server/web/form";
 
 type Opt = { value: string; label: string };
@@ -22,6 +23,9 @@ export function GoalForm({ action, initial, sellers, channels, customers, segmen
 }) {
   const [metric, setMetric] = useState(initial.metric);
   const [scope, setScope] = useState(initial.scope);
+  const [target, setTarget] = useState(initial.target);
+  const [from, setFrom] = useState(initial.fromMonth || month);
+  const [to, setTo] = useState(initial.toMonth);
   const money = metric === "faturamento" || metric === "ticket_medio";
   const refs: Record<string, Opt[]> = { vendedor: sellers, canal: channels, cliente: customers, segmento: segments.map((s) => ({ value: s, label: s })),
     tipo: [{ value: "lojista", label: "Lojistas" }, { value: "consumidor", label: "Consumidor final (site, Mercado Livre, redes, Embaixadores)" }] };
@@ -41,14 +45,17 @@ export function GoalForm({ action, initial, sellers, channels, customers, segmen
             <option value="">Escolha…</option>{refs[scope].map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>
           {refs[scope].length === 0 && <span className="help">Nada cadastrado ainda{scope === "vendedor" ? ": cadastre em Comercial › Vendedores" : ""}.</span>}</div>
       )}
-      <div className="grid grid-3">
-        <Field name="target" label={money ? "Meta por mês (R$)" : "Meta por mês"} required inputMode="decimal" defaultValue={initial.target}
-          placeholder={money ? "25.000,00" : metric === "pacotes" ? "600" : "50"} />
-        <Field name="fromMonth" label="A partir de" type="month" required defaultValue={initial.fromMonth || month} />
-        <Field name="toMonth" label="Até (opcional)" type="month" defaultValue={initial.toMonth} help="Vazio = todo mês, até você mudar." />
+      <div className="field"><label htmlFor={`gt-${pid}`}>{money ? "Meta por mês (R$)" : "Meta por mês"}</label>
+        <input id={`gt-${pid}`} name="target" className="big-money" required inputMode="decimal" value={target} onChange={(e) => setTarget(e.target.value)}
+          placeholder={money ? "25.000,00" : metric === "pacotes" ? "600" : "50"} /></div>
+      <div className="grid grid-2">
+        <Field name="fromMonth" label="A partir de" type="month" required value={from} onChange={(e) => setFrom(e.target.value)} />
+        <Field name="toMonth" label="Até (opcional)" type="month" value={to} onChange={(e) => setTo(e.target.value)} help="Vazio = todo mês, até você mudar." />
       </div>
       {scope === "empresa" && <label className="check"><input type="checkbox" name="onDashboard" defaultChecked={initial.onDashboard} /> Mostrar no topo do Painel</label>}
       <Field name="notes" label="Observação" defaultValue={initial.notes} />
+      {target && <Happen lines={[<>Meta de <b>{money ? `R$ ${target}` : target} {METRICS.find((m) => m.value === metric)?.label.toLowerCase()}</b> por mês,
+        {scope === "empresa" ? " da empresa toda" : ` de ${SCOPES.find((x) => x.value === scope)?.label.toLowerCase()}`}, de {from.split("-").reverse().join("/")} {to ? `até ${to.split("-").reverse().join("/")}` : "em diante"}.</>]} />}
       {initial.id && <p className="muted small">Mudou o valor de uma meta que já valia antes? Os meses passados ficam com a meta antiga; a nova vale a partir deste mês.</p>}
       <div><Submit>{initial.id ? "Salvar meta" : "Criar meta"}</Submit></div>
     </ActionForm>
