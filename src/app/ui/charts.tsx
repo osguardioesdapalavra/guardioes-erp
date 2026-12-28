@@ -340,3 +340,77 @@ function niceStep(raw: number) {
   const m = raw / p;
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p;
 }
+
+/**
+ * Balanço mensal (estilo Mobills): em cada mês, "entrou" e "saiu" lado a lado partindo do zero, o previsto
+ * hachurado em cima e o resultado escrito embaixo. Entrada pequena continua visível ao lado de saída grande.
+ */
+export function MonthBalance({ months, width = 520 }: {
+  months: { label: string; inflow: number; outflow: number; pendingIn?: number; pendingOut?: number }[]; width?: number;
+}) {
+  const W = width, H = 260, L = 56, R = 8, T = 14, B = 46;
+  const top = niceMax(Math.max(1, ...months.map((m) => Math.max(m.inflow + (m.pendingIn ?? 0), m.outflow + (m.pendingOut ?? 0)))));
+  const plotH = H - T - B;
+  const y = (v: number) => T + plotH - (v / top) * plotH;
+  const n = Math.max(1, months.length), slot = (W - L - R) / n, bw = Math.min(30, slot * 0.3), gap = 4;
+  const xc = (i: number) => L + slot * (i + 0.5);
+  const bar = (x: number, v: number, base: number, cls: string, fill?: string) =>
+    v > 0 ? <rect x={x} y={y(base + v)} width={bw} height={Math.max(1, y(base) - y(base + v))} rx={4} className={cls} fill={fill} /> : null;
+  return (
+    <svg className="chart mbal" viewBox={`0 0 ${W} ${H}`} role="img"
+      aria-label={months.map((m) => `${m.label}: entrou ${brl0(m.inflow)}, saiu ${brl0(m.outflow)}, resultado ${brl0(m.inflow - m.outflow)}`).join("; ")}>
+      <defs>
+        <pattern id="mb-hin" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" className="mb-hbg-in" /><line x1="0" y1="0" x2="0" y2="6" className="mb-hl-in" /></pattern>
+        <pattern id="mb-hout" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" className="mb-hbg-out" /><line x1="0" y1="0" x2="0" y2="6" className="mb-hl-out" /></pattern>
+      </defs>
+      {[0, top / 2, top].map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className={t === 0 ? "zero-line soft" : "grid"} />
+        <text x={L - 8} y={y(t) + 4} className="tick" textAnchor="end">{brlK(t)}</text></g>)}
+      {months.map((m, i) => {
+        const res = m.inflow - m.outflow, xi = xc(i) - bw - gap / 2, xo = xc(i) + gap / 2;
+        return (
+          <g key={m.label}>
+            {bar(xi, m.inflow, 0, "mb-in")}{bar(xi, m.pendingIn ?? 0, m.inflow, "mb-pin", "url(#mb-hin)")}
+            {bar(xo, m.outflow, 0, "mb-out")}{bar(xo, m.pendingOut ?? 0, m.outflow, "mb-pout", "url(#mb-hout)")}
+            <rect x={xc(i) - slot / 2} y={T} width={slot} height={plotH} className="hit"><title>{`${m.label}\nEntrou: ${brl0(m.inflow)}${m.pendingIn ? ` (+ ${brl0(m.pendingIn)} previsto)` : ""}\nSaiu: ${brl0(m.outflow)}${m.pendingOut ? ` (+ ${brl0(m.pendingOut)} previsto)` : ""}\nResultado: ${brl0(res)}`}</title></rect>
+            <text x={xc(i)} y={H - 26} textAnchor="middle" className="tick strong">{m.label}</text>
+            <text x={xc(i)} y={H - 8} textAnchor="middle" className={`tick res ${res < 0 ? "neg" : "pos"}`}>{res >= 0 ? "+" : "−"}{brlK(Math.abs(res))}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/**
+ * Caixa semana a semana em tabela (o "saldo do final do dia" do Mobills, por semana): quanto entra, quanto sai,
+ * uma barrinha de comparação e o saldo no fim de cada semana, vermelho quando fica negativo.
+ */
+export function WeekCash({ start, weeks }: {
+  start: number; weeks: { label: string; range: string; inflow: number; outflow: number; balance: number }[];
+}) {
+  const max = Math.max(1, ...weeks.map((w) => Math.max(w.inflow, w.outflow)));
+  const pct = (v: number) => `${Math.max(v > 0 ? 3 : 0, (v / max) * 100)}%`;
+  // como o Mobills: só as semanas com movimento; no fim, o saldo da última semana
+  const shown = weeks.filter((w) => w.inflow || w.outflow);
+  const last = weeks.at(-1);
+  const tail = last && shown.at(-1) !== last ? last : null;
+  return (
+    <div className="table-wrap"><table className="weekcash">
+      <thead><tr><th>Semana</th><th className="num">Entra</th><th className="num">Sai</th><th aria-hidden className="wc-bars-h"></th><th className="num">Saldo no fim</th></tr></thead>
+      <tbody>
+        <tr className="wc-now"><td>Hoje</td><td /><td /><td /><td className={`num money ${start < 0 ? "neg" : ""}`}>{brl0(start)}</td></tr>
+        {shown.length === 0 && <tr><td colSpan={5} className="muted">Nada lançado para entrar ou sair nessas semanas.</td></tr>}
+        {shown.map((w) => (
+          <tr key={w.label} title={w.range}>
+            <td>{w.range}</td>
+            <td className="num money pos">{w.inflow ? brl0(w.inflow) : "—"}</td>
+            <td className="num money negc">{w.outflow ? brl0(w.outflow) : "—"}</td>
+            <td className="wc-bars" aria-hidden><span className="wc-in" style={{ width: pct(w.inflow) }} /><span className="wc-out" style={{ width: pct(w.outflow) }} /></td>
+            <td className={`num money ${w.balance < 0 ? "neg" : ""}`}><b>{brl0(w.balance)}</b></td>
+          </tr>
+        ))}
+        {tail && <tr className="wc-end"><td>até {tail.range.split(" a ")[1]}</td><td /><td /><td /><td className={`num money ${tail.balance < 0 ? "neg" : ""}`}><b>{brl0(tail.balance)}</b></td></tr>}
+      </tbody>
+    </table></div>
+  );
+}

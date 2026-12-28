@@ -2,7 +2,7 @@ import Link from "next/link";
 import { financeOverview } from "@/server/modules/finance/finance";
 import { after } from "next/server";
 import { shouldAutoSync, syncFromSite } from "@/server/modules/sales/site-import";
-import { CashFlowChart, CurveChart, GoalBar, HBars, InOutChart, SplitBar, brl0, fmtNum } from "@/app/ui/charts";
+import { CurveChart, GoalBar, HBars, MonthBalance, SplitBar, WeekCash, brl0, fmtNum } from "@/app/ui/charts";
 import { financeInsights } from "@/server/modules/insights/finance-insights";
 import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
@@ -211,10 +211,7 @@ export default async function Painel() {
         <div className="grid-curve" style={{ marginTop: 16 }}>
           <section className="card">
             <div className="card-head"><h2>Caixa das próximas 8 semanas</h2><Link className="muted small" href="/app/financeiro/visao">Ver financeiro</Link></div>
-            <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="bal" />Saldo previsto</span><span><i className="in" />Entra</span><span><i className="out" />Sai</span></div>
-            <div className="chart-scroll">
-              <CashFlowChart width={640} start={rs(fi.cashNow)} weeks={fi.cash.map((w) => ({ label: ddmm(w.from), range: `${ddmm(w.from)} a ${ddmm(w.to)}`, inflow: rs(w.inflow), outflow: rs(w.outflow), balance: rs(w.balance) }))} />
-            </div>
+            <WeekCash start={rs(fi.cashNow)} weeks={fi.cash.map((w) => ({ label: w.from, range: `${ddmm(w.from)} a ${ddmm(w.to)}`, inflow: rs(w.inflow), outflow: rs(w.outflow), balance: rs(w.balance) }))} />
             <div className="curve-sum">
               <div className={`tile ${fi.cashNow < 0n ? "danger" : ""}`}><div className="label">Saldo hoje</div><div className="value sm">{formatBRL(fi.cashNow)}</div></div>
               <div className={`tile ${fi.monthNow.result < 0n ? "danger" : "ok"}`}><div className="label">Resultado do mês</div><div className="value sm">{formatBRL(fi.monthNow.result)}</div>
@@ -225,8 +222,8 @@ export default async function Painel() {
           </section>
           <section className="card">
             <div className="card-head"><h2>Entradas × saídas</h2><span className="muted small">últimos 4 meses</span></div>
-            <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="in" />Entrou</span><span><i className="out" />Saiu</span><span><i className="pend" />Previsto</span></div>
-            <div className="chart-scroll end"><InOutChart width={460} months={fi.monthly.map((m) => ({ label: `${MON[Number(m.m.slice(5, 7)) - 1]}/${m.m.slice(2, 4)}`, inflow: rs(m.inflow), outflow: rs(m.outflow),
+            <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="mb-in" />Entrou</span><span><i className="mb-out" />Saiu</span><span><i className="mb-pend" />Previsto</span></div>
+            <div className="chart-scroll end"><MonthBalance width={460} months={fi.monthly.map((m) => ({ label: `${MON[Number(m.m.slice(5, 7)) - 1]}/${m.m.slice(2, 4)}`, inflow: rs(m.inflow), outflow: rs(m.outflow),
               pendingIn: m.pendingIn ? rs(m.pendingIn) : 0, pendingOut: m.pendingOut ? rs(m.pendingOut) : 0 }))} /></div>
             <div className="eyebrow" style={{ margin: "12px 0 8px" }}>Maiores despesas do mês</div>
             {fi.expenses.length === 0 ? <p className="muted small">Nenhuma despesa no mês.</p>

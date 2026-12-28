@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { NoAccess } from "@/app/ui/no-access";
-import { AgingBars, BalanceChart, CashFlowChart, HBars, InOutChart, brl0 } from "@/app/ui/charts";
+import { AgingBars, BalanceChart, CashFlowChart, HBars, MonthBalance, WeekCash, brl0 } from "@/app/ui/charts";
 import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL } from "@/server/lib/money";
@@ -86,28 +86,22 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>Caixa projetado</h2>
           <nav className="seg" aria-label="Horizonte">{[4, 8, 12].map((w) => <Link key={w} className={w === weeks ? "on" : ""} href={qs({ s: w === 8 ? undefined : String(w) })}>{w} semanas</Link>)}</nav></div>
-        <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="bal" />Saldo previsto no fim da semana</span><span><i className="in" />Entra</span><span><i className="out" />Sai</span></div>
-        <div className="chart-scroll">
-          <CashFlowChart width={900} start={r(f.cashNow)} weeks={f.cash.map((w) => ({ label: ddmm(w.from), range: `${ddmm(w.from)} a ${ddmm(w.to)}`, inflow: r(w.inflow), outflow: r(w.outflow), balance: r(w.balance) }))} />
-        </div>
-        <p className="muted small">Saldo de hoje + o que está lançado para receber − o que está lançado para pagar, pela data de vencimento.
+        <WeekCash start={r(f.cashNow)} weeks={f.cash.map((w) => ({ label: w.from, range: `${ddmm(w.from)} a ${ddmm(w.to)}`, inflow: r(w.inflow), outflow: r(w.outflow), balance: r(w.balance) }))} />
+        <p className="muted small">Saldo de hoje + o que está lançado para receber − o que está lançado para pagar, pela data de vencimento (fatura de cartão: no vencimento da fatura).
           Vendas do Mercado Pago/Livre entram na data de liberação, já sem a tarifa. Só aparece o que está lançado: despesa fixa sem lançamento não entra.</p>
-        <details style={{ marginTop: 8 }}><summary>Ver em tabela</summary>
-          <div className="table-wrap" style={{ marginTop: 8 }}><table>
-            <thead><tr><th>Semana</th><th className="num">Entra</th><th className="num">Sai</th><th className="num">Saldo no fim</th></tr></thead>
-            <tbody>
-              <tr><td>Hoje</td><td></td><td></td><td className="num money">{formatBRL(f.cashNow)}</td></tr>
-              {f.cash.map((w) => <tr key={w.from}><td>{ddmm(w.from)} a {ddmm(w.to)}</td><td className="num money">{formatBRL(w.inflow)}</td>
-                <td className="num money">{formatBRL(w.outflow)}</td><td className="num money" style={w.balance < 0n ? { color: "var(--danger)" } : undefined}><b>{formatBRL(w.balance)}</b></td></tr>)}
-            </tbody></table></div></details>
+        <details style={{ marginTop: 8 }}><summary>Ver em gráfico</summary>
+          <div className="chart-legend" style={{ margin: "8px 0 6px" }}><span><i className="bal" />Saldo previsto no fim da semana</span><span><i className="in" />Entra</span><span><i className="out" />Sai</span></div>
+          <div className="chart-scroll">
+            <CashFlowChart width={900} start={r(f.cashNow)} weeks={f.cash.map((w) => ({ label: ddmm(w.from), range: `${ddmm(w.from)} a ${ddmm(w.to)}`, inflow: r(w.inflow), outflow: r(w.outflow), balance: r(w.balance) }))} />
+          </div></details>
       </section>
 
       <div className="grid-2-even" style={{ marginTop: 16 }}>
         <section className="card">
           <div className="card-head"><h2>Entradas × saídas por mês</h2><span className="muted small">pela data do dinheiro</span></div>
-          <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="in" />Entrou</span><span><i className="out" />Saiu</span><span><i className="pend" />Previsto até o fim do mês</span></div>
+          <div className="chart-legend" style={{ marginBottom: 6 }}><span><i className="mb-in" />Entrou</span><span><i className="mb-out" />Saiu</span><span><i className="mb-pend" />Previsto até o fim do mês</span></div>
           <div className="chart-scroll end">
-            <InOutChart width={520} months={f.monthly.map((m) => ({ label: mLabel(m.m), inflow: r(m.inflow), outflow: r(m.outflow), pendingIn: m.pendingIn ? r(m.pendingIn) : 0, pendingOut: m.pendingOut ? r(m.pendingOut) : 0 }))} />
+            <MonthBalance width={520} months={f.monthly.map((m) => ({ label: mLabel(m.m), inflow: r(m.inflow), outflow: r(m.outflow), pendingIn: m.pendingIn ? r(m.pendingIn) : 0, pendingOut: m.pendingOut ? r(m.pendingOut) : 0 }))} />
           </div>
           {(() => {
             const closed = f.monthly.slice(0, -1).filter((m) => m.inflow > 0n || m.outflow > 0n);

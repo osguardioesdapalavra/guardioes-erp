@@ -162,7 +162,9 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
 
   await page.locator(".side").getByRole("link", { name: "Financeiro" }).click();
   await expect(page.getByRole("heading", { name: "Caixa projetado" })).toBeVisible();
-  await expect(page.locator("svg.chart.fin").first()).toBeVisible();
+  await expect(page.locator("table.weekcash").first()).toBeVisible();
+  await expect(page.locator("svg.chart.mbal").first()).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44-visao-financeira.png`, fullPage: true });
   await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Lançamentos" }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("Shalom");
   await page.getByRole("button", { name: "Filtrar" }).click();
