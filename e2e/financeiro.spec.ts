@@ -85,7 +85,15 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByRole("listbox").getByRole("option").first().click();
   await page.getByLabel("Item 1").selectOption({ label: "KIT-1 · 1 Blind Box" });
   await page.getByLabel("Quantidade 1").fill("30");
-  await expect(page.getByLabel("Prazo de pagamento (dias)")).toHaveValue("15");
+  await expect(page.getByLabel("Prazo em dias")).toHaveValue("15");
+  // o calendário ao lado mostra o vencimento; escolher a data ajusta os dias
+  const venc = page.getByLabel("Vencimento", { exact: true });
+  const hoje = new Date(); const em = (n: number) => { const d = new Date(hoje); d.setDate(d.getDate() + n); return d.toLocaleDateString("en-CA"); };
+  await expect(venc).toHaveValue(em(15));
+  await venc.fill(em(20));
+  await expect(page.getByLabel("Prazo em dias")).toHaveValue("20");
+  await page.getByLabel("Prazo em dias").fill("15");
+  await expect(venc).toHaveValue(em(15));
   await page.getByRole("button", { name: "+ Bonificação" }).click();
   await expect(page.getByLabel("Bonificação 2")).toBeChecked();
   await expect(page.getByText("30 pacotinho(s) + 1 em bonificação")).toBeVisible();

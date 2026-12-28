@@ -70,6 +70,9 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
   const revenda = tables.find((t) => t.mode === "faixas");
   const [packPrice, setPackPrice] = useState(cust?.consignPrice ? cust.consignPrice.replace(".", ",") : revenda?.tiers[0]?.price.replace(".", ",") ?? "");
   const [days, setDays] = useState(String(cust?.paymentDays || 28));
+  const [soldOn, setSoldOn] = useState(today);
+  const dueOn = addDaysIso(soldOn, Number(days) || 0);
+  const dueLabel = `${brDate(dueOn)} (${new Date(`${dueOn}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "long" })})`;
 
   const table = tables.find((t) => t.id === tableId);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
@@ -296,16 +299,26 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
         <section className="card" style={{ marginTop: 16 }}>
           <div className="card-head"><h2>{modality === "venda" ? "Data e pagamento" : modality === "faturada" ? "Data e prazo" : "Data"}</h2></div>
           <div className="grid grid-3">
-            <Field name="soldOn" label="Data da venda" type="date" defaultValue={today} max={today} help="Para lançar vendas que já aconteceram." />
+            <Field name="soldOn" label="Data da venda" type="date" value={soldOn} onChange={(e) => setSoldOn(e.target.value || today)} max={today} help="Para lançar vendas que já aconteceram." />
             {modality === "venda" && (
               <div className="field" style={{ justifyContent: "end" }}>
                 <label className="check"><input type="checkbox" name="paid" checked={paid} onChange={(e) => setPaid(e.target.checked)} /> Já foi pago</label>
                 <span className="help">Registra o pagamento junto. Senão, registre depois na tela do pedido.</span>
               </div>
             )}
-            {modality === "faturada" && <Field name="paymentDays" label="Prazo de pagamento (dias)" inputMode="numeric" value={days}
-              onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))}
-              help="Contados da nota fiscal. O vencimento é calculado quando você faturar." />}
+            {modality === "faturada" && (
+              <div className="field">
+                <label htmlFor="of-days">Prazo de pagamento</label>
+                <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "nowrap" }}>
+                  <input id="of-days" name="paymentDays" inputMode="numeric" value={days} style={{ width: 72 }} aria-label="Prazo em dias"
+                    onChange={(e) => setDays(e.target.value.replace(/\D/g, "").slice(0, 3))} />
+                  <span className="muted">dias →</span>
+                  <input type="date" aria-label="Vencimento" value={dueOn} min={soldOn}
+                    onChange={(e) => { if (e.target.value) setDays(String(Math.max(0, daysBetween(soldOn, e.target.value)))); }} />
+                </div>
+                <span className="help">Vence em <b>{dueLabel}</b> se a nota sair em {brDate(soldOn)}. Escolha a data no calendário e os dias se ajustam. Ao faturar, o vencimento é conferido pela data da nota.</span>
+              </div>
+            )}
             {modality === "faturada" && !editing && (
               <div className="field" style={{ justifyContent: "end" }}>
                 <label className="check"><input type="checkbox" name="sendDoc" defaultChecked /> Enviar pedido de venda ao cliente</label>
@@ -356,3 +369,7 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
     </ActionForm>
   );
 }
+
+const addDaysIso = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+const daysBetween = (a: string, b: string) => Math.round((new Date(`${b}T12:00:00`).getTime() - new Date(`${a}T12:00:00`).getTime()) / 86_400_000);
+const brDate = (iso: string) => iso.split("-").reverse().join("/");
