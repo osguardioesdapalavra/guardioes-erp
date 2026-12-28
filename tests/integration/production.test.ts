@@ -9,7 +9,7 @@ import {
 import { parseMicro } from "@/server/lib/cost";
 import { productionPlan } from "@/server/modules/production/plan";
 import { createProductionOrder, getProductionOrder, listProductionOrders, setProductionOrderStatus } from "@/server/modules/production/op";
-import { adjustPrint, productionOverview, recordLoss, deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
+import { adjustPrint, laborHourFrom, productionOverview, recordLoss, deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
 import { listAudit } from "@/server/modules/audit/audit";
 import { runAs } from "@/server/modules/access/context";
 import { productionDashboard } from "@/server/modules/production/dashboard";
@@ -180,6 +180,20 @@ describe("produção · Ester (42 por bandeja, 49 h, 470 g, 38 boas)", () => {
     const sql = adminSql();
     const [r] = await sql`select count(*)::int as n from erp.print_jobs`;
     expect(r.n).toBe(0);
+  });
+});
+
+describe("mão de obra nos parâmetros", () => {
+  it("salário + encargos ÷ horas vira a hora; sem salário vale a hora informada; tempos de limpeza e embalagem", async () => {
+    const { actor } = await setup();
+    expect(laborHourFrom(2500, 36.4, 176)).toBe(19.38);
+    let p = await saveParams(actor, { energyKwhPrice: "0,90", laborSalary: "2.500,00", laborChargesPct: "36,4", laborHoursMonth: "176", cleanMinutes: "2", packMinutes: "1" });
+    expect(p).toMatchObject({ laborHourCost: "19.38", laborSalary: "2500.00", cleanMinutes: "2.00", packMinutes: "1.00" });
+    p = await saveParams(actor, { energyKwhPrice: "0,90", laborSalary: "2.500", laborChargesPct: "36,4", laborHoursMonth: "176" });
+    expect(p.laborSalary).toBe("2500.00");                 // "2.500" é dois mil e quinhentos
+    p = await saveParams(actor, { energyKwhPrice: "0,90", laborSalary: "", laborHourCost: "25" });
+    expect(p).toMatchObject({ laborHourCost: "25.00", laborSalary: null, cleanMinutes: "2.00" });   // tempos ficam como estavam
+    await expect(saveParams(actor, { energyKwhPrice: "0,90", laborSalary: "2500", laborHoursMonth: "0" })).rejects.toMatchObject({ code: "validation" });
   });
 });
 

@@ -70,8 +70,10 @@ async function pieceCostsTx(tx: Tx, kwh: number) {
 }
 
 export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
-  const [params] = await q<{ kwh: string; labor: string }>(tx, sql`
-    select energy_kwh_price::text as kwh, labor_hour_cost::text as labor from erp.production_params where org_id = ${orgId}`);
+  const [params] = await q<{ kwh: string; labor: string; clean: string; pack: string; salary: string | null; charges: string; hours: string }>(tx, sql`
+    select energy_kwh_price::text as kwh, labor_hour_cost::text as labor, clean_minutes::text as clean, pack_minutes::text as pack,
+           labor_salary::text as salary, labor_charges_pct::text as charges, labor_hours_month::text as hours
+      from erp.production_params where org_id = ${orgId}`);
   const kwh = n(params?.kwh), hourValue = n(params?.labor);
   const pieces = await pieceCostsTx(tx, kwh);
 
@@ -97,8 +99,12 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
       from erp.item_components ic join erp.items c on c.id = ic.component_id where ic.parent_id = ${pack.id}`) : [];
   const sachet = comps.filter((c) => c.kind === "embalagem").reduce((a, c) => a + n(c.avg) * n(c.qty), 0);
   const card = comps.filter((c) => c.kind !== "embalagem").reduce((a, c) => a + n(c.avg) * n(c.qty), 0);
+  // tempo real anotado nas embalagens (só para conferir; o cálculo usa o tempo dos parâmetros)
   const [packTime] = await q<{ m: string | null }>(tx, sql`
-    select (sum(minutes) / nullif(sum(qty), 0))::text as m from erp.pack_jobs where minutes is not null`);
+    select (sum(minutes) / nullif(sum(qty), 0))::text as m from erp.pack_jobs where minutes is not null and status = 'lancado'`);
+  // pacotes por mês (média dos últimos 3 meses): para ver quanto o salário pesa em cada pacote no volume de hoje
+  const [vol] = await q<{ m: string | null }>(tx, sql`
+    select (sum(qty) / 3.0)::text as m from erp.pack_jobs where status = 'lancado' and packed_on > (now() - interval '3 months')::date`);
   const [ship] = await q<{ v: string | null }>(tx, sql`
     select avg(avg_cost)::text as v from erp.items where kind = 'embalagem' and avg_cost is not null and archived_at is null
        and (sku ilike '%ENVIO%' or name ilike '%envio%')`);
@@ -113,7 +119,7 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
     kwh,
     failPct: Math.max(realFail ?? 0, 10),
     sachet: r(sachet, 2), card: r(card, 2),
-    packMinutes: r(n(packTime?.m, 2), 1), hourValue,
+    cleanMinutes: params ? n(params.clean) : 2, packMinutes: params ? n(params.pack) : 1, hourValue,
     shipPack: r(n(ship?.v), 2),
   };
 
@@ -194,7 +200,9 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
   return {
     scenario,
     facts: {
-      realFail, kwh, hourValue, rbt12, simplesNow: simplesRate(rbt12), fixedMonths: fixed.length,
+      realFail, kwh, hourValue,
+      labor: { salary: params?.salary ? n(params.salary) : null, chargesPct: n(params?.charges, 36.4), hoursMonth: n(params?.hours, 176),
+        realPackMinutes: packTime?.m ? r(n(packTime.m), 1) : null, packsPerMonth: vol?.m ? Math.round(n(vol.m)) : 0 }, rbt12, simplesNow: simplesRate(rbt12), fixedMonths: fixed.length,
       pack: pack ? { sku: pack.sku, name: pack.name, avgCost: pack.avg !== null ? n(pack.avg) : null, comps: comps.map((c) => ({ ...c, avg: c.avg !== null ? n(c.avg) : null })) } : null,
       guardianAvg: priced.length ? r(avg(priced.map((p) => p.total!)), 2) : null,
       computedPack: r(packCost(costs).total, 2), mlReal, sellerAvg, partnerAvg,
@@ -225,7 +233,7 @@ const offerSchema = z.object({
 export const scenarioSchema = z.object({
   costs: z.object({
     filamentKg: num.min(0), gramsPerPiece: num.min(0), minutesPerPiece: num.min(0), printerHour: num.min(0), printerWatts: num.min(0),
-    kwh: num.min(0), failPct: num.min(0).max(90), sachet: num.min(0), card: num.min(0), packMinutes: num.min(0), hourValue: num.min(0), shipPack: num.min(0),
+    kwh: num.min(0), failPct: num.min(0).max(90), sachet: num.min(0), card: num.min(0), cleanMinutes: num.min(0).optional(), packMinutes: num.min(0), hourValue: num.min(0), shipPack: num.min(0),
   }),
   rates: z.object({
     taxPct: num.min(0).max(100), invisiblePct: num.min(0).max(100), warrantyPct: num.min(0).max(100), fixedPct: num.min(0).max(100),
@@ -243,7 +251,9 @@ export async function pricingPage(actor: Actor) {
     const base = await realBaseTx(tx, ctx.orgId, ctx.timezone);
     const scenarios = await tx.select({ id: pricingScenarios.id, name: pricingScenarios.name, data: pricingScenarios.data, isMain: pricingScenarios.isMain, updatedAt: pricingScenarios.updatedAt })
       .from(pricingScenarios).where(isNull(pricingScenarios.archivedAt)).orderBy(sql`${pricingScenarios.isMain} desc`, asc(pricingScenarios.name));
-    return { ...base, scenarios: scenarios.map((s) => ({ ...s, data: scenarioSchema.safeParse(s.data).success ? (s.data as unknown as Scenario) : null })) };
+    // cenário salvo antes da limpeza entrar na conta: usa o tempo de limpeza de hoje
+    const fill = (d: Scenario): Scenario => (d.costs.cleanMinutes === undefined ? { ...d, costs: { ...d.costs, cleanMinutes: base.scenario.costs.cleanMinutes } } : d);
+    return { ...base, scenarios: scenarios.map((s) => ({ ...s, data: scenarioSchema.safeParse(s.data).success ? fill(s.data as unknown as Scenario) : null })) };
   });
 }
 

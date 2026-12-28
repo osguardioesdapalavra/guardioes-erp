@@ -58,25 +58,54 @@ const dec = (max = 10) => z.union([z.string(), z.number()]).transform((v, c) => 
   } catch { c.addIssue({ code: "custom", message: "Número inválido." }); return z.NEVER; }
 }).refine((v) => Number(v) <= 10 ** max, "Valor alto demais.");
 
-export const paramsSchema = z.object({ energyKwhPrice: dec(3), laborHourCost: dec(6) });
+/** "2.500,50", "2500,5", "2.500" (milhar) ou "2500.5" */
+const brNum = (raw: string) => {
+  const v = raw.trim();
+  if (v.includes(",")) return v.replace(/\./g, "").replace(",", ".");
+  return /^\d{1,3}(\.\d{3})+$/.test(v) ? v.replace(/\./g, "") : v;
+};
+const optDec = (label: string, max: number) => z.union([z.string(), z.number()]).optional()
+  .transform((v) => (v === undefined || String(v).trim() === "" ? null : brNum(String(v))))
+  .refine((v) => v === null || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= max), `${label}: valor inválido.`);
+export const paramsSchema = z.object({
+  energyKwhPrice: dec(3),
+  /** com salário: a hora sai do cálculo; sem salário: vale a hora informada */
+  laborHourCost: dec(6).optional().default("0"),
+  laborSalary: optDec("Salário", 1_000_000),
+  laborChargesPct: optDec("Encargos", 300),
+  laborHoursMonth: optDec("Horas por mês", 744),
+  cleanMinutes: optDec("Minutos de limpeza", 600),
+  packMinutes: optDec("Minutos de embalagem", 600),
+}).refine((d) => d.laborHoursMonth === null || Number(d.laborHoursMonth) > 0, { path: ["laborHoursMonth"], message: "Horas por mês: maior que zero." });
+
+/** custo da hora: salário × (1 + encargos) ÷ horas trabalhadas no mês */
+export function laborHourFrom(salary: number, chargesPct: number, hoursMonth: number) {
+  return hoursMonth > 0 ? Math.round(Number(((salary * (1 + chargesPct / 100) / hoursMonth) * 100).toPrecision(12))) / 100 : 0;
+}
 
 export async function getParams(actor: Actor) {
   return runAs(actor, "production.read", (tx, ctx) => paramsTx(tx, ctx.orgId));
 }
 async function paramsTx(tx: Tx, orgId: string) {
   const [p] = await tx.select().from(productionParams).where(eq(productionParams.orgId, orgId));
-  return p ?? { orgId, energyKwhPrice: "0", laborHourCost: "0", updatedAt: null };
+  return p ?? { orgId, energyKwhPrice: "0", laborHourCost: "0", laborSalary: null, laborChargesPct: "36.40", laborHoursMonth: "176.0", cleanMinutes: "2.00", packMinutes: "1.00", updatedAt: null };
 }
 
 export async function saveParams(actor: Actor, input: z.input<typeof paramsSchema>) {
   const d = parseOrThrow(paramsSchema, input);
-  const labor = toDecimalString(divRoundHalfEven(parseMicro(d.laborHourCost), 10_000n));
   return runAs(actor, "production.plan", async (tx, ctx) => {
-    const [p] = await tx.insert(productionParams).values({ orgId: ctx.orgId, energyKwhPrice: d.energyKwhPrice, laborHourCost: labor })
-      .onConflictDoUpdate({ target: productionParams.orgId, set: { energyKwhPrice: d.energyKwhPrice, laborHourCost: labor, updatedAt: new Date() } })
+    const cur = await paramsTx(tx, ctx.orgId);
+    const charges = d.laborChargesPct ?? cur.laborChargesPct, hours = d.laborHoursMonth ?? cur.laborHoursMonth;
+    const labor = d.laborSalary !== null
+      ? laborHourFrom(Number(d.laborSalary), Number(charges), Number(hours)).toFixed(2)
+      : toDecimalString(divRoundHalfEven(parseMicro(d.laborHourCost), 10_000n));
+    const v = { energyKwhPrice: d.energyKwhPrice, laborHourCost: labor, laborSalary: d.laborSalary, laborChargesPct: charges, laborHoursMonth: hours,
+      cleanMinutes: d.cleanMinutes ?? cur.cleanMinutes, packMinutes: d.packMinutes ?? cur.packMinutes };
+    const [p] = await tx.insert(productionParams).values({ orgId: ctx.orgId, ...v })
+      .onConflictDoUpdate({ target: productionParams.orgId, set: { ...v, updatedAt: new Date() } })
       .returning();
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "production.params", entityType: "production_params", entityId: ctx.orgId,
-      data: { energyKwhPrice: d.energyKwhPrice, laborHourCost: labor }, ip: actor.ip });
+      data: v, ip: actor.ip });
     return p;
   });
 }

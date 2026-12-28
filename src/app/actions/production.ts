@@ -98,7 +98,9 @@ export async function cancelPackAction(_: FormState, f: FormData): Promise<FormS
 }
 
 export async function saveParamsAction(_: FormState, f: FormData): Promise<FormState> {
-  try { await saveParams(await actorOf(), { energyKwhPrice: str(f, "energyKwhPrice"), laborHourCost: str(f, "laborHourCost") }); return done("Parâmetros salvos.", "/app/producao/fichas"); }
+  try { await saveParams(await actorOf(), { energyKwhPrice: str(f, "energyKwhPrice"), laborHourCost: str(f, "laborHourCost"),
+    laborSalary: str(f, "laborSalary"), laborChargesPct: str(f, "laborChargesPct"), laborHoursMonth: str(f, "laborHoursMonth"),
+    cleanMinutes: str(f, "cleanMinutes"), packMinutes: str(f, "packMinutes") }); return done("Parâmetros salvos.", "/app/producao/fichas"); }
   catch (e) { return toFormState(e); }
 }
 

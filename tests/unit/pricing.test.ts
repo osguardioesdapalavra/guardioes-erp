@@ -22,6 +22,15 @@ describe("formação de preço", () => {
     expect(c.total).toBeCloseTo(piece / 0.9 + 1.98 + 1.38 + 1);
   });
 
+  it("mão de obra: limpeza da figura + embalagem do pacote pela hora (cenário antigo sem limpeza não quebra)", () => {
+    // R$ 2.500 + 36,4% ÷ 176 h = R$ 19,38/h; 2 min de limpeza + 1 de embalagem = 3 min
+    const c = packCost({ ...base().costs, hourValue: 19.38, cleanMinutes: 2, packMinutes: 1 });
+    expect(c.cleanLabor).toBeCloseTo(0.646, 3);
+    expect(c.packLabor).toBeCloseTo(0.323, 3);
+    expect(c.labor).toBeCloseTo(0.969, 3);
+    expect(packCost(base().costs).cleanLabor).toBe(0);
+  });
+
   it("Mercado Livre real: R$ 29,90 recebe R$ 12,01 antes de custos (tarifa 11,5% + envio 14,45)", () => {
     const s = base();
     const ml = { ...s.channels.find((c) => c.key === "mercado_livre")!, tiers: [{ from: 0, pct: 11.505, fixed: 0, ship: 14.45 }] };

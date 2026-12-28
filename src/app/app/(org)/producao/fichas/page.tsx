@@ -1,5 +1,6 @@
 import { ProdTabs } from "../tabs";
 import { createPrinterAction, saveParamsAction, updatePrinterAction } from "@/app/actions/production";
+import { LaborFields } from "./labor-fields";
 import { ActionForm, Field, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
@@ -76,11 +77,12 @@ export default async function Page() {
             <ActionForm action={saveParamsAction}>
               <div className="grid grid-2">
                 <Field name="energyKwhPrice" label="Energia (R$ por kWh)" inputMode="decimal" defaultValue={num(params.energyKwhPrice, 6)} help="Está na conta de luz: valor total ÷ kWh." />
-                <Field name="laborHourCost" label="Mão de obra (R$ por hora)" inputMode="decimal" defaultValue={num(params.laborHourCost, 2)} help="Usado na embalagem. 0 = não conta." />
               </div>
+              <LaborFields salary={params.laborSalary ? num(params.laborSalary, 2) : ""} charges={num(params.laborChargesPct, 2)} hours={num(params.laborHoursMonth, 1)}
+                hourCost={num(params.laborHourCost, 2)} clean={num(params.cleanMinutes, 2)} pack={num(params.packMinutes, 2)} />
               <div><Submit>Salvar</Submit></div>
             </ActionForm>
-          ) : <p>Energia {formatCost(params.energyKwhPrice, 4)}/kWh · mão de obra {formatBRL(parseMoney(params.laborHourCost))}/h</p>}
+          ) : <p>Energia {formatCost(params.energyKwhPrice, 4)}/kWh · mão de obra {formatBRL(parseMoney(params.laborHourCost))}/h · limpeza {num(params.cleanMinutes, 1)} min/figura · embalagem {num(params.packMinutes, 1)} min/pacote</p>}
         </section>
       </div>
 

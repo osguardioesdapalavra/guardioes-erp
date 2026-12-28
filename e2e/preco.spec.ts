@@ -10,8 +10,21 @@ test("custos de produção e simulador de preço por canal", async ({ page }) =>
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(page).toHaveURL(/\/app$/);
 
+  // mão de obra pelo salário: R$ 2.500 + 36,4% ÷ 176 h = R$ 19,38/h; 2 min de limpeza + 1 de embalagem
+  await page.goto("/app/producao/fichas");
+  await page.getByLabel("Salário do funcionário (R$/mês)").fill("2.500");
+  await expect(page.getByText("R$ 19,38/hora")).toBeVisible();
+  await page.getByLabel("Limpeza por figura (min)").fill("2");
+  await page.getByLabel("Embalagem por pacote (min)").fill("1");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/59-mao-de-obra.png`, fullPage: true });
+  await page.locator("form", { has: page.getByLabel("Salário do funcionário (R$/mês)") }).getByRole("button", { name: "Salvar" }).click();
+  await expect(page.locator(".toast-tx").last()).toBeVisible();
+
   await page.goto("/app/producao/custos");
   await expect(page.getByRole("heading", { name: "Do que é feito o custo de um pacote" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "Limpeza (2 min)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Mão de obra" })).toBeVisible();
+  await expect(page.getByText("R$ 0,97").first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/60-producao-custos.png`, fullPage: true });
 
   await page.getByRole("link", { name: "Simular preço de venda →" }).click();

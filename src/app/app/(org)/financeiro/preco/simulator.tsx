@@ -142,12 +142,13 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
           <Field label="Falha de produção" hint={facts.realFail === null ? "mínimo de 10%" : `real: ${pct(facts.realFail)} · mínimo de 10%`}><Num label="Falha" v={s.costs.failPct} set={setCost("failPct")} suf="%" w={64} /></Field>
           <Field label="Pacotinho (sachê)"><Num label="Pacotinho" v={s.costs.sachet} set={setCost("sachet")} pre="R$" /></Field>
           <Field label="Ficha"><Num label="Ficha" v={s.costs.card} set={setCost("card")} pre="R$" /></Field>
-          <Field label="Montagem" hint="minutos por pacote"><Num label="Minutos de montagem" v={s.costs.packMinutes} set={setCost("packMinutes")} suf="min" /></Field>
-          <Field label="Sua hora de trabalho" hint={s.costs.hourValue === 0 ? "está em zero: montar e embalar custam" : undefined}><Num label="Valor da hora" v={s.costs.hourValue} set={setCost("hourValue")} pre="R$" suf="/h" /></Field>
+          <Field label="Limpeza" hint="minutos por figura (tirar suporte)"><Num label="Minutos de limpeza" v={s.costs.cleanMinutes ?? 0} set={setCost("cleanMinutes")} suf="min" /></Field>
+          <Field label="Embalagem" hint="minutos por pacote"><Num label="Minutos de embalagem" v={s.costs.packMinutes} set={setCost("packMinutes")} suf="min" /></Field>
+          <Field label="Hora de mão de obra" hint={s.costs.hourValue === 0 ? "está em zero: limpar e embalar custam" : "salário + encargos ÷ horas"}><Num label="Valor da hora" v={s.costs.hourValue} set={setCost("hourValue")} pre="R$" suf="/h" /></Field>
           <Field label="Embalagem de envio" hint="caixa ou envelope, por pedido"><Num label="Embalagem de envio" v={s.costs.shipPack} set={setCost("shipPack")} pre="R$" /></Field>
           <div className="sim-break">
             <span>Filamento {brl(pc.filament)}</span><span>Máquina {brl(pc.machine + pc.energy)}</span><span>Falha {brl(pc.failure)}</span>
-            <span>Sachê + ficha {brl(pc.sachet + pc.card)}</span>{pc.labor > 0 && <span>Montagem {brl(pc.labor)}</span>}
+            <span>Sachê + ficha {brl(pc.sachet + pc.card)}</span>{pc.labor > 0 && <span>Mão de obra {brl(pc.labor)}</span>}
           </div>
           {facts.pack?.avgCost != null && <p className="muted small" style={{ margin: "6px 0 0" }}>Custo médio real do pacote no estoque: {brl(facts.pack.avgCost)}.</p>}
         </section>

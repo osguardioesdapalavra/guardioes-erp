@@ -41,7 +41,8 @@ export type Costs = {
   failPct: number;        // falha de produção %
   sachet: number;         // pacotinho (sachê) R$
   card: number;           // ficha R$
-  packMinutes: number;    // montagem por pacote (min)
+  cleanMinutes?: number;  // limpeza da figura: tirar suporte, acabamento (min) — cenários antigos não têm
+  packMinutes: number;    // embalagem por pacote (min)
   hourValue: number;      // valor da sua hora R$
   shipPack: number;       // embalagem de envio por pedido R$
 };
@@ -66,9 +67,11 @@ export function packCost(c: Costs) {
   const piece = filament + machine + energy;
   const fail = Math.min(Math.max(c.failPct, 0), 90) / 100;
   const failure = piece / (1 - fail) - piece;
-  const labor = (c.packMinutes / 60) * c.hourValue;
+  const cleanLabor = ((c.cleanMinutes ?? 0) / 60) * c.hourValue;
+  const packLabor = (c.packMinutes / 60) * c.hourValue;
+  const labor = cleanLabor + packLabor;
   const total = piece + failure + c.sachet + c.card + labor;
-  return { filament, machine, energy, failure, sachet: c.sachet, card: c.card, labor, total };
+  return { filament, machine, energy, failure, sachet: c.sachet, card: c.card, cleanLabor, packLabor, labor, total };
 }
 
 export function tierAt(ch: Channel, price: number): Tier {

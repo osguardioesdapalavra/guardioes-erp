@@ -477,6 +477,11 @@ export const productionParams = erp.table("production_params", {
   orgId: uuid("org_id").primaryKey(),
   energyKwhPrice: numeric("energy_kwh_price", { precision: 18, scale: 6 }).notNull().default("0"),
   laborHourCost: numeric("labor_hour_cost", { precision: 14, scale: 2 }).notNull().default("0"),
+  laborSalary: numeric("labor_salary", { precision: 14, scale: 2 }),
+  laborChargesPct: numeric("labor_charges_pct", { precision: 6, scale: 2 }).notNull().default("36.4"),
+  laborHoursMonth: numeric("labor_hours_month", { precision: 6, scale: 1 }).notNull().default("176"),
+  cleanMinutes: numeric("clean_minutes", { precision: 6, scale: 2 }).notNull().default("2"),
+  packMinutes: numeric("pack_minutes", { precision: 6, scale: 2 }).notNull().default("1"),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
