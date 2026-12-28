@@ -60,7 +60,7 @@ export default async function Page() {
       <Esteira data={esteira} here="envios" />
 
       <section className="card" style={{ marginTop: 16 }} id="separar">
-        <div className="card-head"><h2>3 · A separar</h2><span className="muted small">por ordem de pagamento</span></div>
+        <div className="card-head"><h2>4 · A separar</h2><span className="muted small">por ordem de pagamento</span></div>
         {q.toPick.length === 0 ? <p className="muted">Nada para separar.</p> : (
           <ActionForm action={pickAction} resetOnOk>
             <div className="table-wrap"><table>
@@ -83,7 +83,7 @@ export default async function Page() {
       </section>
 
       <section className="card" style={{ marginTop: 16 }} id="postar">
-        <div className="card-head"><h2>4 e 5 · Separados: etiquetar e postar</h2>
+        <div className="card-head"><h2>5 e 6 · Separados: etiquetar e postar</h2>
           <div className="row" style={{ gap: 8 }}>
             {labelsOk && q.picked.length > pickedWithLabel.length && <Link className="btn btn-primary btn-sm" href="/app/envios/etiquetas">Gerar etiquetas em lote ({q.picked.length - pickedWithLabel.length})</Link>}
             {labelsOk && pickedWithLabel.length > 0 && <PrintLabelsButton orderIds={pickedWithLabel} />}
@@ -107,7 +107,7 @@ export default async function Page() {
       </section>
 
       <section className="card" style={{ marginTop: 16 }} id="caminho">
-        <div className="card-head"><h2>6 · A caminho</h2></div>
+        <div className="card-head"><h2>7 · A caminho</h2></div>
         {q.shipped.length === 0 ? <p className="muted">Nenhum pedido a caminho.</p> : (
           <ActionForm action={deliverAction} resetOnOk>
             <div className="table-wrap"><table>

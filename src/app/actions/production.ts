@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { createProductionOrder, setProductionOrderStatus } from "@/server/modules/production/op";
 import {
   adjustPrint, deleteProfile, finishPrint, startPrint,
-  cancelPack, cancelPrint, createPrinter, recordFinishingLoss, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
+  cancelPack, cancelPrint, createPrinter, recordLoss, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
 } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
@@ -79,10 +79,11 @@ export async function recordPackAction(_: FormState, f: FormData): Promise<FormS
   } catch (e) { return toFormState(e); }
 }
 
-export async function finishingLossAction(_: FormState, f: FormData): Promise<FormState> {
+export async function lossAction(_: FormState, f: FormData): Promise<FormState> {
   try {
-    const m = await recordFinishingLoss(await actorOf(), { itemId: str(f, "itemId"), unitId: str(f, "unitId"), qty: str(f, "qty"), reason: str(f, "reason") as never, notes: str(f, "notes") });
-    return done(`Baixa feita: ${-Number(m.qty)} ${m.name} saiu do estoque como perda no acabamento.`, "/app/producao");
+    const stage = str(f, "stage") === "embalagem" ? "embalagem" : "acabamento";
+    const m = await recordLoss(await actorOf(), { stage, itemId: str(f, "itemId"), unitId: str(f, "unitId"), qty: str(f, "qty"), reason: str(f, "reason"), notes: str(f, "notes") });
+    return done(`Baixa feita: ${-Number(m.qty)} × ${m.name} saiu do estoque como perda ${stage === "acabamento" ? "no acabamento" : "na embalagem"}.`, "/app/producao");
   } catch (e) { return toFormState(e); }
 }
 

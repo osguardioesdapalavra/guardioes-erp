@@ -6,7 +6,7 @@ import { dispatchQueue } from "@/server/modules/sales/dispatch";
 import { activeLabels } from "@/server/modules/sales/labels";
 
 /**
- * A esteira do Guardião, igual em Produção e em Envios: imprimir → embalar → separar → etiquetar → postar → a caminho.
+ * A esteira do Guardião, igual em Produção e em Envios: imprimir → acabamento → embalar → separar → etiquetar → postar → a caminho.
  * Cada passo mostra o que está parado nele e leva à tela onde se resolve.
  */
 type State = "warn" | "ok" | "";
@@ -35,20 +35,22 @@ export function stepsOf({ plan, running, printers, q, labels }: EsteiraData): St
       s: idle && next ? `${idle} livre(s) · sugestão: ${short(next.name)}` : `${printers.length} máquina(s)` });
     const packs = plan.packStock.reduce((a, p) => a + p.free, 0);
     const need = plan.totals.packsToMake;
-    steps.push({ n: 2, t: "Embalar", href: "/app/producao#embalar", state: need > 0 ? "warn" : "",
+    steps.push({ n: 2, t: "Acabamento", href: "/app/producao#acabamento", state: "", v: `${plan.freeFigures} figura(s)`, s: "tirar suporte e limpar" });
+    steps.push({ n: 3, t: "Embalar", href: "/app/producao#embalar", state: need > 0 ? "warn" : "",
       v: need > 0 ? `faltam ${need} pacote(s)` : `${packs} pacote(s) pronto(s)`, s: `${plan.freeFigures} figura(s) para embalar` });
   } else {
-    steps.push({ n: 1, t: "Imprimir", href: "/app/producao", state: "", v: "—" }, { n: 2, t: "Embalar", href: "/app/producao", state: "", v: "—" });
+    steps.push({ n: 1, t: "Imprimir", href: "/app/producao", state: "", v: "—" }, { n: 2, t: "Acabamento", href: "/app/producao", state: "", v: "—" },
+      { n: 3, t: "Embalar", href: "/app/producao", state: "", v: "—" });
   }
   if (q) {
     const ready = q.toPick.filter((x) => x.ready).length;
     const withLabel = q.picked.filter((x) => labels.has(x.o.id)).length;
     const toLabel = q.picked.length - withLabel;
     steps.push(
-      { n: 3, t: "Separar", href: "/app/envios#separar", state: ready ? "warn" : "", v: `${q.toPick.length} pedido(s)`, s: `${ready} com estoque` },
-      { n: 4, t: "Etiquetar", href: toLabel ? "/app/envios/etiquetas" : "/app/envios#postar", state: toLabel ? "warn" : "", v: `${toLabel} sem etiqueta`, s: `${withLabel} com etiqueta` },
-      { n: 5, t: "Postar", href: "/app/envios#postar", state: withLabel ? "warn" : "", v: `${withLabel} pronto(s)`, s: "levar à agência" },
-      { n: 6, t: "A caminho", href: "/app/envios#caminho", state: "ok", v: `${q.shipped.length} pedido(s)`, s: "rastreio automático" });
+      { n: 4, t: "Separar", href: "/app/envios#separar", state: ready ? "warn" : "", v: `${q.toPick.length} pedido(s)`, s: `${ready} com estoque` },
+      { n: 5, t: "Etiquetar", href: toLabel ? "/app/envios/etiquetas" : "/app/envios#postar", state: toLabel ? "warn" : "", v: `${toLabel} sem etiqueta`, s: `${withLabel} com etiqueta` },
+      { n: 6, t: "Postar", href: "/app/envios#postar", state: withLabel ? "warn" : "", v: `${withLabel} pronto(s)`, s: "levar à agência" },
+      { n: 7, t: "A caminho", href: "/app/envios#caminho", state: "ok", v: `${q.shipped.length} pedido(s)`, s: "rastreio automático" });
   }
   return steps;
 }
@@ -56,7 +58,7 @@ export function stepsOf({ plan, running, printers, q, labels }: EsteiraData): St
 /** here: os passos desta tela ficam destacados; os outros levam à tela deles. */
 export function Esteira({ data, here }: { data: EsteiraData; here: "producao" | "envios" }) {
   const steps = stepsOf(data);
-  const mine = (n: number) => (here === "producao" ? n <= 2 : n >= 3);
+  const mine = (n: number) => (here === "producao" ? n <= 3 : n >= 4);
   return (
     <nav className="trilho esteira" aria-label="Do filamento à casa do cliente">
       {steps.map((st) => {

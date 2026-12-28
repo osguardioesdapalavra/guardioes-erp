@@ -129,16 +129,18 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
 
   // depois da impressora: uma peça quebrou ao tirar o suporte
   await page.goto("/app/producao");
-  await page.getByRole("button", { name: "Perda no acabamento" }).click();
+  // passo 2 · acabamento: toca na figura do quadro e a baixa abre com ela escolhida
+  await page.locator("#acabamento .fig-btn").first().click();
   const pa = page.locator("dialog[open]");
-  await pa.getByLabel("Figura").selectOption(pecaId);
+  await expect(pa.getByLabel("Figura")).toHaveValue(pecaId);
   await pa.getByLabel("Quantas estragaram").fill("1");
   await pa.locator("label.choice", { hasText: "Quebrou ao tirar o suporte" }).click();
   await expect(pa.locator(".happen")).toContainText("ficam 37");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/12c2-perda-acabamento.png` });
   await pa.getByRole("button", { name: "Dar baixa" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
-  // embala 3 pacotes com 3 dessas peças (passo 2 da esteira: o único lugar com Embalar)
+  await expect(page.locator("#acabamento .fig-btn").first()).toContainText("37");
+  // embala 3 pacotes com 3 dessas peças (passo 3 da esteira: o único lugar com Embalar)
   await page.goto("/app/producao");
   await expect(page.getByRole("button", { name: "Embalar pacotes" })).toHaveCount(1);
   await page.locator("#embalar").getByRole("button", { name: "Embalar pacotes" }).click();
@@ -148,6 +150,14 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await emb.locator("input[name=pickQty]").first().fill("3");   // a única figura em estoque é a que acabou de sair
   await emb.getByRole("button", { name: "Lançar embalagem" }).click();
   await expect(page.locator(".toast-tx").last()).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  // passo 3 · perda na embalagem: um sachê queimou na seladora
+  await page.locator("#embalar").getByRole("button", { name: "Perda na embalagem" }).click();
+  const pe = page.locator("dialog[open]");
+  await pe.getByLabel("O que estragou").selectOption((await pe.locator("option", { hasText: "Sachê" }).getAttribute("value"))!);
+  await pe.locator("label.choice", { hasText: "Queimou na seladora" }).click();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/13b-perda-embalagem.png` });
+  await pe.getByRole("button", { name: "Dar baixa" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/13-producao.png`, fullPage: true });
 

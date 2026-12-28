@@ -488,6 +488,10 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .fig-grid li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--tile-ok); font-size: 13px; }
 .fig-grid li b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .fig-grid li.low { background: var(--tile-warn); } .fig-grid li.zero { background: var(--tile-danger); } .fig-grid li.zero b { color: var(--danger); }
+.fig-grid li:has(.fig-btn) { padding: 0; }
+.fig-btn { all: unset; box-sizing: border-box; display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.fig-btn:hover { box-shadow: inset 0 0 0 2px var(--danger); }
+.fig-btn:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 .fig-grid li i { font-style: normal; color: var(--text-2); margin-left: 3px; }
 @media (max-width: 1100px) { .fig-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .fig-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -565,10 +569,10 @@ dl.kv > div { display: contents; }
 .trilho-step.ok { background: var(--tile-ok); } .trilho-step.ok .n { color: var(--ok); }
 @media (max-width: 900px) { .trilho { grid-template-columns: 1fr 1fr; } }
 /* Esteira (Produção e Envios): 6 passos; os desta tela em destaque, os da outra apagados com seta */
-.trilho.esteira { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.trilho.esteira { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .trilho-step.away { background: transparent; border: 2px dashed var(--line-2); }
 .trilho-step.away .v { font-weight: 700; }
-@media (max-width: 1100px) { .trilho.esteira { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .trilho.esteira { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .trilho.esteira { grid-template-columns: 1fr 1fr; } }
 /* Produção: estações da esteira */
 .estacao { scroll-margin-top: 16px; }

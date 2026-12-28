@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { DateChips } from "@/app/ui/date-chips";
 import { Happen } from "@/app/ui/happen";
 import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
@@ -455,40 +455,50 @@ function AdjustForm({ action, job, printers, units, filaments, reasons, today, o
   );
 }
 
-/** Perda no acabamento: figura que saiu boa da impressora e estragou ao tirar suporte, limpar ou lixar. */
+/** Perda depois da impressora: figura no acabamento (tirar suporte, limpar, lixar) ou sachê/ficha/pacote na embalagem. */
 type Where = { itemId: string; unitId: string; onHand: string };
-export function FinishingLossDialog(p: { action: Act; figures: Item[]; units: { id: string; name: string }[]; stockByUnit: Where[]; reasons: readonly string[] }) {
+type LossProps = {
+  action: Act; stage: "acabamento" | "embalagem"; options: Item[]; units: { id: string; name: string }[]; stockByUnit: Where[];
+  reasons: readonly string[]; initialItemId?: string;
+};
+export function LossDialog({ trigger, triggerClass, ...p }: LossProps & { trigger: React.ReactNode; triggerClass?: string }) {
   return (
-    <Modal trigger="Perda no acabamento" triggerClass="btn btn-ghost btn-sm" title="Perda no acabamento" size="md">
-      {(close) => <FinishingLossForm {...p} onDone={close} />}
+    <Modal trigger={trigger} triggerClass={triggerClass ?? "btn btn-ghost btn-sm"} title={p.stage === "acabamento" ? "Perda no acabamento" : "Perda na embalagem"} size="md">
+      {(close) => <LossForm {...p} onDone={close} />}
     </Modal>
   );
 }
 
-function FinishingLossForm({ action, figures, units, stockByUnit, reasons, onDone }: { action: Act; figures: Item[]; units: { id: string; name: string }[]; stockByUnit: Where[]; reasons: readonly string[]; onDone: () => void }) {
-  const inStock = figures.filter((f) => Number(f.onHand) > 0);
+function LossForm({ action, stage, options, units, stockByUnit, reasons, initialItemId, onDone }: LossProps & { onDone: () => void }) {
+  const inStock = options.filter((f) => Number(f.onHand) > 0);
   const placesOf = (id: string) => stockByUnit.filter((w) => w.itemId === id && units.some((u) => u.id === w.unitId));
-  const [itemId, setItemId] = useState(inStock[0]?.id ?? "");
+  const first = inStock.find((f) => f.id === initialItemId)?.id ?? inStock[0]?.id ?? "";
+  const [itemId, setItemId] = useState(first);
   const [qty, setQty] = useState("1");
   const [reason, setReason] = useState("");
-  const [unitId, setUnitId] = useState(() => placesOf(inStock[0]?.id ?? "")[0]?.unitId ?? units[0]?.id ?? "");
+  const [unitId, setUnitId] = useState(() => placesOf(first)[0]?.unitId ?? units[0]?.id ?? "");
   const places = placesOf(itemId);
   const here = places.find((w) => w.unitId === unitId);
-  const fig = inStock.find((f) => f.id === itemId);
+  const it = inStock.find((f) => f.id === itemId);
   const q = Number(qty) || 0;
   const have = here ? Number(here.onHand) : 0;
   const left = have - q;
   const pick = (id: string) => { setItemId(id); setUnitId(placesOf(id)[0]?.unitId ?? units[0]?.id ?? ""); };
-  if (!inStock.length) return <p className="muted">Nenhuma figura pronta em estoque.</p>;
+  const fig = stage === "acabamento";
+  const uid = useId();
+  if (!inStock.length) return <p className="muted">{fig ? "Nenhuma figura pronta em estoque." : "Nada de embalagem em estoque."}</p>;
   return (
     <ActionForm action={action} onOk={onDone}>
-      <p className="muted small" style={{ marginTop: 0 }}>Para a peça que saiu boa da impressora e estragou depois: ao tirar o suporte, limpar, queimar ou lixar.</p>
+      <input type="hidden" name="stage" value={stage} />
+      <p className="muted small" style={{ marginTop: 0 }}>{fig
+        ? "Para a figura que saiu boa da impressora e estragou depois: ao tirar o suporte, limpar, queimar ou lixar."
+        : "Para o que estragou ao embalar: sachê queimado na seladora, ficha amassada ou um pacote pronto que se perdeu."}</p>
       <div className="grid grid-2">
-        <div className="field"><label htmlFor="fl-item">Figura</label>
-          <select id="fl-item" name="itemId" value={itemId} onChange={(e) => pick(e.target.value)}>
+        <div className="field"><label htmlFor={`ls-item${uid}`}>{fig ? "Figura" : "O que estragou"}</label>
+          <select id={`ls-item${uid}`} name="itemId" value={itemId} onChange={(e) => pick(e.target.value)}>
             {inStock.map((f) => <option key={f.id} value={f.id}>{f.name} ({n(f.onHand)} em estoque)</option>)}</select></div>
-        <div className="field"><label htmlFor="fl-qty">Quantas estragaram</label>
-          <input id="fl-qty" name="qty" className="big-money tone-red" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} required /></div>
+        <div className="field"><label htmlFor={`ls-qty${uid}`}>Quantas estragaram</label>
+          <input id={`ls-qty${uid}`} name="qty" className="big-money tone-red" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} required /></div>
       </div>
       <input type="hidden" name="reason" value={reason} />
       <div className="field"><span className="label-like">O que aconteceu</span>
@@ -496,18 +506,37 @@ function FinishingLossForm({ action, figures, units, stockByUnit, reasons, onDon
           {reasons.map((r) => (
             <label key={r} className={`choice ${reason === r ? "on" : ""}`}><input type="radio" name="reasonPick" checked={reason === r} onChange={() => setReason(r)} /> {r}</label>))}
         </div></div>
-      <div className="grid grid-2">
-        {places.length > 1 ? (
-          <div className="field"><label htmlFor="fl-unit">Unidade</label>
-            <select id="fl-unit" name="unitId" value={unitId} onChange={(e) => setUnitId(e.target.value)}>
+      {places.length > 1 ? (
+        <div className="grid grid-2">
+          <div className="field"><label htmlFor={`ls-unit${uid}`}>Unidade</label>
+            <select id={`ls-unit${uid}`} name="unitId" value={unitId} onChange={(e) => setUnitId(e.target.value)}>
               {places.map((w) => <option key={w.unitId} value={w.unitId}>{units.find((u) => u.id === w.unitId)?.name} ({n(w.onHand)})</option>)}</select></div>
-        ) : <input type="hidden" name="unitId" value={unitId} />}
-        <Field name="notes" label="Observação (opcional)" maxLength={200} />
-      </div>
-      <Happen lines={[<>Sai{q === 1 ? "" : "em"} <b>{q} {fig?.name ?? ""}</b> do estoque{places.length > 1 ? ` de ${units.find((u) => u.id === unitId)?.name ?? ""}` : ""}{fig ? <> (fica{left === 1 ? "" : "m"} {Math.max(0, left)})</> : null}.</>,
-        <>Fica registrado como perda no acabamento, com o custo da peça. Não mexe na bandeja nem no filamento.</>]}
-        warn={[fig && left < 0 ? <>Só há {have} em estoque{places.length > 1 ? " nessa unidade" : ""}.</> : null, !reason ? <>Escolha o que aconteceu.</> : null]} />
+          <Field name="notes" label="Observação (opcional)" maxLength={200} />
+        </div>
+      ) : <><input type="hidden" name="unitId" value={unitId} /><Field name="notes" label="Observação (opcional)" maxLength={200} /></>}
+      <Happen lines={[<>Sai{q === 1 ? "" : "em"} <b>{q} × {it?.name ?? ""}</b> do estoque{places.length > 1 ? ` de ${units.find((u) => u.id === unitId)?.name ?? ""}` : ""}{it ? <> (fica{left === 1 ? "" : "m"} {Math.max(0, left)})</> : null}.</>,
+        <>Fica registrado como perda {fig ? "no acabamento" : "na embalagem"}, com o custo. {fig ? "Não mexe na bandeja nem no filamento." : "Não mexe nas embalagens já lançadas."}</>]}
+        warn={[it && left < 0 ? <>Só há {have} em estoque{places.length > 1 ? " nessa unidade" : ""}.</> : null, !reason ? <>Escolha o que aconteceu.</> : null]} />
       <div><Submit>Dar baixa</Submit></div>
     </ActionForm>
+  );
+}
+
+/** O quadro das figuras prontas: tocar numa figura abre a baixa de perda no acabamento já com ela escolhida. */
+export function FigureGrid({ figures, loss }: {
+  figures: { id: string; name: string; short: string; free: number; hasProfile: boolean }[];
+  loss: Omit<LossProps, "initialItemId" | "stage"> | null;
+}) {
+  return (
+    <ul className="fig-grid">{figures.map((f) => {
+      const body = <><span>{f.short}{!f.hasProfile && <i aria-label="sem ficha técnica">•</i>}</span><b>{f.free}</b></>;
+      const cls = f.free === 0 ? "zero" : f.free < 5 ? "low" : "";
+      return (
+        <li key={f.id} className={cls} title={f.hasProfile ? f.name : `${f.name} · sem ficha técnica`}>
+          {loss && f.free > 0
+            ? <LossDialog {...loss} stage="acabamento" initialItemId={f.id} trigger={body} triggerClass="fig-btn" />
+            : body}
+        </li>);
+    })}</ul>
   );
 }

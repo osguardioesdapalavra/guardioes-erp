@@ -9,7 +9,7 @@ import {
 import { parseMicro } from "@/server/lib/cost";
 import { productionPlan } from "@/server/modules/production/plan";
 import { createProductionOrder, getProductionOrder, listProductionOrders, setProductionOrderStatus } from "@/server/modules/production/op";
-import { adjustPrint, productionOverview, recordFinishingLoss, deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
+import { adjustPrint, productionOverview, recordLoss, deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
 import { listAudit } from "@/server/modules/audit/audit";
 import { runAs } from "@/server/modules/access/context";
 import { productionDashboard } from "@/server/modules/production/dashboard";
@@ -106,14 +106,23 @@ describe("produção · Ester (42 por bandeja, 49 h, 470 g, 38 boas)", () => {
     const ester = id("ORI-11-ESTER");
     await recordPrint(actor, { printerId: a1, itemId: ester, filamentItemId: pla, unitId: unit, printedOn: todayIn("America/Sao_Paulo"),
       hours: "49", grams: "470", planned: 42, good: 38 });
-    await expect(recordFinishingLoss(actor, { itemId: ester, unitId: unit, qty: 2, reason: "" as never })).rejects.toMatchObject({ code: "validation" });
-    await expect(recordFinishingLoss(actor, { itemId: ester, unitId: unit, qty: 40, reason: "Caiu e quebrou" })).rejects.toThrow(/Não há 40/);
-    const m = await recordFinishingLoss(actor, { itemId: ester, unitId: unit, qty: 2, reason: "Quebrou ao tirar o suporte", notes: "braço" });
-    expect(m).toMatchObject({ kind: "saida", qty: "-2.000", refType: "acabamento", reason: "Perda no acabamento: Quebrou ao tirar o suporte (braço)" });
+    const L = (x: Partial<Parameters<typeof recordLoss>[1]>) => recordLoss(actor, { stage: "acabamento", itemId: ester, unitId: unit, qty: 2, reason: "Caiu e quebrou", ...x });
+    await expect(L({ reason: "" })).rejects.toMatchObject({ code: "validation" });
+    await expect(L({ reason: "Queimou na seladora" })).rejects.toMatchObject({ code: "validation" });   // motivo da embalagem não vale no acabamento
+    await expect(L({ itemId: id("SACHE-100X150") })).rejects.toMatchObject({ code: "validation" });       // no acabamento só figura
+    await expect(L({ qty: 40 })).rejects.toThrow(/Não há 40/);
+    const m = await L({ reason: "Quebrou ao tirar o suporte", notes: "braço" });
+    expect(m).toMatchObject({ kind: "saida", qty: "-2.000", refType: "acabamento", reason: "Perda na limpeza/acabamento: Quebrou ao tirar o suporte (braço)" });
     expect(await onHand(actor, ester)).toBe(36);
     expect(await avg(actor, ester)).toBe("3.525789");        // perda não muda o custo médio das que ficaram
     const ov = await productionOverview(actor);
-    expect(ov.month).toMatchObject({ good: 38, finishing_lost: 2, finishing_lost_value: "-7.05".replace("-", "") });
+    expect(ov.month).toMatchObject({ good: 38, finishing_lost: 2, finishing_lost_value: "7.05" });
+    // embalagem: sachê queimado na seladora sai pelo custo dele; figura não vale aqui
+    await expect(L({ stage: "embalagem", reason: "Queimou na seladora" })).rejects.toMatchObject({ code: "validation" });
+    const s = await L({ stage: "embalagem", itemId: id("SACHE-100X150"), qty: 3, reason: "Queimou na seladora" });
+    expect(s).toMatchObject({ refType: "perda_embalagem", reason: "Perda na embalagem: Queimou na seladora" });
+    expect(await onHand(actor, id("SACHE-100X150"))).toBe(97);
+    expect((await productionOverview(actor)).month.packing_lost_value).toBe("5.93");
   });
 
   it("bandeja toda perdida: filamento sai, nada entra, custo fica registrado", async () => {

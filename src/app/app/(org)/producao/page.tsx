@@ -1,13 +1,13 @@
 import Link from "next/link";
-import { cancelPrintAction, finishPrintAction, finishingLossAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
+import { cancelPrintAction, finishPrintAction, lossAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
 import { Esteira, loadEsteira } from "@/app/ui/esteira";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { formatOp, listProductionOrders } from "@/server/modules/production/op";
 import { suggestNextTrays } from "@/server/modules/production/plan";
-import { FAILURE_REASONS, FINISHING_REASONS, getParams, productionFormOptions } from "@/server/modules/production/production";
+import { FAILURE_REASONS, FINISHING_REASONS, PACKING_REASONS, getParams, productionFormOptions } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
-import { CancelJobDialog, FinishDialog, FinishingLossDialog, PackDialog, PrintDialog } from "./forms";
+import { CancelJobDialog, FigureGrid, FinishDialog, LossDialog, PackDialog, PrintDialog } from "./forms";
 import { ProdTabs } from "./tabs";
 
 export const metadata = { title: "Produção · Esteira" };
@@ -47,11 +47,12 @@ export default async function Page() {
   const packsReady = plan.packStock.reduce((a, p) => a + p.free, 0);
   const fmt = new Intl.DateTimeFormat("pt-BR", { timeZone: t.timezone, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const toShip = esteira.q ? esteira.q.toPick.length : null;
+  const lossBase = { action: lossAction, options: opt.figures, units: opt.units, stockByUnit: opt.stockByUnit, reasons: FINISHING_REASONS };
 
   return (
     <>
       <div className="page-head">
-        <div><h1>Produção 3D</h1><p>Siga a esteira da esquerda para a direita: imprima, embale e mande para Envios.</p></div>
+        <div><h1>Produção 3D</h1><p>Siga a esteira da esquerda para a direita: imprima, limpe, embale e mande para Envios.</p></div>
       </div>
       <ProdTabs on="esteira" />
       <Esteira data={esteira} here="producao" />
@@ -134,30 +135,42 @@ export default async function Page() {
         )}
       </section>
 
-      {/* ---------------------------------------------------------------- 2 · Embalar */}
-      <section className="card estacao" id="embalar" style={{ marginTop: 16 }}>
-        <div className="card-head"><h2><span className="n">2</span>Embalar</h2>
-          <span className="muted small">{plan.freeFigures} figura(s) livres · {packsReady} pacote(s) pronto(s)</span></div>
-        {tot.packsToMake > 0 && <div className="alert warn" style={{ marginBottom: 12 }}>Os pedidos pagos precisam de mais <b>{tot.packsToMake} pacote(s)</b>
-          {plan.freeFigures >= tot.packsToMake ? ": há figuras para embalar agora." : `: há ${plan.freeFigures} figura(s), imprima o resto no passo 1.`}</div>}
+      {/* ---------------------------------------------------------------- 2 · Acabamento */}
+      <section className="card estacao" id="acabamento" style={{ marginTop: 16 }}>
+        <div className="card-head"><h2><span className="n">2</span>Acabamento</h2>
+          <span className="muted small">{plan.freeFigures} figura(s) prontas para embalar</span></div>
+        <p className="muted small" style={{ marginTop: 0 }}>Tirar suporte e limpar. Estragou alguma? {exec ? "Toque na figura e dê baixa: o número já sai do quadro." : ""}</p>
         {plan.figureStock.length === 0 ? <p className="muted">Nenhuma figura no catálogo.</p> : (
-          <ul className="fig-grid">{plan.figureStock.map((f) => (
-            <li key={f.id} className={f.free === 0 ? "zero" : f.free < 5 ? "low" : ""} title={f.hasProfile ? f.name : `${f.name} · sem ficha técnica`}>
-              <span>{short(f.name)}{!f.hasProfile && <i aria-label="sem ficha técnica">•</i>}</span><b>{f.free}</b>
-            </li>))}</ul>
+          <FigureGrid figures={plan.figureStock.map((f) => ({ id: f.id, name: f.name, short: short(f.name), free: f.free, hasProfile: f.hasProfile }))}
+            loss={exec ? lossBase : null} />
         )}
         <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap" }}>
+          {exec && <LossDialog {...lossBase} stage="acabamento" trigger="Perda no acabamento" />}
+          {plan.figureStock.some((f) => !f.hasProfile) && <span className="muted small">• = sem ficha técnica</span>}
+        </div>
+      </section>
+
+      {/* ---------------------------------------------------------------- 3 · Embalar */}
+      <section className="card estacao" id="embalar" style={{ marginTop: 16 }}>
+        <div className="card-head"><h2><span className="n">3</span>Embalar</h2>
+          <span className="muted small">{packsReady} pacote(s) pronto(s)</span></div>
+        {tot.packsToMake > 0 && <div className="alert warn" style={{ marginBottom: 12 }}>Os pedidos pagos precisam de mais <b>{tot.packsToMake} pacote(s)</b>
+          {plan.freeFigures >= tot.packsToMake ? ": há figuras para embalar agora." : `: há ${plan.freeFigures} figura(s), imprima o resto no passo 1.`}</div>}
+        <ul className="fig-grid pack-grid">
+          {plan.packStock.map((p) => <li key={p.id} className={p.free === 0 ? "zero" : ""}><span>{p.sku} pronto(s)</span><b>{p.free}</b></li>)}
+          {opt.packMaterials.map((m) => <li key={m.id} className={Number(m.onHand) <= 0 ? "zero" : Number(m.onHand) < 20 ? "low" : ""}><span>{m.name}</span><b>{num(m.onHand, 0)}</b></li>)}
+        </ul>
+        <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap" }}>
           {exec && opt.packs.length > 0 && <PackDialog {...packProps} qty={tot.packsToMake ? Math.min(tot.packsToMake, plan.freeFigures) || undefined : undefined} />}
-          {exec && <FinishingLossDialog action={finishingLossAction} figures={opt.figures} units={opt.units} stockByUnit={opt.stockByUnit} reasons={FINISHING_REASONS} />}
-          <span className="muted small">Figuras saem do estoque e viram pacotes (com sachê e ficha). {plan.packStock.map((p) => `${p.sku}: ${p.free} pronto(s)`).join(" · ")}
-            {plan.figureStock.some((f) => !f.hasProfile) && <> · • = sem ficha técnica</>}</span>
+          {exec && <LossDialog {...lossBase} stage="embalagem" options={[...opt.packs, ...opt.packMaterials]} reasons={PACKING_REASONS} trigger="Perda na embalagem" />}
+          <span className="muted small">Figuras saem do estoque e viram pacotes (com sachê e ficha).</span>
         </div>
       </section>
 
       {/* ---------------------------------------------------------------- → Envios */}
       <section className="card" style={{ marginTop: 16 }}>
         <div className="row" style={{ justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-          <div><h2 style={{ margin: 0 }}>3 a 6 · Envios</h2>
+          <div><h2 style={{ margin: 0 }}>4 a 7 · Envios</h2>
             <p className="muted small" style={{ margin: "4px 0 0" }}>Pacotes prontos seguem para separar, etiquetar e postar{toShip !== null ? `: ${toShip} pedido(s) esperando separação.` : "."}</p></div>
           <Link className="btn btn-primary" href="/app/envios">Ir para Envios →</Link>
         </div>

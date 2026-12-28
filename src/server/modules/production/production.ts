@@ -684,32 +684,45 @@ export async function cancelPack(actor: Actor, id: string, reason: string) {
   });
 }
 
-// ---------------------------------------------------------------- perda no acabamento
+// ---------------------------------------------------------------- perdas depois da impressora (acabamento e embalagem)
 
-/** O que costuma estragar a peça depois da impressora: ao tirar suporte, limpar, lixar. */
+/** O que costuma estragar a figura depois da impressora: ao tirar suporte, limpar, lixar. */
 export const FINISHING_REASONS = ["Quebrou ao tirar o suporte", "Queimou no acabamento", "Lixou ou cortou errado", "Caiu e quebrou", "Outro"] as const;
+/** O que estraga na embalagem: sachê na seladora, ficha, pacote pronto. */
+export const PACKING_REASONS = ["Queimou na seladora", "Rasgou ou furou", "Amassou ou sujou", "Selou errado", "Outro"] as const;
+export type LossStage = "acabamento" | "embalagem";
 
-export const finishingLossSchema = z.object({
-  itemId: z.uuid("Escolha a figura."),
+export const lossSchema = z.object({
+  stage: z.enum(["acabamento", "embalagem"]),
+  itemId: z.uuid("Escolha o que estragou."),
   unitId: z.uuid("Escolha a unidade."),
-  qty: z.coerce.number({ error: "Quantas peças se perderam." }).int("Quantidade inteira.").min(1, "Quantas peças se perderam.").max(10000, "Quantidade alta demais."),
-  reason: z.enum(FINISHING_REASONS, { error: "Escolha o que aconteceu." }),
+  qty: z.coerce.number({ error: "Quantas se perderam." }).int("Quantidade inteira.").min(1, "Quantas se perderam.").max(10000, "Quantidade alta demais."),
+  reason: z.string({ error: "Escolha o que aconteceu." }).trim().min(1, "Escolha o que aconteceu."),
   notes: z.string().trim().max(200, "Observação: no máximo 200 letras.").optional().transform((v) => v || null),
-});
+}).refine((d) => (d.stage === "acabamento" ? FINISHING_REASONS : PACKING_REASONS).includes(d.reason as never), { message: "Escolha o que aconteceu.", path: ["reason"] });
 
-/** Baixa de figuras prontas que estragaram no acabamento: sai do estoque pelo custo médio e fica marcada como perda. */
-export async function recordFinishingLoss(actor: Actor, input: z.input<typeof finishingLossSchema>) {
-  const d = parseOrThrow(finishingLossSchema, input);
+/**
+ * Baixa do que estragou depois da impressora: figura no acabamento; sachê, ficha ou pacote pronto na embalagem.
+ * Sai do estoque pelo custo médio, com motivo, e fica marcado como perda da etapa (não mexe na bandeja nem na embalagem lançada).
+ */
+export async function recordLoss(actor: Actor, input: z.input<typeof lossSchema>) {
+  const d = parseOrThrow(lossSchema, input);
   return runAs(actor, "production.execute", async (tx, ctx) => {
     const [it] = await tx.select().from(items).where(eq(items.id, d.itemId)).for("update");
-    if (!it || !it.stockTracked || it.archivedAt || it.kind !== "produto") throw new DomainError("validation", "Escolha uma figura do catálogo.", { itemId: "Item inválido." });
-    const reason = `Perda no acabamento: ${d.reason}${d.notes ? ` (${d.notes})` : ""}`.slice(0, 300);
+    if (!it || !it.stockTracked || it.archivedAt) throw new DomainError("validation", "Escolha um item com estoque.", { itemId: "Item inválido." });
+    const [rel] = await tx.execute(sql`select
+        exists(select 1 from erp.item_components c where c.parent_id = ${it.id}) as is_pack,
+        exists(select 1 from erp.item_components c where c.component_id = ${it.id}) as in_pack`) as unknown as [{ is_pack: boolean; in_pack: boolean }];
+    const ok = d.stage === "acabamento" ? it.kind === "produto" && !rel.is_pack : rel.is_pack || (rel.in_pack && it.kind !== "produto");
+    if (!ok) throw new DomainError("validation", d.stage === "acabamento" ? "No acabamento, escolha uma figura." : "Na embalagem, escolha o pacote ou um material dele (sachê, ficha).", { itemId: "Item inválido." });
+    const stageName = d.stage === "acabamento" ? "acabamento" : "embalagem";
+    const reason = `Perda na ${stageName === "acabamento" ? "limpeza/acabamento" : "embalagem"}: ${d.reason}${d.notes ? ` (${d.notes})` : ""}`.slice(0, 300);
     let bal;
     try { bal = await applyBalance(tx, ctx.orgId, it.id, d.unitId, { onHand: `-${d.qty}` }, it.unit); }
     catch (e) { if (e instanceof DomainError) throw new DomainError("invalid_state", `Não há ${d.qty} ${it.name} nessa unidade: ${e.message}`); throw e; }
-    const mv = await insertMovement(tx, ctx, { itemId: it.id, unitId: d.unitId, kind: "saida", qty: `-${d.qty}`, balanceAfter: bal.on_hand, reason, refType: "acabamento" });
-    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "finishing_loss.recorded", entityType: "stock_movement", entityId: String(mv.id),
-      data: { item: it.sku, qty: d.qty, reason: d.reason, notes: d.notes, value: mv.totalValue }, ip: actor.ip });
+    const mv = await insertMovement(tx, ctx, { itemId: it.id, unitId: d.unitId, kind: "saida", qty: `-${d.qty}`, balanceAfter: bal.on_hand, reason, refType: d.stage === "acabamento" ? "acabamento" : "perda_embalagem" });
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: d.stage === "acabamento" ? "finishing_loss.recorded" : "packing_loss.recorded",
+      entityType: "stock_movement", entityId: String(mv.id), data: { item: it.sku, qty: d.qty, reason: d.reason, notes: d.notes, value: mv.totalValue }, ip: actor.ip });
     return { ...mv, name: it.name };
   });
 }
@@ -736,8 +749,9 @@ export async function productionOverview(actor: Actor) {
              count(*) filter (where status = 'lancado' and purpose = 'teste' and printed_on >= ${monthStart}::date)::int as tests,
              (select coalesce(sum(qty), 0)::int from erp.pack_jobs where status = 'lancado' and packed_on >= ${monthStart}::date) as packed,
              (select coalesce(-sum(sm.qty), 0)::int from erp.stock_movements sm where sm.ref_type = 'acabamento' and sm.at >= ${monthStart}::date) as finishing_lost,
-             (select coalesce(-sum(sm.total_value), 0)::text from erp.stock_movements sm where sm.ref_type = 'acabamento' and sm.at >= ${monthStart}::date) as finishing_lost_value
-      from erp.print_jobs`) as unknown as [{ planned: number; good: number; hours: string; grams: string; cost: string; test_cost: string; tests: number; packed: number; finishing_lost: number; finishing_lost_value: string }];
+             (select coalesce(-sum(sm.total_value), 0)::text from erp.stock_movements sm where sm.ref_type = 'acabamento' and sm.at >= ${monthStart}::date) as finishing_lost_value,
+             (select coalesce(-sum(sm.total_value), 0)::text from erp.stock_movements sm where sm.ref_type = 'perda_embalagem' and sm.at >= ${monthStart}::date) as packing_lost_value
+      from erp.print_jobs`) as unknown as [{ planned: number; good: number; hours: string; grams: string; cost: string; test_cost: string; tests: number; packed: number; finishing_lost: number; finishing_lost_value: string; packing_lost_value: string }];
     const ids = prints.map((p) => p.j.id);
     const parts = ids.length ? await tx.select({ jobId: printJobFilaments.jobId, itemId: printJobFilaments.filamentItemId, grams: printJobFilaments.grams, name: items.name })
       .from(printJobFilaments).innerJoin(items, eq(items.id, printJobFilaments.filamentItemId)).where(inArray(printJobFilaments.jobId, ids)) : [];
@@ -758,12 +772,14 @@ export async function productionFormOptions(actor: Actor) {
     const profiles = base.map((p) => ({ ...p, colors: fils.filter((f) => f.profileId === p.id).map((f) => ({ filamentItemId: f.filamentItemId, grams: f.grams, color: f.color, altFilamentItemId: f.altFilamentItemId })) }));
     const prs = await tx.select({ id: printers.id, name: printers.name, unitId: printers.unitId }).from(printers).where(isNull(printers.archivedAt)).orderBy(asc(printers.name));
     const us = await tx.select({ id: units.id, name: units.name }).from(units).where(and(isNull(units.archivedAt), sql`${units.kind} <> 'consignacao'`)).orderBy(asc(units.name));
-    // onde está cada figura (para a baixa no acabamento sair da unidade certa)
+    const packParts = new Set((await tx.select({ id: itemComponents.componentId }).from(itemComponents)).map((r) => r.id));
+    // onde está cada item (para a baixa de perda sair da unidade certa)
     const where = await tx.execute(sql`select b.item_id as "itemId", b.unit_id as "unitId", b.on_hand::text as "onHand"
-      from erp.stock_balances b join erp.items i on i.id = b.item_id where i.kind = 'produto' and b.on_hand > 0 order by b.on_hand desc`) as unknown as { itemId: string; unitId: string; onHand: string }[];
+      from erp.stock_balances b where b.on_hand > 0 order by b.on_hand desc`) as unknown as { itemId: string; unitId: string; onHand: string }[];
     return {
       stockByUnit: [...where],
       printable: all.filter((i) => i.kind === "produto" && i.comps === 0), filaments: all.filter((i) => i.unit === "g"),
+      packMaterials: all.filter((i) => i.kind !== "produto" && i.unit !== "g" && packParts.has(i.id)),
       packs: all.filter((i) => i.comps > 0), figures: all.filter((i) => i.kind === "produto" && i.comps === 0),
       profiles, printers: prs, units: us,
     };
