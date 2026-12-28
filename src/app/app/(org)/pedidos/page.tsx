@@ -179,11 +179,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         ) : (
           <div className="table-wrap scroll-x"><table className="orders-table">
             <thead><tr><th>Nº</th><th>Cliente</th><th>Canal e tipo</th><th>Total</th><th>Status</th><th>Data</th><th>WhatsApp</th></tr></thead>
-            <tbody>{rows.map(({ order: o, lotName, itemsCount }) => (
+            <tbody>{rows.map(({ order: o, lotName, itemsCount, tradeName }) => (
               <tr key={o.id}>
                 <td><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link>{o.externalRef && <div className="muted small">{o.externalRef}</div>}</td>
-                <td>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{o.customerName}</Link> : o.customerName}
-                  {o.customerEmail && <div className="muted small">{o.customerEmail}</div>}</td>
+                <td>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{tradeName || o.customerName}</Link> : o.customerName}
+                  {tradeName && tradeName !== o.customerName ? <div className="muted small">{o.customerName}</div>
+                    : o.customerEmail && <div className="muted small">{o.customerEmail}</div>}</td>
                 <td>{channelLabel(o)}<div className="muted small">{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}</div>
                   {lotName && <div className="muted small">{lotName}</div>}{o.plateNo && <div className="muted small">plaquinha nº {o.plateNo}</div>}</td>
                 <td className="money">{formatBRL(parseMoney(o.total))}<div className="muted small">{itemsCount} {itemsCount === 1 ? "item" : "itens"}</div></td>

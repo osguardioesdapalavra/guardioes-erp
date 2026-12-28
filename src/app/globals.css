@@ -915,3 +915,9 @@ table.weekcash .wc-bars { width: 28%; min-width: 90px; }
 table.weekcash .wc-bars span { display: block; height: 6px; border-radius: 3px; margin: 2px 0; }
 table.weekcash .wc-in { background: var(--mb-in); } table.weekcash .wc-out { background: var(--mb-out); }
 table.weekcash tr.wc-end td { background: var(--surface-2); }
+
+.card.saida { background: var(--surface-2); }
+.card.saida .tile { background: var(--surface); }
+.row-warn td { background: var(--warn-bg); }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 260px; }
+.consig-table td { vertical-align: top; }

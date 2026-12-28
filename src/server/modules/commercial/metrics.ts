@@ -65,6 +65,44 @@ export async function loadSales(tx: Tx, tz: string, from: string, to: string): P
   }));
 }
 
+/**
+ * Pacotes que saíram no período sem ser venda: brindes (cortesias e bonificações dentro de pedidos)
+ * e consignado entregue ainda a acertar. Não entram em faturamento nem nas metas; servem para ver
+ * quantos pacotinhos foram embora de verdade.
+ */
+export async function loadOutflow(tx: Tx, tz: string, from: string, to: string, sales: SaleRow[]) {
+  const day = saleDay(tz);
+  const lines = (await tx.execute(sql`
+    select 'cortesia' as kind, o.id as order_id, oi.item_id, sum(oi.qty)::int as qty, 0::text as value
+      from erp.orders o join erp.order_items oi on oi.order_id = o.id
+     where o.status not in ('cancelado', 'aberto') and o.modality = 'cortesia' and (o.created_at at time zone ${tz})::date between ${from}::date and ${to}::date
+     group by 1, 2, 3
+    union all
+    select 'bonus', o.id, oi.item_id, sum(oi.qty)::int, 0::text
+      from erp.orders o join erp.order_items oi on oi.order_id = o.id and oi.bonus
+     where o.status <> 'cancelado' and o.modality in ('venda','faturada') and ${day} between ${from}::date and ${to}::date
+     group by 1, 2, 3
+    union all
+    -- consignado: o que entrou nos locais "Em consignação" no mês (remessa e reposição; recolher não conta)
+    select 'consignado', m.ref_id::uuid, m.item_id, sum(m.qty)::int, 0::text
+      from erp.stock_movements m join erp.units u on u.id = m.unit_id and u.kind = 'consignacao'
+     where m.kind = 'transferencia' and m.qty > 0 and m.ref_type = 'pedido' and (m.at at time zone ${tz})::date between ${from}::date and ${to}::date
+     group by 1, 2, 3`)) as unknown as { kind: string; order_id: string; item_id: string; qty: number; value: string }[];
+  const packs = await packsOf(tx, lines.map((l) => l.item_id));
+  const sum = (k: string[]) => {
+    const ls = lines.filter((l) => k.includes(l.kind));
+    const orders = new Set(ls.map((l) => l.order_id));
+    const value = [...new Map(ls.map((l) => [l.order_id, parseMoney(l.value)])).values()].reduce((a, v) => a + v, 0n);
+    return { pacotes: ls.reduce((a, l) => a + (packs.get(l.item_id) ?? 0) * l.qty, 0), pedidos: orders.size, valor: value };
+  };
+  const brindes = sum(["cortesia", "bonus"]), consignado = sum(["consignado"]);
+  // venda que veio de acerto de consignado: os pacotes já tinham saído na remessa
+  const fromSettlement = (await tx.execute(sql`select o.id from erp.orders o where o.parent_order_id is not null and ${day} between ${from}::date and ${to}::date`)) as unknown as { id: string }[];
+  const settled = new Set(fromSettlement.map((r) => r.id));
+  const vendidos = sales.filter((r) => !settled.has(r.id)).reduce((a, r) => a + r.packs, 0);
+  return { vendidos, vendidosTotal: sales.reduce((a, r) => a + r.packs, 0), brindes, consignado, total: vendidos + brindes.pacotes + consignado.pacotes };
+}
+
 /** Canal como o Comercial enxerga: site com cupom de Embaixador vira "site_embaixador". */
 export const channelKey = (r: Pick<SaleRow, "channel" | "embaixador">) => (r.channel === "site" && r.embaixador ? "site_embaixador" : r.channel);
 

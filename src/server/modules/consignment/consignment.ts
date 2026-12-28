@@ -15,7 +15,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
 import {
-  companies, consignmentSettlementLines, consignmentSettlements, customers, items, orderItems, orders, stockBalances, units,
+  companies, consignmentSettlementLines, consignmentSettlements, customerContacts, customers, items, orderItems, orders, stockBalances, units,
 } from "@/server/db/schema";
 import { addDays, todayIn } from "@/server/lib/dates";
 import { DomainError } from "@/server/lib/errors";
@@ -366,4 +366,94 @@ export async function openConsignments(actor: Actor) {
     });
     return { list, packs: list.reduce((a, r) => a + r.packs, 0), value: list.reduce((a, r) => a + r.value, 0n) };
   });
+}
+
+// ---------------------------------------------------------------- painel dos consignados e contatos
+
+export const CONTACT_KINDS = { ligacao: "Ligação", whatsapp: "WhatsApp", visita: "Visita", outro: "Outro" } as const;
+export type ContactKind = keyof typeof CONTACT_KINDS;
+
+export const contactSchema = z.object({
+  customerId: z.uuid("Escolha o cliente."),
+  kind: z.enum(Object.keys(CONTACT_KINDS) as [ContactKind, ...ContactKind[]], { error: "Escolha como foi o contato." }),
+  contactedOn: z.iso.date("Data inválida."),
+  note: z.string().trim().max(1000, "Anotação: no máximo 1000 letras.").optional().transform((v) => v || null),
+  nextOn: z.union([z.iso.date("Próximo contato: data inválida."), z.literal("")]).optional().transform((v) => v || null),
+}).refine((d) => !d.nextOn || d.nextOn >= d.contactedOn, { path: ["nextOn"], message: "O próximo contato vem depois deste." });
+
+/** Anota uma ligação, WhatsApp ou visita (e quando falar de novo). */
+export async function recordContact(actor: Actor, input: z.input<typeof contactSchema>) {
+  const d = parseOrThrow(contactSchema, input);
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    if (d.contactedOn > todayIn(ctx.timezone)) throw new DomainError("validation", "O contato não pode ser no futuro.", { contactedOn: "Data no futuro." });
+    const [c] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(eq(customers.id, d.customerId));
+    if (!c) throw new DomainError("not_found", "Cliente não encontrado.");
+    const [row] = await tx.insert(customerContacts).values({ orgId: ctx.orgId, customerId: c.id, kind: d.kind, contactedOn: d.contactedOn, note: d.note,
+      nextOn: d.nextOn, actorUserId: ctx.userId }).returning();
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "customer.contact", entityType: "customer", entityId: c.id,
+      data: { kind: d.kind, on: d.contactedOn, next: d.nextOn }, ip: actor.ip });
+    return { ...row, customerName: c.name };
+  });
+}
+
+/**
+ * Todos os consignados abertos num lugar: onde estão, quantos pacotes, quanto vale o que está na loja,
+ * quanto dos acertos falta receber, quando foi o último acerto e o último contato, e quando é o próximo.
+ */
+export async function consignmentBoard(actor: Actor) {
+  return runAs(actor, "sales.read", async (tx, ctx) => {
+    const tz = ctx.timezone, today = todayIn(tz);
+    const rows = await tx.execute(sql`
+      select o.id, o.number, o.customer_id, c.name as legal_name, coalesce(c.trade_name, c.name, o.customer_name) as name,
+             c.city, c.uf, coalesce(c.whatsapp, c.phone) as phone, c.contact_name,
+             coalesce(o.price_detail->>'precoPacotinho', c.consign_price::text, '0') as price,
+             coalesce(o.price_detail->>'acerto', c.settle_rule) as rule,
+             (coalesce(o.shipped_at, o.created_at) at time zone ${tz})::date::text as shipped,
+             (select max(s.settled_on) from erp.consignment_settlements s where s.consignment_order_id = o.id)::text as last_settled,
+             coalesce((select sum(b.on_hand) from erp.stock_balances b where b.unit_id = o.unit_id and b.on_hand > 0), 0)::int as packs,
+             coalesce((select sum(s.total) from erp.orders s where s.parent_order_id = o.id and s.status <> 'cancelado' and s.paid_at is null), 0)::text as open,
+             coalesce((select sum(s.total) from erp.orders s where s.parent_order_id = o.id and s.status <> 'cancelado' and s.paid_at is null and s.payment_due_on < ${today}::date), 0)::text as late,
+             coalesce((select sum(l.sold_qty) from erp.consignment_settlement_lines l join erp.consignment_settlements s on s.id = l.settlement_id where s.consignment_order_id = o.id), 0)::int as sold,
+             k.kind as contact_kind, k.contacted_on::text as contacted_on, k.note as contact_note, k.next_on::text as next_contact
+        from erp.orders o left join erp.customers c on c.id = o.customer_id
+        left join lateral (select x.kind, x.contacted_on, x.note, x.next_on from erp.customer_contacts x where x.customer_id = o.customer_id
+                            order by x.contacted_on desc, x.id desc limit 1) k on true
+       where o.modality = 'consignacao' and o.status in ('aberto', 'pago', 'em_producao', 'pronto', 'enviado')
+       order by o.created_at`) as unknown as {
+        id: string; number: number; customer_id: string; legal_name: string | null; name: string; city: string | null; uf: string | null; phone: string | null;
+        contact_name: string | null; price: string; rule: keyof typeof SETTLE_RULES; shipped: string; last_settled: string | null; packs: number;
+        open: string; late: string; sold: number; contact_kind: ContactKind | null; contacted_on: string | null; contact_note: string | null; next_contact: string | null }[];
+    const daysSince = (d: string | null) => (d ? Math.round((Date.parse(today) - Date.parse(d)) / 86400000) : null);
+    const list = rows.map((r) => {
+      const every = SETTLE_DAYS[r.rule];
+      const base = r.last_settled ?? r.shipped;
+      const nextSettle = every && base ? addDays(base, every) : null;
+      const value = parseMoney(r.price) * BigInt(r.packs);
+      const lateSettle = !!nextSettle && nextSettle < today;
+      const contactDue = r.next_contact ? r.next_contact <= today : (daysSince(r.contacted_on ?? r.shipped) ?? 0) >= 30;
+      return {
+        id: r.id, number: r.number, customerId: r.customer_id, name: r.name, legalName: r.legal_name !== r.name ? r.legal_name : null,
+        city: r.city, uf: r.uf, phone: r.phone, contactName: r.contact_name, rule: r.rule,
+        packs: r.packs, price: parseMoney(r.price), value, sold: r.sold, open: parseMoney(r.open), late: parseMoney(r.late),
+        shipped: r.shipped, daysOut: daysSince(r.shipped), lastSettled: r.last_settled, nextSettle, lateSettle,
+        contact: r.contacted_on ? { kind: r.contact_kind!, on: r.contacted_on, note: r.contact_note, days: daysSince(r.contacted_on)! } : null,
+        nextContact: r.next_contact, contactDue,
+      };
+    });
+    // quem precisa de atenção primeiro: acerto atrasado, a receber atrasado, contato vencido; depois quem está há mais tempo sem contato
+    const score = (x: (typeof list)[number]) => (x.lateSettle ? 4 : 0) + (x.late > 0n ? 2 : 0) + (x.contactDue ? 1 : 0);
+    list.sort((a, b) => score(b) - score(a) || (b.contact?.days ?? b.daysOut ?? 0) - (a.contact?.days ?? a.daysOut ?? 0));
+    return {
+      list, today,
+      points: list.length, packs: list.reduce((a, r) => a + r.packs, 0), value: list.reduce((a, r) => a + r.value, 0n),
+      open: list.reduce((a, r) => a + r.open, 0n), late: list.reduce((a, r) => a + r.late, 0n),
+      attention: list.filter((r) => score(r) > 0).length,
+    };
+  });
+}
+
+/** Últimos contatos de um cliente (para a ficha e o painel). */
+export async function customerContactList(actor: Actor, customerId: string) {
+  return runAs(actor, "sales.read", (tx) => tx.select().from(customerContacts).where(eq(customerContacts.customerId, customerId))
+    .orderBy(desc(customerContacts.contactedOn), desc(customerContacts.id)).limit(30));
 }

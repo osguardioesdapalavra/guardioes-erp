@@ -128,6 +128,24 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(page.locator(".toast-tx").last()).toContainText("20 vendido(s), R$ 518,00 a receber");
   if (SHOTS) { await page.reload(); await page.screenshot({ path: `${SHOTS}/35-consignado-no-pedido.png`, fullPage: true }); }
 
+  // Consignados: a loja aparece com o que ficou lá e o acerto a receber; anotar uma visita
+  const consigUrl = page.url();
+  await page.goto("/app/consignados");
+  const linha = page.locator("tr", { hasText: "Livraria Shalom" });
+  await expect(linha).toContainText("pacotes");
+  await expect(linha).toContainText("R$ 518,00");
+  await linha.getByRole("button", { name: "Anotar contato" }).click();
+  const ct = page.locator("dialog[open]");
+  await ct.locator("label.choice", { hasText: "Visita" }).click();
+  await ct.getByLabel("O que ficou combinado").fill("Vendeu bem, pediu reposição de 20.");
+  await ct.getByRole("button", { name: "15 dias" }).click();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/35b-consignados-contato.png` });
+  await ct.getByRole("button", { name: "Anotar" }).click();
+  await expect(page.locator(".toast-tx").last()).toContainText("Visita anotada");
+  await expect(linha).toContainText("Visita hoje");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/35c-consignados.png`, fullPage: true });
+  await page.goto(consigUrl);
+
   // documentos: termo de consignação → link do cliente → aceite
   const orderUrl = page.url();
   const docs = page.locator("section.card", { has: page.getByRole("heading", { name: "Documentos para o cliente" }) });

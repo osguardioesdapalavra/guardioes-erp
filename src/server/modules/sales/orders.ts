@@ -795,6 +795,7 @@ function orderWhere(f: OrderFilter, tz: string) {
   if (q) {
     const n = Number(q.replace(/^p0*/i, ""));
     where.push(or(ilike(orders.customerName, `%${q}%`), ilike(orders.customerEmail, `%${q}%`), ilike(orders.externalRef, `%${q}%`),
+      sql`exists (select 1 from erp.customers c where c.id = ${orders.customerId} and c.trade_name ilike ${`%${q}%`})`,
       Number.isInteger(n) && n > 0 ? eq(orders.number, n) : undefined));
   }
   return where;
@@ -807,6 +808,7 @@ export async function listOrders(actor: Actor, f: OrderFilter = {}) {
     return tx.select({
       order: orders,
       lotName: presaleLots.name,
+      tradeName: sql<string | null>`(select c.trade_name from erp.customers c where c.id = orders.customer_id)`,
       itemsCount: sql<number>`(select coalesce(sum(qty), 0)::int from erp.order_items oi where oi.order_id = orders.id)`,
     }).from(orders).leftJoin(presaleLots, eq(presaleLots.id, orders.lotId))
       .where(where.length ? and(...where) : undefined).orderBy(desc(orders.number)).limit(500);

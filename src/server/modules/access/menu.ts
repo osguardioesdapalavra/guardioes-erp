@@ -17,6 +17,7 @@ export const MENU: MenuGroup[] = [
   ] },
   { label: "Operação", items: [
     { key: "pedidos", label: "Pedidos", href: "/app/pedidos", match: ["/app/pedidos"], anyOf: ["sales.read"], icon: "pedidos" },
+    { key: "consignados", label: "Consignados", href: "/app/consignados", match: ["/app/consignados"], anyOf: ["sales.read"] },
     { key: "recuperar", label: "Recuperar vendas", href: "/app/recuperar", match: ["/app/recuperar"], anyOf: ["sales.read"] },
     { key: "envios", label: "Envios", href: "/app/envios", match: ["/app/envios"], anyOf: ["sales.read", "shipping.manage"] },
     { key: "producao", label: "Produção", href: "/app/producao", match: ["/app/producao"], anyOf: ["production.read"], icon: "producao" },
@@ -49,6 +50,7 @@ export const CADASTROS: { key: string; title: string; text: string; href: string
 /** Ações rápidas: aparecem na busca ("novo pedido") e podem virar atalho no Painel. */
 export const ACTIONS: { key: string; label: string; href: string; anyOf: Permission[]; words: string }[] = [
   { key: "novo_pedido", label: "Novo pedido", href: "/app/pedidos/novo", anyOf: ["sales.manage"], words: "venda vender pedido criar" },
+  { key: "consignados", label: "Consignados: onde estão e quanto vale", href: "/app/consignados", anyOf: ["sales.read"], words: "consignado consignacao pontos lojas visita ligar acerto" },
   { key: "novo_consignado", label: "Novo consignado", href: "/app/pedidos/novo?modalidade=consignacao", anyOf: ["sales.manage"], words: "consignacao consignar remessa ponto" },
   { key: "cortesia", label: "Registrar cortesia", href: "/app/pedidos/novo?modalidade=cortesia", anyOf: ["sales.manage"], words: "brinde doacao gratis" },
   { key: "envios", label: "Separar e enviar pedidos", href: "/app/envios", anyOf: ["sales.read", "shipping.manage"], words: "etiqueta correios postar envio separar" },

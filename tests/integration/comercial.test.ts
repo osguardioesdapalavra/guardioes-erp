@@ -5,7 +5,7 @@ import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import {
   closeSellerCommissions, commercialMonth, commissionsOfMonth, dashboardGoal, endGoal, listGoals, listSellers, saveGoal, saveSeller,
 } from "@/server/modules/commercial/commercial";
-import { createConsignment, openConsignments, settleConsignment } from "@/server/modules/consignment/consignment";
+import { consignmentBoard, createConsignment, recordContact, openConsignments, settleConsignment } from "@/server/modules/consignment/consignment";
 import { createCustomer } from "@/server/modules/customers/customers";
 import { financeOverview } from "@/server/modules/finance/finance";
 import { moveStock } from "@/server/modules/inventory/inventory";
@@ -57,9 +57,19 @@ describe("comercial", () => {
     expect(await openConsignments(actor)).toMatchObject({ packs: 10, value: 28000n, list: [{ packs: 10, days: 0 }] });
     await settleConsignment(actor, c.id, { settledOn: today, homeUnitId: unit, lines: [{ itemId: id("PACOTE-ORIGEM"), counted: 6 }] });
     expect(await openConsignments(actor)).toMatchObject({ packs: 6, value: 16800n });          // vendeu 4: saem da rua e vão para a meta
+    // painel dos consignados: 6 na loja, R$ 168; acerto de 4 a receber; sem contato ainda
+    let board = await consignmentBoard(actor);
+    expect(board).toMatchObject({ points: 1, packs: 6, value: 16800n, open: 11200n });
+    expect(board.list[0]).toMatchObject({ customerId: loja.id, packs: 6, sold: 4, lastSettled: today, contact: null });
+    await expect(recordContact(actor, { customerId: loja.id, kind: "visita", contactedOn: addDays(today, 1) })).rejects.toMatchObject({ code: "validation" });
+    await recordContact(actor, { customerId: loja.id, kind: "visita", contactedOn: today, note: "pediu reposição de 20", nextOn: addDays(today, 15) });
+    board = await consignmentBoard(actor);
+    expect(board.list[0]).toMatchObject({ contact: { kind: "visita", on: today, note: "pediu reposição de 20", days: 0 }, nextContact: addDays(today, 15), contactDue: false });
 
     const m = await commercialMonth(actor);
     expect(m.totals).toMatchObject({ pacotes: 3 + 30 + 4, pedidos: 3, clientes: 2, novos: 2 });
+    // saída de pacotes (não é venda): vendidos sem o acerto (já saíram na remessa) + consignado entregue + cortesia
+    expect(m.outflow).toMatchObject({ vendidos: 33, vendidosTotal: 37, brindes: { pacotes: 2 }, consignado: { pacotes: 10, pedidos: 1 }, total: 45 });
     expect(m.totals.faturamento).toBe(11970n + 149700n + 11200n);
     const a = m.bySeller.find((s) => s.key === ana.id)!;
     expect(a).toMatchObject({ pacotes: 34, pedidos: 2, faturamento: 160900n, commission: 8045n });

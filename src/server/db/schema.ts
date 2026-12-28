@@ -755,6 +755,19 @@ export const consignmentPoints = erp.table("consignment_points", {
   archivedAt: ts("archived_at"),
 });
 
+/** 0050: ligação, WhatsApp ou visita ao cliente, com anotação e próximo contato. */
+export const customerContacts = erp.table("customer_contacts", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  orgId: uuid("org_id").notNull(),
+  customerId: uuid("customer_id").notNull(),
+  kind: text("kind").notNull(),
+  contactedOn: date("contacted_on").notNull(),
+  note: text("note"),
+  nextOn: date("next_on"),
+  actorUserId: uuid("actor_user_id"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
 export const consignmentSettlements = erp.table("consignment_settlements", {
   id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id").notNull(),
@@ -783,7 +796,7 @@ export const consignmentSettlementLines = erp.table("consignment_settlement_line
 }, (t) => [primaryKey({ columns: [t.orgId, t.settlementId, t.itemId] })]);
 
 Object.assign(tables, {
-  fin_accounts: finAccounts, fin_entries: finEntries, consignment_points: consignmentPoints,
+  fin_accounts: finAccounts, fin_entries: finEntries, consignment_points: consignmentPoints, customer_contacts: customerContacts,
   consignment_settlements: consignmentSettlements, consignment_settlement_lines: consignmentSettlementLines,
 });
 

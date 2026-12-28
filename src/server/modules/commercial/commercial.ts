@@ -18,7 +18,7 @@ import { audit } from "@/server/modules/audit/audit";
 import { runAs, type Actor, type TenantCtx } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { pace } from "@/server/modules/insights/dashboard";
-import { channelKey, groupBy, inScope, loadSales, measure, METRICS, monthEnd, prevMonth, SCOPES, TIPOS, type Metric, type SaleRow, type Scope } from "./metrics";
+import { channelKey, groupBy, inScope, loadOutflow, loadSales, measure, METRICS, monthEnd, prevMonth, SCOPES, TIPOS, type Metric, type SaleRow, type Scope } from "./metrics";
 
 export const COMMISSION_CATEGORY_SELLERS = "Comissões de vendedores";
 const dup = (e: unknown) => { const x = e as { code?: string; cause?: { code?: string } }; return x?.code === "23505" || x?.cause?.code === "23505"; };
@@ -222,15 +222,17 @@ export async function monthTx(tx: Tx, ctx: TenantCtx, month?: string) {
       goal: goalsP.find((p) => p.goal.scope === "vendedor" && p.goal.scopeRef === s.id) ?? null });
   }
   const byChannel = groupBy(rows, (r) => channelKey(r), from);
+  const outflow = await loadOutflow(tx, ctx.timezone, from, to, rows);
   const byCustomer = groupBy(rows, (r) => r.customerId ?? r.customerName, from).map((g) => ({ ...g, name: custName.get(g.key) ?? g.rows[0].customerName,
     customer: cs.find((c) => c.id === g.key) ?? null }));
-  const bySegment = groupBy(rows, (r) => r.segment ?? "Sem segmento", from);
+  // sem segmento no cadastro: quem compra no site e no marketplace é consumidor final; lojista sem segmento aparece à parte para completar o cadastro
+  const bySegment = groupBy(rows, (r) => r.segment ?? (r.reseller ? "Lojista sem segmento" : "Consumidor final (site e marketplaces)"), from);
   // pontos de venda (revenda e consignado): quem comprou no mês × quem não comprou
   const points = cs.filter((c) => c.defaultModality !== "venda");
   const bought = new Set(rows.map((r) => r.customerId));
   return {
     month: m, today, isCurrent: m === today.slice(0, 7), goals: goalsP, totals: total(rows), prev: total(prevRows), prevMonth: pm,
-    bySeller, byChannel, byCustomer: byCustomer.slice(0, 15), bySegment,
+    bySeller, byChannel, outflow, byCustomer: byCustomer.slice(0, 15), bySegment,
     points: { total: points.length, active: points.filter((p) => bought.has(p.id)).length,
       idle: points.filter((p) => !bought.has(p.id)).map((p) => ({ id: p.id, name: p.tradeName || p.name, city: p.city, uf: p.uf })) },
     rows, itemNames,

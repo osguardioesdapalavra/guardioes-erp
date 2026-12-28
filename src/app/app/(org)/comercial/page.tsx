@@ -86,7 +86,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
             <SplitBar parts={d.byChannel.map((c, i) => ({ label: CHANNEL_FILTER_LABEL[c.key as ChannelFilter] ?? c.key, value: Number(c.faturamento), color: CH_COLORS[i % CH_COLORS.length], display: formatBRL(c.faturamento) }))} />
             <table style={{ marginTop: 12 }}><thead><tr><th>Canal</th><th>Pacotes</th><th>Pedidos</th><th>Faturamento</th></tr></thead>
               <tbody>{d.byChannel.map((c) => <tr key={c.key}><td><Link href={`/app/pedidos?canal=${c.key}`}>{CHANNEL_FILTER_LABEL[c.key as ChannelFilter] ?? c.key}</Link></td>
-                <td>{fmtNum(c.pacotes)}</td><td>{c.pedidos}</td><td className="money">{formatBRL(c.faturamento)}</td></tr>)}</tbody></table>
+                <td>{fmtNum(c.pacotes)}</td><td>{c.pedidos}</td><td className="money">{formatBRL(c.faturamento)}</td></tr>)}
+</tbody></table>
           </>}
         </section>
         <section className="card">
@@ -95,6 +96,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
             : <HBars rows={d.bySegment.map((s) => ({ label: s.key, value: s.pacotes, sub: `${formatBRL(s.faturamento)} · ${s.clientes} cliente(s)` }))} />}
         </section>
       </div>
+
+      <section className="card saida" style={{ marginTop: 16 }}>
+        <div className="card-head"><h2>Saída de pacotes</h2><span className="muted small">não é venda: tudo o que saiu do estoque no mês</span></div>
+        <div className="fin-kpis" style={{ marginTop: 0 }}>
+          <div className="tile"><div className="label">Vendidos</div><div className="value sm">{fmtNum(d.outflow.vendidos)}</div>
+            <div className="hint">{d.outflow.vendidosTotal !== d.outflow.vendidos ? `${fmtNum(d.outflow.vendidosTotal - d.outflow.vendidos)} de acerto já contados no consignado` : "os mesmos de Pacotes vendidos"}</div></div>
+          <div className="tile"><div className="label">Brindes</div><div className="value sm">{fmtNum(d.outflow.brindes.pacotes)}</div>
+            <div className="hint">cortesias e bonificações · R$ 0,00</div></div>
+          <div className="tile"><div className="label">Consignado entregue</div><div className="value sm">{fmtNum(d.outflow.consignado.pacotes)}</div>
+            <div className="hint">ainda a acertar · <Link href="/app/consignados">ver consignados</Link></div></div>
+          <div className="tile accent"><div className="label">Total que saiu</div><div className="value sm">{fmtNum(d.outflow.total)}</div>
+            <div className="hint">pacotinhos que foram embora</div></div>
+        </div>
+      </section>
 
       <div className="grid grid-2" style={{ marginTop: 16 }}>
         <section className="card">
