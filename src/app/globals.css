@@ -105,6 +105,12 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-
 
 /* ------------------------------------------------------------ tabelas */
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+/* barra de rolagem sempre visível (no Mac ela some e a última coluna fica escondida sem aviso) */
+.table-wrap.scroll-x::-webkit-scrollbar { height: 10px; }
+.table-wrap.scroll-x::-webkit-scrollbar-thumb { background: var(--line-strong, #c9c3b5); border-radius: 6px; }
+.table-wrap.scroll-x::-webkit-scrollbar-track { background: var(--surface-2); }
+.orders-table td { padding: 10px; }
+.orders-table td:nth-child(2) { max-width: 260px; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; background: var(--surface); }
 th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); background: var(--surface-2); font-weight: 800; }

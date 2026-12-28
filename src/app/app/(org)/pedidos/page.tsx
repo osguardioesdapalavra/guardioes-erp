@@ -177,17 +177,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
           <div className="empty"><h3>Nenhum pedido {status || filtered ? "com esse filtro" : "ainda"}</h3>
             {manage && !status && !filtered && <p><Link className="btn btn-accent" href="/app/pedidos/novo">Criar o primeiro pedido</Link></p>}</div>
         ) : (
-          <div className="table-wrap"><table>
-            <thead><tr><th>Nº</th><th>Cliente</th><th>Canal</th><th>Tipo</th><th>Itens</th><th>Total</th><th>Status</th><th>Data</th><th>WhatsApp</th></tr></thead>
+          <div className="table-wrap scroll-x"><table className="orders-table">
+            <thead><tr><th>Nº</th><th>Cliente</th><th>Canal e tipo</th><th>Total</th><th>Status</th><th>Data</th><th>WhatsApp</th></tr></thead>
             <tbody>{rows.map(({ order: o, lotName, itemsCount }) => (
               <tr key={o.id}>
                 <td><Link href={`/app/pedidos/${o.id}`}><b>{formatOrderNumber(o.number)}</b></Link>{o.externalRef && <div className="muted small">{o.externalRef}</div>}</td>
                 <td>{o.customerId ? <Link href={`/app/clientes/${o.customerId}`}>{o.customerName}</Link> : o.customerName}
                   {o.customerEmail && <div className="muted small">{o.customerEmail}</div>}</td>
-                <td>{channelLabel(o)}</td>
-                <td>{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}{lotName && <div className="muted small">{lotName}</div>}{o.plateNo && <div className="muted small">plaquinha nº {o.plateNo}</div>}</td>
-                <td>{itemsCount}</td>
-                <td className="money">{formatBRL(parseMoney(o.total))}</td>
+                <td>{channelLabel(o)}<div className="muted small">{o.modality === "venda" ? KIND_LABEL[o.kind] : MODALITY_LABEL[o.modality]}</div>
+                  {lotName && <div className="muted small">{lotName}</div>}{o.plateNo && <div className="muted small">plaquinha nº {o.plateNo}</div>}</td>
+                <td className="money">{formatBRL(parseMoney(o.total))}<div className="muted small">{itemsCount} {itemsCount === 1 ? "item" : "itens"}</div></td>
                 <td><StatusBadge status={o.status} modality={o.modality} invoicedOn={o.invoicedOn} priceDetail={o.priceDetail} /></td>
                 <td>{fmt.format(o.createdAt)}{o.paidAt && <div className="muted small">pago {fmt.format(o.paidAt)}</div>}</td>
                 <td>{(() => {
