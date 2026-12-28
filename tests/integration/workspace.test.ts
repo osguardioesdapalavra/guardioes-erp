@@ -53,7 +53,7 @@ describe("funcionários e acessos", () => {
     expect(labels("operador_producao")).toEqual(["Painel", "Produção", "Estoque", "Cadastros"]);
     expect(labels("financeiro")).toContain("Financeiro");
     expect(labels("financeiro")).not.toContain("Produção");
-    expect(labels("admin")).toEqual(["Painel", "Financeiro", "Comercial", "Pedidos", "Recuperar vendas", "Envios", "Produção", "Estoque", "Compras", "Embaixadores", "Coleção Origem", "Cadastros"]);
+    expect(labels("admin")).toEqual(["Painel", "Financeiro", "Comercial", "Pedidos", "Consignados", "Recuperar vendas", "Envios", "Produção", "Estoque", "Compras", "Embaixadores", "Coleção Origem", "Cadastros"]);
   });
 });
 
