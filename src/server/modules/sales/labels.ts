@@ -33,7 +33,34 @@ export const DEFAULT_BOXES: ShipBox[] = [
 ];
 
 const digits = (v: string | undefined | null) => (v ?? "").replace(/\D/g, "");
-const txt = (max: number) => z.string().trim().max(max);
+const txt = (max: number, label = "Campo") => z.string(`${label}: preencha.`).trim().max(max, `${label}: no máximo ${max} letras.`);
+
+/** Vendas de marketplace: a etiqueta sai pelo próprio canal (Mercado Envios etc.), não pelo Melhor Envio. */
+export const MARKETPLACE_CHANNELS = ["mercado_livre", "amazon", "shopee", "tiktok"] as const;
+const CHANNEL_NAME: Record<string, string> = { mercado_livre: "Mercado Livre", amazon: "Amazon", shopee: "Shopee", tiktok: "TikTok Shop" };
+export const channelName = (c: string) => CHANNEL_NAME[c] ?? c;
+
+const UF_BY_NAME: Record<string, string> = { acre: "AC", alagoas: "AL", "amapá": "AP", amazonas: "AM", bahia: "BA", "ceará": "CE", "distrito federal": "DF",
+  "espírito santo": "ES", "goiás": "GO", "maranhão": "MA", "mato grosso": "MT", "mato grosso do sul": "MS", "minas gerais": "MG", "pará": "PA", "paraíba": "PB",
+  "paraná": "PR", pernambuco: "PE", "piauí": "PI", "rio de janeiro": "RJ", "rio grande do norte": "RN", "rio grande do sul": "RS", "rondônia": "RO", roraima: "RR",
+  "santa catarina": "SC", "são paulo": "SP", sergipe: "SE", tocantins: "TO" };
+
+type Addr = { cep?: string; logradouro?: string; numero?: string; complemento?: string; bairro?: string; cidade?: string; uf?: string };
+/**
+ * Endereço que veio "tudo na rua" (importação do Mercado Livre):
+ * "Rua X 264 / Sala 2 Referencia: … - CEP 89251590 - Centro, Jaraguá do Sul, Santa Catarina" → rua, número, complemento, bairro, cidade, UF.
+ * Se não reconhecer, devolve como veio.
+ */
+export function unpackAddress<T extends Addr>(a: T): T {
+  if (!a?.logradouro || a.numero) return a;
+  const m = a.logradouro.match(/^(.+?)\s+(\d+[A-Za-z]?|S\/?N)\b\s*(?:\/\s*(.*?))?\s*-?\s*CEP\s*(\d{5}-?\d{3})\s*-\s*(.+?),\s*([^,]+),\s*([^,]+)$/i);
+  if (!m) return a;
+  const [, rua, num, comp, cep, bairro, cidade, estado] = m;
+  const complemento = (comp ?? "").replace(/\s*Refer[eê]ncia:.*$/i, "").replace(/[,\s]+$/, "").trim();
+  const uf = estado.trim().length === 2 ? estado.trim().toUpperCase() : UF_BY_NAME[estado.trim().toLowerCase()] ?? a.uf;
+  return { ...a, logradouro: rua.trim(), numero: num.toUpperCase(), complemento: complemento ? complemento.slice(0, 40) : undefined,
+    bairro: bairro.trim(), cidade: cidade.trim(), uf, cep: a.cep || cep.replace("-", "") };
+}
 
 // ------------------------------------------------------------------ configuração (remetente e embalagens)
 
@@ -108,7 +135,7 @@ export async function labelDraft(actor: Actor, orderId: string) {
     const list = await tx.select().from(shipments).where(eq(shipments.orderId, o.id)).orderBy(shipments.createdAt);
     return {
       order: { id: o.id, number: o.number, status: o.status, customerName: o.customerName, customerDoc: o.customerDoc, customerPhone: o.customerPhone,
-        customerEmail: o.customerEmail, address: o.shippingAddress, total: o.total },
+        customerEmail: o.customerEmail, address: unpackAddress(o.shippingAddress), total: o.total, channel: o.channel },
       packs, boxes, suggested: suggestBox(boxes, packs), senderOk: senderSchema.safeParse(sender).success,
       active: list.find((s) => s.status === "gerada") ?? null, history: list,
     };
@@ -118,12 +145,12 @@ export async function labelDraft(actor: Actor, orderId: string) {
 // ------------------------------------------------------------------ cotação
 
 export const recipientSchema = z.object({
-  customerName: txt(80).min(3, "Nome de quem recebe."),
+  customerName: txt(80, "Nome de quem recebe").min(3, "Nome de quem recebe."),
   customerDoc: z.string().transform(digits).refine((v) => isValidCpf(v) || (v.length === 14 && isValidCnpj(v)), "CPF (ou CNPJ) de quem recebe, válido."),
   customerPhone: z.string().transform(digits).refine((v) => v.length === 0 || (v.length >= 10 && v.length <= 11), "Telefone com DDD.").transform((v) => v || null),
   cep: z.string().transform(digits).refine((v) => v.length === 8, "CEP com 8 números."),
-  logradouro: txt(80).min(2, "Rua."), numero: txt(10).min(1, "Número (ou S/N)."), complemento: txt(40).optional().transform((v) => v || undefined),
-  bairro: txt(60).min(2, "Bairro."), cidade: txt(60).min(2, "Cidade."), uf: z.enum(UFS as unknown as [string, ...string[]], "UF."),
+  logradouro: txt(80, "Rua").min(2, "Rua."), numero: txt(10, "Número").min(1, "Número (ou S/N)."), complemento: txt(40, "Complemento").optional().transform((v) => v || undefined),
+  bairro: txt(60, "Bairro").min(2, "Bairro."), cidade: txt(60, "Cidade").min(2, "Cidade."), uf: z.enum(UFS as unknown as [string, ...string[]], "UF."),
 });
 export const packageSchema = z.object({
   width: z.coerce.number().min(1, "Largura.").max(200), length: z.coerce.number().min(1, "Comprimento.").max(200),
@@ -379,15 +406,18 @@ export async function labelBatch(actor: Actor) {
     const active = ids.length ? await tx.select({ orderId: shipments.orderId }).from(shipments).where(and(inArray(shipments.orderId, ids), eq(shipments.status, "gerada"))) : [];
     const has = new Set(active.map((a) => a.orderId));
     const out = [];
+    const marketplace: { id: string; number: number; customerName: string; channel: string }[] = [];
     for (const o of rows.filter((r) => !has.has(r.id))) {
+      if ((MARKETPLACE_CHANNELS as readonly string[]).includes(o.channel)) { marketplace.push({ id: o.id, number: o.number, customerName: o.customerName, channel: channelName(o.channel) }); continue; }
+      const addr = unpackAddress(o.shippingAddress);
       const r = recipientSchema.safeParse({ customerName: o.customerName, customerDoc: o.customerDoc ?? "", customerPhone: o.customerPhone ?? "",
-        ...o.shippingAddress, cep: o.shippingAddress.cep ?? "" });
+        ...addr, cep: addr.cep ?? "" });
       const packs = await packsTx(tx, ctx.orgId, o.id);
       const box = suggestBox(boxes, packs);
-      out.push({ id: o.id, number: o.number, customerName: o.customerName, customerPhone: o.customerPhone, place: [o.shippingAddress.cidade, o.shippingAddress.uf].filter(Boolean).join("/"),
+      out.push({ id: o.id, number: o.number, customerName: o.customerName, customerPhone: o.customerPhone, place: [addr.cidade, addr.uf].filter(Boolean).join("/"),
         packs, box, problem: !r.success ? r.error.issues[0]?.message ?? "Destinatário incompleto." : !box ? "Nenhuma embalagem cadastrada para essa quantidade: use a etiqueta do pedido (manual)." : null });
     }
-    return { rows: out, senderOk: senderSchema.safeParse(sender).success };
+    return { rows: out, marketplace, senderOk: senderSchema.safeParse(sender).success };
   });
 }
 
@@ -402,7 +432,8 @@ export async function quoteBatch(actor: Actor, orderIds: string[], fetcher: type
       if (r.problem || !r.box) { res[r.id] = { quotes: [], error: r.problem ?? "sem embalagem", pkg: null }; return; }
       const pkg = { width: r.box.width, length: r.box.length, height: r.box.height, weightG: r.box.weightG, box: r.box.name };
       try {
-        const o = await runAs(actor, "sales.read", async (tx) => (await tx.select().from(orders).where(eq(orders.id, r.id)))[0]);
+        const o0 = await runAs(actor, "sales.read", async (tx) => (await tx.select().from(orders).where(eq(orders.id, r.id)))[0]);
+        const o = { ...o0, shippingAddress: unpackAddress(o0.shippingAddress) };
         const quotes = await quoteLabel(actor, { orderId: r.id, pkg, recipient: { customerName: o.customerName, customerDoc: o.customerDoc ?? "", customerPhone: o.customerPhone ?? "",
           cep: o.shippingAddress.cep ?? "", logradouro: o.shippingAddress.logradouro ?? "", numero: o.shippingAddress.numero ?? "", complemento: o.shippingAddress.complemento,
           bairro: o.shippingAddress.bairro ?? "", cidade: o.shippingAddress.cidade ?? "", uf: o.shippingAddress.uf ?? "" } }, fetcher);
