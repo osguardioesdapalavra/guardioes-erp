@@ -96,6 +96,7 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await maq.getByRole("button", { name: "Finalizar" }).click();
   const fin = page.locator("dialog[open]");
   await fin.getByRole("radio", { name: /Parte falhou/ }).click();
+  await expect(fin.getByLabel("Peças boas")).toHaveValue("");   // não chuta: quem finaliza diz quantas ficaram boas
   await fin.getByLabel("Peças boas").fill("38");
   await fin.getByLabel("Motivo").selectOption("Defeito de acabamento");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/12c-finalizar.png` });
@@ -126,6 +127,17 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await page.goto("/app/producao/apontamentos");
   await expect(page.getByRole("link", { name: "OP-0001" }).first()).toBeVisible();
 
+  // depois da impressora: uma peça quebrou ao tirar o suporte
+  await page.goto("/app/producao");
+  await page.getByRole("button", { name: "Perda no acabamento" }).click();
+  const pa = page.locator("dialog[open]");
+  await pa.getByLabel("Figura").selectOption(pecaId);
+  await pa.getByLabel("Quantas estragaram").fill("1");
+  await pa.locator("label.choice", { hasText: "Quebrou ao tirar o suporte" }).click();
+  await expect(pa.locator(".happen")).toContainText("ficam 37");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/12c2-perda-acabamento.png` });
+  await pa.getByRole("button", { name: "Dar baixa" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
   // embala 3 pacotes com 3 dessas peças (passo 2 da esteira: o único lugar com Embalar)
   await page.goto("/app/producao");
   await expect(page.getByRole("button", { name: "Embalar pacotes" })).toHaveCount(1);

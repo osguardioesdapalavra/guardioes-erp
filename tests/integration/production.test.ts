@@ -9,7 +9,7 @@ import {
 import { parseMicro } from "@/server/lib/cost";
 import { productionPlan } from "@/server/modules/production/plan";
 import { createProductionOrder, getProductionOrder, listProductionOrders, setProductionOrderStatus } from "@/server/modules/production/op";
-import { adjustPrint, deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
+import { adjustPrint, productionOverview, recordFinishingLoss, deleteProfile, finishPrint, runningPrints, startPrint } from "@/server/modules/production/production";
 import { listAudit } from "@/server/modules/audit/audit";
 import { runAs } from "@/server/modules/access/context";
 import { productionDashboard } from "@/server/modules/production/dashboard";
@@ -99,6 +99,21 @@ describe("produção · Ester (42 por bandeja, 49 h, 470 g, 38 boas)", () => {
     expect(await onHand(actor, pla)).toBe(1000);
     expect(await avg(actor, pla)).toBe("0.117872");
     await expect(cancelPrint(actor, job.id, "de novo")).rejects.toMatchObject({ code: "invalid_state" });
+  });
+
+  it("perda no acabamento: figura pronta sai do estoque pelo custo, com motivo, e aparece no mês", async () => {
+    const { actor, unit, id, pla, a1 } = await setup();
+    const ester = id("ORI-11-ESTER");
+    await recordPrint(actor, { printerId: a1, itemId: ester, filamentItemId: pla, unitId: unit, printedOn: todayIn("America/Sao_Paulo"),
+      hours: "49", grams: "470", planned: 42, good: 38 });
+    await expect(recordFinishingLoss(actor, { itemId: ester, unitId: unit, qty: 2, reason: "" as never })).rejects.toMatchObject({ code: "validation" });
+    await expect(recordFinishingLoss(actor, { itemId: ester, unitId: unit, qty: 40, reason: "Caiu e quebrou" })).rejects.toThrow(/Não há 40/);
+    const m = await recordFinishingLoss(actor, { itemId: ester, unitId: unit, qty: 2, reason: "Quebrou ao tirar o suporte", notes: "braço" });
+    expect(m).toMatchObject({ kind: "saida", qty: "-2.000", refType: "acabamento", reason: "Perda no acabamento: Quebrou ao tirar o suporte (braço)" });
+    expect(await onHand(actor, ester)).toBe(36);
+    expect(await avg(actor, ester)).toBe("3.525789");        // perda não muda o custo médio das que ficaram
+    const ov = await productionOverview(actor);
+    expect(ov.month).toMatchObject({ good: 38, finishing_lost: 2, finishing_lost_value: "-7.05".replace("-", "") });
   });
 
   it("bandeja toda perdida: filamento sai, nada entra, custo fica registrado", async () => {

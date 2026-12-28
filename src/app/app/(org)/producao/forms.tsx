@@ -309,7 +309,7 @@ export function CancelJobDialog({ action, id, what, warn }: { action: Act; id: s
 
 export const OUTCOMES = [
   { v: "ok", label: "Deu certo", hint: "todas as peças boas" },
-  { v: "parcial", label: "Parte falhou", hint: "algumas peças perdidas" },
+  { v: "parcial", label: "Parte falhou", hint: "você diz quantas ficaram boas" },
   { v: "falha", label: "Falhou tudo", hint: "parou no meio" },
 ] as const;
 
@@ -340,7 +340,7 @@ function FinishForm({ action, job, filaments, reasons, today, onDone }: {
   const pick = (o: typeof outcome) => {
     setOutcome(o);
     if (o === "ok") { setGood(String(job.planned)); scale(r2(ph)); }
-    if (o === "parcial") { setGood(String(Math.max(1, job.planned - 1))); scale(r2(ph)); }
+    if (o === "parcial") { setGood(""); scale(r2(ph)); }   // em branco: quem finaliza diz quantas ficaram boas
     if (o === "falha") { setGood("0"); scale(r2(elapsed)); }
   };
   const total = fils.reduce((a, f) => a + (Number(f.grams.replace(",", ".")) || 0), 0);
@@ -355,8 +355,9 @@ function FinishForm({ action, job, filaments, reasons, today, onDone }: {
       </div>
       <div className="grid grid-2">
         <div className="field"><label htmlFor={`fg-${job.id}`}>Peças boas</label>
-          <input id={`fg-${job.id}`} name="good" className="big-money tone-green" inputMode="numeric" value={good} onChange={(e) => setGood(e.target.value)} readOnly={outcome !== "parcial"} />
-          <span className="help">de {job.planned} na bandeja</span></div>
+          <input id={`fg-${job.id}`} name="good" className="big-money tone-green" inputMode="numeric" value={good} onChange={(e) => setGood(e.target.value)} readOnly={outcome !== "parcial"}
+            required placeholder={outcome === "parcial" ? "quantas?" : undefined} autoFocus={outcome === "parcial"} />
+          <span className="help">{outcome === "parcial" ? `quantas das ${job.planned} ficaram boas` : `de ${job.planned} na bandeja`}</span></div>
         <Field name="hours" label={outcome === "falha" ? "Parou com quantas horas" : "Tempo real (horas)"} inputMode="decimal" value={hours}
           onChange={(e) => (outcome === "falha" ? scale(e.target.value) : setHours(e.target.value))} required help={`previsto: ${job.plannedHours.replace(".", ",")} h`} />
       </div>
@@ -450,6 +451,63 @@ function AdjustForm({ action, job, printers, units, filaments, reasons, today, o
       <Field name="notes" label="Observação da bandeja (opcional)" maxLength={300} defaultValue={job.notes ?? ""} />
       <Field name="reason" label="Motivo do ajuste" maxLength={200} required placeholder="ex.: lancei as gramas da A1, era na U1" />
       <div><Submit pendingText="Ajustando…">Salvar ajuste</Submit></div>
+    </ActionForm>
+  );
+}
+
+/** Perda no acabamento: figura que saiu boa da impressora e estragou ao tirar suporte, limpar ou lixar. */
+type Where = { itemId: string; unitId: string; onHand: string };
+export function FinishingLossDialog(p: { action: Act; figures: Item[]; units: { id: string; name: string }[]; stockByUnit: Where[]; reasons: readonly string[] }) {
+  return (
+    <Modal trigger="Perda no acabamento" triggerClass="btn btn-ghost btn-sm" title="Perda no acabamento" size="md">
+      {(close) => <FinishingLossForm {...p} onDone={close} />}
+    </Modal>
+  );
+}
+
+function FinishingLossForm({ action, figures, units, stockByUnit, reasons, onDone }: { action: Act; figures: Item[]; units: { id: string; name: string }[]; stockByUnit: Where[]; reasons: readonly string[]; onDone: () => void }) {
+  const inStock = figures.filter((f) => Number(f.onHand) > 0);
+  const placesOf = (id: string) => stockByUnit.filter((w) => w.itemId === id && units.some((u) => u.id === w.unitId));
+  const [itemId, setItemId] = useState(inStock[0]?.id ?? "");
+  const [qty, setQty] = useState("1");
+  const [reason, setReason] = useState("");
+  const [unitId, setUnitId] = useState(() => placesOf(inStock[0]?.id ?? "")[0]?.unitId ?? units[0]?.id ?? "");
+  const places = placesOf(itemId);
+  const here = places.find((w) => w.unitId === unitId);
+  const fig = inStock.find((f) => f.id === itemId);
+  const q = Number(qty) || 0;
+  const have = here ? Number(here.onHand) : 0;
+  const left = have - q;
+  const pick = (id: string) => { setItemId(id); setUnitId(placesOf(id)[0]?.unitId ?? units[0]?.id ?? ""); };
+  if (!inStock.length) return <p className="muted">Nenhuma figura pronta em estoque.</p>;
+  return (
+    <ActionForm action={action} onOk={onDone}>
+      <p className="muted small" style={{ marginTop: 0 }}>Para a peça que saiu boa da impressora e estragou depois: ao tirar o suporte, limpar, queimar ou lixar.</p>
+      <div className="grid grid-2">
+        <div className="field"><label htmlFor="fl-item">Figura</label>
+          <select id="fl-item" name="itemId" value={itemId} onChange={(e) => pick(e.target.value)}>
+            {inStock.map((f) => <option key={f.id} value={f.id}>{f.name} ({n(f.onHand)} em estoque)</option>)}</select></div>
+        <div className="field"><label htmlFor="fl-qty">Quantas estragaram</label>
+          <input id="fl-qty" name="qty" className="big-money tone-red" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} required /></div>
+      </div>
+      <input type="hidden" name="reason" value={reason} />
+      <div className="field"><span className="label-like">O que aconteceu</span>
+        <div className="choice-row" role="radiogroup" aria-label="O que aconteceu" style={{ flexWrap: "wrap" }}>
+          {reasons.map((r) => (
+            <label key={r} className={`choice ${reason === r ? "on" : ""}`}><input type="radio" name="reasonPick" checked={reason === r} onChange={() => setReason(r)} /> {r}</label>))}
+        </div></div>
+      <div className="grid grid-2">
+        {places.length > 1 ? (
+          <div className="field"><label htmlFor="fl-unit">Unidade</label>
+            <select id="fl-unit" name="unitId" value={unitId} onChange={(e) => setUnitId(e.target.value)}>
+              {places.map((w) => <option key={w.unitId} value={w.unitId}>{units.find((u) => u.id === w.unitId)?.name} ({n(w.onHand)})</option>)}</select></div>
+        ) : <input type="hidden" name="unitId" value={unitId} />}
+        <Field name="notes" label="Observação (opcional)" maxLength={200} />
+      </div>
+      <Happen lines={[<>Sai{q === 1 ? "" : "em"} <b>{q} {fig?.name ?? ""}</b> do estoque{places.length > 1 ? ` de ${units.find((u) => u.id === unitId)?.name ?? ""}` : ""}{fig ? <> (fica{left === 1 ? "" : "m"} {Math.max(0, left)})</> : null}.</>,
+        <>Fica registrado como perda no acabamento, com o custo da peça. Não mexe na bandeja nem no filamento.</>]}
+        warn={[fig && left < 0 ? <>Só há {have} em estoque{places.length > 1 ? " nessa unidade" : ""}.</> : null, !reason ? <>Escolha o que aconteceu.</> : null]} />
+      <div><Submit>Dar baixa</Submit></div>
     </ActionForm>
   );
 }

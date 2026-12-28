@@ -1,13 +1,13 @@
 import Link from "next/link";
-import { cancelPrintAction, finishPrintAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
+import { cancelPrintAction, finishPrintAction, finishingLossAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
 import { Esteira, loadEsteira } from "@/app/ui/esteira";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
 import { formatOp, listProductionOrders } from "@/server/modules/production/op";
 import { suggestNextTrays } from "@/server/modules/production/plan";
-import { FAILURE_REASONS, getParams, productionFormOptions } from "@/server/modules/production/production";
+import { FAILURE_REASONS, FINISHING_REASONS, getParams, productionFormOptions } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
-import { CancelJobDialog, FinishDialog, PackDialog, PrintDialog } from "./forms";
+import { CancelJobDialog, FinishDialog, FinishingLossDialog, PackDialog, PrintDialog } from "./forms";
 import { ProdTabs } from "./tabs";
 
 export const metadata = { title: "Produção · Esteira" };
@@ -148,6 +148,7 @@ export default async function Page() {
         )}
         <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap" }}>
           {exec && opt.packs.length > 0 && <PackDialog {...packProps} qty={tot.packsToMake ? Math.min(tot.packsToMake, plan.freeFigures) || undefined : undefined} />}
+          {exec && <FinishingLossDialog action={finishingLossAction} figures={opt.figures} units={opt.units} stockByUnit={opt.stockByUnit} reasons={FINISHING_REASONS} />}
           <span className="muted small">Figuras saem do estoque e viram pacotes (com sachê e ficha). {plan.packStock.map((p) => `${p.sku}: ${p.free} pronto(s)`).join(" · ")}
             {plan.figureStock.some((f) => !f.hasProfile) && <> · • = sem ficha técnica</>}</span>
         </div>
