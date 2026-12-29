@@ -116,14 +116,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         <div className="stat"><div className="label">Enviados / entregues</div><div className="value">{count("enviado") + count("entregue")}</div></div>
       </div>
 
-      {(lots.some((l) => !l.closedAt) || demand.rows.some((r) => Number(r.missing) > 0)) && (
+      {/* a faixa dos lotes da pré-venda saiu em 28/12 (não se vende mais por lote); os lotes continuam em Pedidos › Lotes */}
+      {demand.rows.some((r) => Number(r.missing) > 0) && (
         <div className="strip" style={{ marginBottom: 16 }}>
-          {lots.filter((l) => !l.closedAt).map((l) => (
-            <Link key={l.id} href="/app/pedidos/lotes" className="strip-item">
-              <b>{l.name}</b><span>{l.paid} de {l.capacity} pagos{l.open ? ` · ${l.open} aguardando` : ""}</span>
-              <progress value={l.paid} max={l.capacity} aria-label={`Ocupação do ${l.name}`} />
-            </Link>
-          ))}
           {demand.rows.some((r) => Number(r.missing) > 0) && (
             <Link href="/app/producao" className="strip-item warn">
               <b>Falta produzir</b><span>{demand.orders} pedido(s) pago(s) esperando · ver o plano na Produção</span>

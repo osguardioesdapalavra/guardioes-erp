@@ -270,7 +270,7 @@ test("pedidos de ponta a ponta: lote, pré-venda, pagamento, separação e envio
   // demanda de produção aparece na lista
   await page.goto("/app/pedidos");
   await expect(page.getByRole("link", { name: /Falta produzir/ })).toBeVisible();
-  await expect(page.getByText("1 de 2 pagos")).toBeVisible();
+  await expect(page.getByText("1 de 2 pagos")).toHaveCount(0);   // a faixa dos lotes saiu da lista (lotes ficam em Pedidos › Lotes)
   await page.getByRole("link", { name: /Falta produzir/ }).click();
   await expect(page.locator("#embalar")).toContainText("precisam de mais 3 pacote(s)");   // esteira: passo 3 diz quantos pacotes faltam
   await page.goto("/app/pedidos");
