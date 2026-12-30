@@ -2,7 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { archiveScenarioAction, saveScenarioAction } from "@/app/actions/pricing";
-import { SELLER_CHANNELS, packCost, simplesRate, table, type Channel, type Scenario, type Tier } from "@/server/modules/pricing/calc";
+import { DEFAULT_ROUTE, ROUTE_PRESETS, SELLER_CHANNELS, packCost, routeMonthly, routePerPack, simplesRate, table, type Channel, type Route, type Scenario, type Tier } from "@/server/modules/pricing/calc";
 import type { RealBase } from "@/server/modules/pricing/pricing";
 
 type Saved = { id: string; name: string; isMain: boolean; data: Scenario };
@@ -76,6 +76,9 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
 
   const setCost = (k: keyof Scenario["costs"]) => (n: number) => edit((d) => { d.costs[k] = n; });
   const setRate = (k: keyof Scenario["rates"]) => (n: number) => edit((d) => { d.rates[k] = n; });
+  const route: Route = s.route ?? DEFAULT_ROUTE;
+  const setRoute = (k: keyof Route) => (n: number) => edit((d) => { d.route = { ...(d.route ?? DEFAULT_ROUTE), [k]: n }; });
+  const routeOn = s.channels.some((c) => c.on && c.route);
   const setCh = (key: string, f: (c: Channel) => void) => edit((d) => { const c = d.channels.find((x) => x.key === key); if (c) f(c); });
   const setPrice = (ch: string, n: number) => edit((d) => { const o = d.offers.find((x) => x.key === offerKey); if (o) o.prices[ch] = n > 0 ? n : null; });
 
@@ -97,6 +100,7 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
     { label: "Embalagem de envio", get: (r) => r.packaging, minus: true, hideZero: true },
     { label: "Comissão e tarifa do canal", get: (r) => r.channelFee, minus: true, hideZero: true },
     { label: "Frete pago por você", get: (r) => r.channelShip, minus: true, hideZero: true },
+    { label: "Rota comercial", get: (r) => r.route, minus: true, hideZero: true },
     { label: "Imposto (Simples)", get: (r) => r.tax, minus: true },
     { label: "Pagamento (cartão/Pix)", get: (r) => r.payment, minus: true, hideZero: true },
     { label: "Vendedor / Embaixador", get: (r) => r.seller, minus: true, hideZero: true },
@@ -184,6 +188,40 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
         </section>
       </div>
 
+      {routeOn && (
+        <section className="card" style={{ marginTop: 16 }}>
+          <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
+            <h2>Rota comercial <small className="muted">(lojistas e consignação)</small></h2>
+            <b className="sim-total">{brl(routePerPack(route))} <small className="muted">por pacote</small></b>
+          </div>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            (km × R$/km + dias × almoço + pernoites × (hotel + janta)) ÷ pacotes vendidos <b>na rota</b> = {brl(routeMonthly(route))} por mês ÷ {route.packsMonth.toLocaleString("pt-BR")} pacotes.
+            Entra como linha própria só nos canais de rota. Venda do site e dos marketplaces não usa a rota.
+          </p>
+          <div className="sim-chips" style={{ marginBottom: 8 }}>
+            {ROUTE_PRESETS.map((p) => (
+              <button key={p.label} type="button" className="pill-btn" onClick={() => edit((d) => { d.route = { ...(d.route ?? DEFAULT_ROUTE), ...p.route }; })}>{p.label}</button>
+            ))}
+          </div>
+          <div className="sim-route">
+            <Field label="Km rodados no mês"><Num label="Km no mês" v={route.kmMonth} set={setRoute("kmMonth")} suf="km" w={70} /></Field>
+            <Field label="Custo por km" hint="combustível + manutenção"><Num label="Custo por km" v={route.perKm} set={setRoute("perKm")} pre="R$" w={56} /></Field>
+            <Field label="Dias de rota no mês"><Num label="Dias de rota" v={route.days} set={setRoute("days")} w={48} /></Field>
+            <Field label="Almoço por dia"><Num label="Almoço" v={route.meal} set={setRoute("meal")} pre="R$" w={56} /></Field>
+            <Field label="Pernoites no mês"><Num label="Pernoites" v={route.nights} set={setRoute("nights")} w={48} /></Field>
+            <Field label="Por pernoite" hint="hotel (teto R$ 300) + janta R$ 50"><Num label="Custo do pernoite" v={route.nightCost} set={setRoute("nightCost")} pre="R$" w={56} /></Field>
+            <Field label="Pacotes vendidos na rota" hint="por mês (lojistas e igrejas)"><Num label="Pacotes na rota" v={route.packsMonth} set={setRoute("packsMonth")} w={70} /></Field>
+          </div>
+          <div className="sim-chips" style={{ marginTop: 8 }}>
+            {[0.5, 0.75, 1, 1.25].map((f) => (
+              <span key={f} className="pill-btn" style={{ cursor: "default" }}>
+                {Math.round(f * 100)}% da venda ({Math.round(route.packsMonth * f).toLocaleString("pt-BR")}): {brl(route.packsMonth * f > 0 ? routeMonthly(route) / (route.packsMonth * f) : null)}/pacote
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head" style={{ flexWrap: "wrap", gap: 8 }}>
           <h2>3. Preço por canal</h2>
@@ -247,7 +285,8 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
               <label className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
                 <input type="checkbox" checked={c.on} onChange={(e) => setCh(c.key, (x) => { x.on = e.target.checked; })} /> <b>{c.label}</b>
               </label>
-              <span className="muted small">{c.tiers.map((t) => `${t.from > 0 ? `≥ ${brl(t.from)}: ` : ""}${pct(t.pct)}${t.fixed ? ` + ${brl(t.fixed)}` : ""}${t.ship ? ` + frete ${brl(t.ship)}` : ""}`).join(" · ")}</span>
+              <span className="muted small">{c.tiers.map((t) => `${t.from > 0 ? `≥ ${brl(t.from)}: ` : ""}${pct(t.pct)}${t.fixed ? ` + ${brl(t.fixed)}` : ""}${t.ship ? ` + frete ${brl(t.ship)}` : ""}`).join(" · ")}
+                {c.freeShip ? ` · frete grátis a partir de ${c.freeShip.fromPacks} (etiqueta ${brl(c.freeShip.cost)})` : ""}{c.route ? " · rota comercial" : ""}</span>
             </summary>
             {c.note && <p className="muted small">{c.note}</p>}
             {c.key === "mercado_livre" && facts.mlReal.count > 0 && (
@@ -279,6 +318,18 @@ export function Simulator({ real, facts, scenarios, canManage }: { real: Scenari
               <Field label="Desconto / cupom"><Num label="Desconto" v={c.discountPct} set={(n) => setCh(c.key, (x) => { x.discountPct = n; })} suf="%" w={56} /></Field>
               <Field label="Outros (risco)"><Num label="Outros" v={c.extraPct} set={(n) => setCh(c.key, (x) => { x.extraPct = n; })} suf="%" w={56} /></Field>
               <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={c.ships} onChange={(e) => setCh(c.key, (x) => { x.ships = e.target.checked; })} /> usa embalagem de envio</label>
+              <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={!!c.route} onChange={(e) => setCh(c.key, (x) => { x.route = e.target.checked; })} /> vendido na rota comercial</label>
+            </div>
+            <div className="sim-ch-pcts">
+              <label className="row small" style={{ gap: 6 }}>
+                <input type="checkbox" checked={!!c.freeShip} onChange={(e) => setCh(c.key, (x) => { x.freeShip = e.target.checked ? { fromPacks: 6, cost: facts.labelAvg ?? 18.63 } : null; })} /> frete grátis a partir de
+              </label>
+              {c.freeShip && <>
+                <Field label="Pacotes"><Num label="Frete grátis a partir de" v={c.freeShip.fromPacks} set={(n) => setCh(c.key, (x) => { x.freeShip = { ...(x.freeShip ?? { fromPacks: 6, cost: 0 }), fromPacks: Math.round(n) }; })} w={44} /></Field>
+                <Field label="Etiqueta paga por você" hint={facts.labelAvg !== null ? `média real: ${brl(facts.labelAvg)} (${facts.labelCount} etiquetas)` : undefined}>
+                  <Num label="Custo da etiqueta" v={c.freeShip.cost} set={(n) => setCh(c.key, (x) => { x.freeShip = { ...(x.freeShip ?? { fromPacks: 6, cost: 0 }), cost: n }; })} pre="R$" w={56} />
+                </Field>
+              </>}
             </div>
           </details>
         ))}

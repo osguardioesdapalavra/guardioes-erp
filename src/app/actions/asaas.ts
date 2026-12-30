@@ -14,7 +14,7 @@ export async function syncAsaasAction(_: FormState, _f: FormData): Promise<FormS
   void _f;
   try {
     const r = await syncAsaas(await actorOf());
-    return done(`Asaas atualizado: ${r.payments} cobrança(s) lida(s)${r.settled ? `, ${r.settled} baixa(s) no financeiro` : ""}.`);
+    return done(`Asaas atualizado: ${r.payments} cobrança(s) lida(s)${r.settled ? `, ${r.settled} baixa(s) no financeiro` : ""}${r.fees ? `, ${r.fees} tarifa(s) do extrato lançada(s)` : ""}.`);
   } catch (e) { return toFormState(e); }
 }
 

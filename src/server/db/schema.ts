@@ -1469,3 +1469,19 @@ export const salesInvoices = erp.table("sales_invoices", {
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 Object.assign(tables, { sales_invoices: salesInvoices });
+
+/** Extrato do Asaas (só leitura): tarifas fora das cobranças viram despesa; o resto fica para conferir. */
+export const asaasTransactions = erp.table("asaas_transactions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  asaasId: text("asaas_id").notNull(),
+  happenedOn: date("happened_on").notNull(),
+  type: text("type").notNull(),
+  value: numeric("value", { precision: 14, scale: 2 }).notNull(),
+  description: text("description"),
+  paymentRef: text("payment_ref"),
+  handling: text("handling").$type<"tarifa" | "cobranca" | "conferir">().notNull(),
+  finEntryId: uuid("fin_entry_id"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+Object.assign(tables, { asaas_transactions: asaasTransactions });

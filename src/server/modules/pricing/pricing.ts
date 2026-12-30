@@ -16,7 +16,7 @@ import { runAs, type Actor } from "@/server/modules/access/context";
 import { parseOrThrow } from "@/server/modules/identity/identity";
 import { monthResultTx } from "@/server/modules/insights/finance-insights";
 import { packsOf } from "@/server/modules/sales/orders";
-import { DEFAULT_RATES, SELLER_CHANNELS, defaultChannels, packCost, simplesRate, type Costs, type Offer, type Scenario } from "./calc";
+import { DEFAULT_RATES, DEFAULT_ROUTE, SELLER_CHANNELS, defaultChannels, packCost, simplesRate, type Costs, type Offer, type Scenario } from "./calc";
 
 const n = (v: unknown, d = 0) => { const x = Number(v); return Number.isFinite(x) ? x : d; };
 const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
@@ -194,8 +194,15 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
      where paid_at is not null and status <> 'cancelado' and modality in ('venda', 'faturada') and paid_at > now() - interval '12 months'`);
   const rbt12 = n(rb?.v);
 
+  // etiqueta real (frete grátis do site): média das etiquetas pagas nos últimos 120 dias
+  const [lbl] = await q<{ v: string | null; c: number }>(tx, sql`
+    select avg(amount)::text as v, count(*)::int as c from erp.fin_entries
+     where direction = 'pagar' and status <> 'cancelado' and category = 'Frete de entrega (etiquetas)' and due_on > (now() - interval '120 days')::date`);
+  const labelAvg = lbl?.c ? r(n(lbl.v), 2) : null;
+  if (labelAvg !== null) for (const c of channels) if (c.freeShip) c.freeShip = { ...c.freeShip, cost: labelAvg };
+
   const scenario: Scenario = {
-    costs, rates: { ...DEFAULT_RATES, fixedMonthly: r(avg(fixed), 2) }, channels, offers,
+    costs, rates: { ...DEFAULT_RATES, fixedMonthly: r(avg(fixed), 2) }, channels, offers, route: { ...DEFAULT_ROUTE },
   };
   return {
     scenario,
@@ -205,7 +212,7 @@ export async function realBaseTx(tx: Tx, orgId: string, tz: string) {
         realPackMinutes: packTime?.m ? r(n(packTime.m), 1) : null, packsPerMonth: vol?.m ? Math.round(n(vol.m)) : 0 }, rbt12, simplesNow: simplesRate(rbt12), fixedMonths: fixed.length,
       pack: pack ? { sku: pack.sku, name: pack.name, avgCost: pack.avg !== null ? n(pack.avg) : null, comps: comps.map((c) => ({ ...c, avg: c.avg !== null ? n(c.avg) : null })) } : null,
       guardianAvg: priced.length ? r(avg(priced.map((p) => p.total!)), 2) : null,
-      computedPack: r(packCost(costs).total, 2), mlReal, sellerAvg, partnerAvg,
+      computedPack: r(packCost(costs).total, 2), mlReal, sellerAvg, partnerAvg, labelAvg, labelCount: lbl?.c ?? 0,
     },
     pieces,
   };
@@ -225,6 +232,10 @@ const channelSchema = z.object({
   key: z.string().min(1).max(40), label: z.string().min(1).max(60), on: z.boolean(), tiers: z.array(tierSchema).min(1).max(12),
   payPct: num.min(0).max(100), sellerPct: num.min(0).max(100), adsPct: num.min(0).max(100), discountPct: num.min(0).max(100),
   extraPct: num.min(0).max(100), ships: z.boolean(), note: z.string().max(400).optional(),
+  route: z.boolean().optional(), freeShip: z.object({ fromPacks: z.number().int().min(0).max(1000), cost: num.min(0) }).nullable().optional(),
+});
+const routeSchema = z.object({
+  kmMonth: num.min(0), perKm: num.min(0), days: num.min(0).max(31), meal: num.min(0), nights: num.min(0).max(31), nightCost: num.min(0), packsMonth: num.min(0),
 });
 const offerSchema = z.object({
   key: z.string().min(1).max(60), label: z.string().min(1).max(60), packs: z.number().int().min(1).max(1000),
@@ -241,6 +252,7 @@ export const scenarioSchema = z.object({
   }),
   channels: z.array(channelSchema).min(1).max(20),
   offers: z.array(offerSchema).min(1).max(20),
+  route: routeSchema.optional(),
 });
 const saveSchema = z.object({
   id: z.string().uuid().nullish(), name: z.string().trim().min(1, "Dê um nome ao cenário.").max(80), data: scenarioSchema, main: z.boolean().optional(),
@@ -252,7 +264,18 @@ export async function pricingPage(actor: Actor) {
     const scenarios = await tx.select({ id: pricingScenarios.id, name: pricingScenarios.name, data: pricingScenarios.data, isMain: pricingScenarios.isMain, updatedAt: pricingScenarios.updatedAt })
       .from(pricingScenarios).where(isNull(pricingScenarios.archivedAt)).orderBy(sql`${pricingScenarios.isMain} desc`, asc(pricingScenarios.name));
     // cenário salvo antes da limpeza entrar na conta: usa o tempo de limpeza de hoje
-    const fill = (d: Scenario): Scenario => (d.costs.cleanMinutes === undefined ? { ...d, costs: { ...d.costs, cleanMinutes: base.scenario.costs.cleanMinutes } } : d);
+    // cenários salvos antes de existir um campo ganham o valor dos dados reais (limpeza, rota, frete grátis)
+    const fill = (d: Scenario): Scenario => ({
+      ...d,
+      costs: d.costs.cleanMinutes === undefined ? { ...d.costs, cleanMinutes: base.scenario.costs.cleanMinutes } : d.costs,
+      route: d.route ?? base.scenario.route,
+      channels: d.channels.map((c) => {
+        const b = base.scenario.channels.find((x) => x.key === c.key);
+        if (!b) return c;
+        return { ...c, route: c.route ?? b.route, freeShip: c.freeShip === undefined ? b.freeShip : c.freeShip,
+          ships: c.route === undefined && b.route ? b.ships : c.ships };
+      }),
+    });
     return { ...base, scenarios: scenarios.map((s) => ({ ...s, data: scenarioSchema.safeParse(s.data).success ? fill(s.data as unknown as Scenario) : null })) };
   });
 }

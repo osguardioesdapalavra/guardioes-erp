@@ -13,7 +13,7 @@ afterEach(() => { delete process.env.ASAAS_API_KEY; delete process.env.ASAAS_WEB
 const today = todayIn("America/Sao_Paulo");
 
 /** Asaas de mentira: guarda os métodos chamados para provar que o ERP só faz GET. */
-function fakeAsaas(payments: AsaasPayment[], balance = 0) {
+function fakeAsaas(payments: AsaasPayment[], balance = 0, statement: unknown[] = []) {
   const calls: { method: string; url: string; key: string }[] = [];
   const customers: Record<string, { id: string; name: string; cpfCnpj: string }> = {
     cus_1: { id: "cus_1", name: "Livraria Shalom", cpfCnpj: "11.222.333/0001-81" },
@@ -24,6 +24,7 @@ function fakeAsaas(payments: AsaasPayment[], balance = 0) {
     calls.push({ method: init?.method ?? "GET", url, key: String((init?.headers as Record<string, string>)?.access_token ?? "") });
     const path = url.replace("https://api.asaas.com/v3", "");
     const body = path.startsWith("/payments") ? { data: payments, hasMore: false }
+      : path.startsWith("/financialTransactions") ? { data: statement, hasMore: false }
       : path.startsWith("/customers/") ? customers[path.split("/")[2]] : path === "/finance/balance" ? { balance } : null;
     return new Response(JSON.stringify(body), { status: body ? 200 : 404, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
@@ -51,7 +52,7 @@ describe("Asaas (só leitura)", () => {
       invoiceUrl: "https://www.asaas.com/i/pay_1" };
     const solto: AsaasPayment = { id: "pay_2", customer: "cus_2", value: 30, netValue: 29.01, status: "PENDING", billingType: "PIX", dueDate: today };
     let fake = fakeAsaas([boleto, solto], 120.5);
-    expect(await syncAsaas(actor, fake.f)).toEqual({ payments: 2, settled: 0 });
+    expect(await syncAsaas(actor, fake.f)).toEqual({ payments: 2, settled: 0, fees: 0 });
     expect(fake.calls.every((c) => c.method === "GET" && c.url.startsWith("https://api.asaas.com/v3/"))).toBe(true);
     expect(fake.calls[0].key).toBe(process.env.ASAAS_API_KEY);
 
@@ -62,9 +63,18 @@ describe("Asaas (só leitura)", () => {
     expect(b.asaasBalance).toBe(12050n);
     expect(b.totals.open).toBe(12980n);
 
-    // o cliente pagou: baixa sozinha na conta Asaas, com a tarifa separada, e o pedido fica pago
-    fake = fakeAsaas([{ ...boleto, status: "RECEIVED", paymentDate: today }, solto], 120.5);
-    expect((await syncAsaas(actor, fake.f)).settled).toBe(1);
+    // o cliente pagou: baixa sozinha na conta Asaas, com a tarifa separada, e o pedido fica pago.
+    // No extrato: o recebimento, a tarifa dele (já no líquido: não entra de novo), 2 taxas de nota do Base (entram) e um saque (conferir)
+    const extrato = [
+      { id: "ft_1", type: "PAYMENT_RECEIVED", value: 99.8, date: today, paymentId: "pay_1", description: "Cobrança recebida" },
+      { id: "ft_2", type: "PAYMENT_FEE", value: -0.99, date: today, paymentId: "pay_1", description: "Taxa do boleto" },
+      { id: "ft_3", type: "INVOICE_FEE", value: -0.49, date: today, description: "Taxa de emissão da nota fiscal de produto emitida via Base ERP nr. 5" },
+      { id: "ft_4", type: "INVOICE_FEE", value: -0.49, date: today, description: "Taxa de emissão da nota fiscal de produto emitida via Base ERP nr. 6" },
+      { id: "ft_5", type: "TRANSFER", value: -50, date: today, description: "Transferência para conta bancária" },
+    ];
+    fake = fakeAsaas([{ ...boleto, status: "RECEIVED", paymentDate: today }, solto], 120.5, extrato);
+    const r2 = await syncAsaas(actor, fake.f);
+    expect(r2).toMatchObject({ settled: 1, fees: 2 });
     const liq = await financeOverview(actor, { view: "liquidados" });
     const e = liq.entries.find((x) => x.e.orderId === order.id)!;
     expect(e.e).toMatchObject({ status: "liquidado", settledOn: today, amount: "99.80", fee: "0.99", paymentMethod: "Boleto" });
@@ -72,9 +82,11 @@ describe("Asaas (só leitura)", () => {
     expect((await getOrder(actor, order.id)).order.paidAt).not.toBeNull();
     b = await asaasBoard(actor);
     expect(b.received).toHaveLength(1);
-    expect(b.erpBalance).toBe(9881n);
-    // repetir não dá baixa de novo
-    expect((await syncAsaas(actor, fake.f)).settled).toBe(0);
+    expect(b.erpBalance).toBe(9881n - 98n);            // líquido do boleto − 2 taxas de nota
+    expect(b.feesMonth).toEqual({ total: 98n, count: 2 });
+    expect(b.toCheck.map((t) => t.type)).toEqual(["TRANSFER"]);
+    // repetir não dá baixa nem lança tarifa de novo
+    expect(await syncAsaas(actor, fake.f)).toMatchObject({ settled: 0, fees: 0 });
     // já baixada pelo Asaas não desliga
     await expect(linkAsaasPayment(actor, { paymentId: b.received[0].id, entryId: "" })).rejects.toThrow(/já deu baixa/);
   });

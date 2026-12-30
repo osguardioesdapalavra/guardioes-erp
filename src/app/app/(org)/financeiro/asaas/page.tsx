@@ -48,7 +48,7 @@ export default async function Page() {
             <div className={`tile ${b.late.length ? "danger" : ""}`}><div className="label">Vencidas</div><div className="value sm">{formatBRL(b.totals.late)}</div>
               <div className="hint">{b.late.length ? `${b.late.length} para cobrar` : "nenhuma vencida"}</div></div>
             <div className="tile ok"><div className="label">Recebido no mês</div><div className="value sm">{formatBRL(b.totals.received)}</div>
-              <div className="hint">{b.received.length} pagamento(s), já sem a tarifa</div></div>
+              <div className="hint">{b.received.length} pagamento(s), já sem a tarifa{b.feesMonth.count ? ` · tarifas avulsas no mês: ${formatBRL(b.feesMonth.total)} (lançadas sozinhas)` : ""}</div></div>
             <div className={`tile ${diff !== null && diff !== 0n ? "warn" : ""}`}><div className="label">Saldo: Asaas × ERP</div>
               <div className="value sm">{b.asaasBalance === null ? "—" : formatBRL(b.asaasBalance)}</div>
               <div className="hint">{b.asaasBalance === null ? "a chave não lê o extrato (marque Leitura em Extrato)"
@@ -91,6 +91,19 @@ export default async function Page() {
             <div className="card-head"><h2>Em aberto no Asaas</h2><span className="muted small">vencidas em vermelho: cobre pelo link do boleto</span></div>
             {b.open.length === 0 ? <p className="muted">Nenhuma cobrança em aberto.</p> : <Rows rows={b.open} tone={tone} manage={manage} />}
           </section>
+
+          {b.toCheck.length > 0 && (
+            <section className="card" style={{ marginTop: 16 }}>
+              <div className="card-head"><h2>Outras movimentações do extrato</h2>
+                <span className="muted small">não são cobrança nem tarifa: confira (um saque para o Banco você lança como transferência)</span></div>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Dia</th><th>O que é</th><th>Valor</th></tr></thead>
+                <tbody>{b.toCheck.map((t) => (
+                  <tr key={t.id}><td className="nowrap">{br(t.day)}</td><td>{t.description ?? t.type}<div className="muted small">{t.type}</div></td>
+                    <td className={`money ${parseMoney(t.value) < 0n ? "neg" : ""}`}>{brl(t.value)}</td></tr>))}</tbody>
+              </table></div>
+            </section>
+          )}
 
           {b.received.length > 0 && (
             <section className="card" style={{ marginTop: 16 }}>

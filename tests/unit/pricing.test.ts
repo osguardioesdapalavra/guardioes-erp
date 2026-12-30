@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { charm, defaultChannels, evaluate, packCost, simplesRate, solvePrice, table, DEFAULT_RATES, type Scenario } from "@/server/modules/pricing/calc";
+import { charm, defaultChannels, evaluate, packCost, routeMonthly, routePerPack, simplesRate, solvePrice, table, DEFAULT_RATES, DEFAULT_ROUTE, type Scenario } from "@/server/modules/pricing/calc";
 
 const base = (): Scenario => ({
   costs: { filamentKg: 120, gramsPerPiece: 15, minutesPerPiece: 80, printerHour: 1, printerWatts: 200, kwh: 0.9, failPct: 10,
@@ -88,5 +88,28 @@ describe("formação de preço", () => {
     expect(simplesRate(720_000).rate).toBeCloseTo(8.08, 2);
     expect(simplesRate(360_001).rate).toBeCloseTo(6.15, 1);
     expect(simplesRate(100_000)).toEqual({ faixa: 1, rate: 4.5 });
+  });
+
+  it("rota comercial: linha própria só nos canais de rota, dividida pelos pacotes vendidos na rota", () => {
+    expect(routeMonthly(DEFAULT_ROUTE)).toBe(3650);                       // 2.000 × 1,50 + 13 × 50
+    expect(routePerPack(DEFAULT_ROUTE)).toBeCloseTo(3650 / 1320);         // R$ 2,77
+    expect(routeMonthly({ ...DEFAULT_ROUTE, kmMonth: 2500, days: 22, nights: 8 })).toBe(7650);
+    const s = { ...base(), route: { ...DEFAULT_ROUTE } };
+    const offer = { key: "CX", label: "15 pacotes", packs: 15, prices: { revenda: 358.5, site: 500 } };
+    const rev = evaluate(s, s.channels.find((c) => c.key === "revenda")!, offer, 358.5);
+    expect(rev.route).toBeCloseTo((3650 / 1320) * 15);
+    const site = evaluate(s, s.channels.find((c) => c.key === "site")!, offer, 500);
+    expect(site.route).toBe(0);
+    // sem rota no cenário (cenário antigo): nada muda
+    expect(evaluate(base(), base().channels.find((c) => c.key === "revenda")!, offer, 358.5).route).toBe(0);
+  });
+
+  it("frete grátis do site: só a partir de 6 pacotes você paga a etiqueta", () => {
+    const s = base();
+    const site = s.channels.find((c) => c.key === "site")!;
+    const k1 = evaluate(s, site, { key: "K1", label: "1", packs: 1, prices: {} }, 39.9);
+    const k6 = evaluate(s, site, { key: "K6", label: "6", packs: 6, prices: {} }, 174.9);
+    expect(k1.channelShip).toBe(0);
+    expect(k6.channelShip).toBeCloseTo(18.63);
   });
 });

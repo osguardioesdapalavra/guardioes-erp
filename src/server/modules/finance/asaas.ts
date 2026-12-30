@@ -13,7 +13,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
-import { asaasPayments, asaasSync, finAccounts, finEntries } from "@/server/db/schema";
+import { asaasPayments, asaasSync, asaasTransactions, finAccounts, finEntries } from "@/server/db/schema";
 import { addDays, todayIn } from "@/server/lib/dates";
 import { DomainError } from "@/server/lib/errors";
 import { parseMoney, toDecimalString } from "@/server/lib/money";
@@ -35,6 +35,9 @@ export type AsaasPayment = {
   description?: string | null; externalReference?: string | null; invoiceUrl?: string | null; deleted?: boolean | null;
 };
 type AsaasCustomer = { id: string; name?: string | null; cpfCnpj?: string | null };
+/** Linha do extrato (GET /financialTransactions) */
+export type AsaasTransaction = { id: string; type?: string | null; value: number | string; date?: string | null; description?: string | null;
+  paymentId?: string | null; payment?: string | null };
 
 const STATUS_LABEL: Record<string, string> = {
   PENDING: "Aguardando pagamento", OVERDUE: "Vencida", RECEIVED: "Recebida", CONFIRMED: "Confirmada (aguardando crédito)",
@@ -64,7 +67,7 @@ const digits = (s: string | null | undefined) => (s ?? "").replace(/[^0-9A-Za-z]
 const norm = (s: string | null | undefined) => (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** Busca tudo no Asaas (sem tocar no banco). */
-async function fetchAll(f: typeof fetch, since: string, knownCustomers: Set<string>) {
+async function fetchAll(f: typeof fetch, since: string, knownCustomers: Set<string>, today: string) {
   const payments: AsaasPayment[] = [];
   for (let offset = 0; offset < 3000; offset += 100) {
     const page = await asaasGet<{ data: AsaasPayment[]; hasMore: boolean }>(`/payments?limit=100&offset=${offset}&dateCreated%5Bge%5D=${since}`, f);
@@ -79,7 +82,17 @@ async function fetchAll(f: typeof fetch, since: string, knownCustomers: Set<stri
   }
   let balance: string | null = null;
   try { balance = money((await asaasGet<{ balance: number }>("/finance/balance", f)).balance); } catch { /* sem permissão de extrato */ }
-  return { payments, customers, balance };
+  // extrato: as tarifas cobradas fora das cobranças (nota fiscal, notificações…) entram como despesa, conferidas aqui
+  const statement: AsaasTransaction[] = [];
+  try {
+    for (let offset = 0; offset < 5000; offset += 100) {
+      const page = await asaasGet<{ data: AsaasTransaction[]; hasMore: boolean }>(
+        `/financialTransactions?startDate=${since}&finishDate=${today}&limit=100&offset=${offset}`, f);
+      statement.push(...(page.data ?? []));
+      if (!page.hasMore) break;
+    }
+  } catch { /* sem permissão de extrato: segue só com as cobranças */ }
+  return { payments, customers, balance, statement };
 }
 
 /** Grava as cobranças (insere ou atualiza) e liga às contas a receber. */
@@ -134,6 +147,41 @@ async function autoLinkTx(tx: Tx) {
   }
 }
 
+/** Classifica e grava o extrato; tarifa fora de cobrança vira despesa liquidada na conta Asaas (uma vez só). */
+async function ingestStatementTx(tx: Tx, ctx: TenantCtx, lines: AsaasTransaction[]) {
+  if (!lines.length) return 0;
+  const known = new Set((await tx.select({ id: asaasPayments.asaasId }).from(asaasPayments)).map((x) => x.id));
+  for (const l of lines) {
+    if (!l?.id || !/^[A-Za-z0-9_-]{3,80}$/.test(String(l.id)) || money(l.value) === null || !/^\d{4}-\d{2}-\d{2}/.test(String(l.date ?? ""))) continue;
+    const type = String(l.type ?? "").toUpperCase().slice(0, 60);
+    const v = Number(l.value);
+    const ref = (l.paymentId ?? l.payment ?? null)?.toString().slice(0, 60) ?? null;
+    const desc = (l.description ?? "").slice(0, 300) || null;
+    const isFee = v < 0 && (type.includes("FEE") || /^(taxa|tarifa)/i.test(desc ?? ""));
+    // tarifa de cobrança que o ERP conhece: já sai no líquido da baixa (não lança de novo); recebimentos idem
+    const handling = (type.startsWith("PAYMENT_") && !type.includes("FEE")) || (isFee && ref && known.has(ref)) ? "cobranca"
+      : isFee ? "tarifa" : "conferir";
+    await tx.insert(asaasTransactions).values({ orgId: ctx.orgId, asaasId: String(l.id), happenedOn: String(l.date).slice(0, 10), type: type || "?",
+      value: money(l.value)!, description: desc, paymentRef: ref, handling }).onConflictDoNothing();
+  }
+  const pending = await tx.select().from(asaasTransactions)
+    .where(and(eq(asaasTransactions.handling, "tarifa"), isNull(asaasTransactions.finEntryId)));
+  if (!pending.length) return 0;
+  const accountId = await asaasAccountTx(tx, ctx);
+  for (const t of pending) {
+    const amount = toDecimalString(-parseMoney(t.value));
+    const [e] = await tx.insert(finEntries).values({
+      orgId: ctx.orgId, direction: "pagar", status: "liquidado", description: `Asaas · ${t.description ?? t.type}`.slice(0, 200), category: "Tarifas de venda",
+      counterparty: "Asaas", amount, dueOn: t.happenedOn, settledOn: t.happenedOn, accountId, createdBy: ctx.userId,
+      paymentMethod: "Débito automático", paymentDetail: `extrato Asaas ${t.asaasId}`.slice(0, 120),
+    }).returning({ id: finEntries.id });
+    await tx.update(asaasTransactions).set({ finEntryId: e.id }).where(eq(asaasTransactions.id, t.id));
+  }
+  await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "asaas.fees.imported", entityType: "asaas_transaction",
+    data: { count: pending.length }, ip: null });
+  return pending.length;
+}
+
 async function asaasAccountTx(tx: Tx, ctx: TenantCtx) {
   const [a] = await tx.select({ id: finAccounts.id }).from(finAccounts)
     .where(and(eq(finAccounts.name, ACCOUNT_NAME), isNull(finAccounts.archivedAt))).limit(1);
@@ -174,23 +222,26 @@ export async function syncAsaas(actor: Actor, f: typeof fetch = fetch) {
   if (!asaasConfigured()) throw new DomainError("validation", "O Asaas ainda não está ligado: falta cadastrar a chave só de leitura (ASAAS_API_KEY) no Netlify.");
   const prep = await runAs(actor, "finance.manage", async (tx, ctx) => {
     const known = await tx.selectDistinct({ c: asaasPayments.asaasCustomer }).from(asaasPayments).where(sql`${asaasPayments.customerName} is not null`);
-    return { since: addDays(todayIn(ctx.timezone), -365), known: new Set(known.map((k) => k.c).filter((c): c is string => !!c)) };
+    const today = todayIn(ctx.timezone);
+    return { since: addDays(today, -365), today, known: new Set(known.map((k) => k.c).filter((c): c is string => !!c)) };
   });
   let got: Awaited<ReturnType<typeof fetchAll>>;
-  try { got = await fetchAll(f, prep.since, prep.known); } catch (e) {
+  try { got = await fetchAll(f, prep.since, prep.known, prep.today); } catch (e) {
     const msg = e instanceof Error ? e.message.slice(0, 300) : "erro";
     await runAs(actor, "finance.manage", (tx, ctx) => tx.insert(asaasSync).values({ orgId: ctx.orgId, error: msg })
       .onConflictDoUpdate({ target: asaasSync.orgId, set: { error: msg } }));
     throw e;
   }
+  let fees = 0;
   await runAs(actor, "finance.manage", async (tx, ctx) => {
     await ingestTx(tx, ctx, got.payments, got.customers);
+    fees = await ingestStatementTx(tx, ctx, got.statement);
     const now = new Date();
     await tx.insert(asaasSync).values({ orgId: ctx.orgId, syncedAt: now, balance: got.balance, error: null })
       .onConflictDoUpdate({ target: asaasSync.orgId, set: { syncedAt: now, balance: got.balance, error: null } });
   });
   const settled = await settleReceived(actor);
-  return { payments: got.payments.length, settled };
+  return { payments: got.payments.length, settled, fees };
 }
 
 /** Aviso do Asaas (webhook) de UMA cobrança: grava, liga e dá baixa. Busca o cliente só se houver chave. */
@@ -260,7 +311,15 @@ export async function asaasBoard(actor: Actor) {
          and not exists (select 1 from erp.asaas_payments a where a.fin_entry_id = e.id)
        order by e.status, e.due_on limit 300`)) as unknown as { id: string; description: string; counterparty: string | null; amount: string; due: string; status: string }[];
     const sum = (xs: { value: string }[]) => xs.reduce((a, x) => a + parseMoney(x.value), 0n);
+    const toCheck = (await tx.execute(sql`
+      select id, happened_on::text as day, type, value::text as value, description from erp.asaas_transactions
+       where handling = 'conferir' and happened_on >= ${addDays(today, -60)}::date order by happened_on desc limit 50`)) as unknown as
+      { id: string; day: string; type: string; value: string; description: string | null }[];
+    const [feeRow] = (await tx.execute(sql`
+      select coalesce(sum(-value), 0)::text as v, count(*)::int as n from erp.asaas_transactions
+       where handling = 'tarifa' and to_char(happened_on, 'YYYY-MM') = ${today.slice(0, 7)}`)) as unknown as [{ v: string; n: number }];
     return {
+      toCheck, feesMonth: { total: parseMoney(feeRow?.v ?? "0"), count: feeRow?.n ?? 0 },
       today, configured: asaasConfigured(), webhookConfigured: (process.env.ASAAS_WEBHOOK_TOKEN ?? "").length >= 32,
       syncedAt: st?.syncedAt ?? null, error: st?.error ?? null, asaasBalance: st?.balance ? parseMoney(st.balance) : null,
       erpBalance: acc ? parseMoney(acc.balance) : 0n, open, late, received, unlinked, options,
@@ -273,6 +332,6 @@ export async function asaasBoard(actor: Actor) {
 export async function syncAsaasIfConfigured(actor: Actor, f: typeof fetch = fetch) {
   if (!asaasConfigured()) return "sem chave";
   const r = await syncAsaas(actor, f);
-  return `${r.payments} cobranças, ${r.settled} baixas`;
+  return `${r.payments} cobranças, ${r.settled} baixas, ${r.fees} tarifas`;
 }
 
