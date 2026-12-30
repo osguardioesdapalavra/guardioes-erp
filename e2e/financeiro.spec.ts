@@ -214,6 +214,14 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(page.getByText("Calendário do que vai ser liberado")).toBeVisible();
   await expect(page.locator(".fin-kpis")).toContainText("A liberar");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/44c-mercado-livre.png`, fullPage: true });
+  await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Asaas" }).click();
+  await expect(page.getByRole("heading", { name: /Ligar o Asaas com segurança/ })).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44d-asaas.png`, fullPage: true });
+  await page.goto("/app/pedidos/notas");
+  await expect(page.getByRole("heading", { name: "Importar notas do Base" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Pedidos sem nota/ })).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44e-notas.png`, fullPage: true });
+  await page.goto("/app/financeiro/resultado");
   await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Lançamentos" }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("Shalom");
   await page.getByRole("button", { name: "Filtrar" }).click();

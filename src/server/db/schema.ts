@@ -1415,3 +1415,56 @@ export const siteMetricsCache = erp.table("site_metrics_cache", {
 });
 
 Object.assign(tables, { site_metrics_cache: siteMetricsCache });
+
+/** Asaas (só leitura): cobranças/boletos espelhados do Asaas e ligados ao a receber. */
+export const asaasPayments = erp.table("asaas_payments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  asaasId: text("asaas_id").notNull(),
+  asaasCustomer: text("asaas_customer"),
+  customerName: text("customer_name"),
+  customerDoc: text("customer_doc"),
+  value: numeric("value", { precision: 14, scale: 2 }).notNull(),
+  netValue: numeric("net_value", { precision: 14, scale: 2 }),
+  status: text("status").notNull(),
+  billingType: text("billing_type"),
+  dueDate: date("due_date"),
+  paymentDate: date("payment_date"),
+  description: text("description"),
+  externalReference: text("external_reference"),
+  invoiceUrl: text("invoice_url"),
+  deleted: boolean("deleted").notNull().default(false),
+  finEntryId: uuid("fin_entry_id"),
+  linkKind: text("link_kind").$type<"auto" | "manual">(),
+  settledByErp: boolean("settled_by_erp").notNull().default(false),
+  syncedAt: ts("synced_at").notNull().defaultNow(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const asaasSync = erp.table("asaas_sync", {
+  orgId: uuid("org_id").primaryKey(),
+  syncedAt: ts("synced_at"),
+  balance: numeric("balance", { precision: 14, scale: 2 }),
+  error: text("error"),
+});
+Object.assign(tables, { asaas_payments: asaasPayments, asaas_sync: asaasSync });
+
+/** Notas fiscais de venda (XML do Base), ligadas ao pedido. */
+export const salesInvoices = erp.table("sales_invoices", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  accessKey: char("access_key", { length: 44 }).notNull(),
+  number: integer("number").notNull(),
+  series: text("series"),
+  issuedOn: date("issued_on").notNull(),
+  destDoc: text("dest_doc"),
+  destName: text("dest_name"),
+  total: numeric("total", { precision: 14, scale: 2 }).notNull(),
+  canceled: boolean("canceled").notNull().default(false),
+  orderId: uuid("order_id"),
+  linkKind: text("link_kind").$type<"auto" | "manual">(),
+  xml: text("xml").notNull(),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+Object.assign(tables, { sales_invoices: salesInvoices });

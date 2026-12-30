@@ -115,3 +115,10 @@ export function readFirstSheet(buf: Buffer): Cell[][] {
   for (let i = 0; i < out.length; i++) if (!out[i]) out[i] = [];
   return out;
 }
+
+/** Arquivos de texto de dentro de um .zip (ex.: XMLs de notas). Mesmos limites e a mesma recusa de entidades. */
+export function zipTexts(buf: Buffer, accept: (name: string) => boolean, max = 1000): { name: string; content: string }[] {
+  const list = entries(buf).filter((e) => !e.name.endsWith("/") && accept(e.name));
+  if (list.length > max) throw new XlsxError(`O zip tem arquivos demais (máximo ${max}).`);
+  return list.map((e) => ({ name: e.name.split("/").pop() ?? e.name, content: read(buf, e) }));
+}

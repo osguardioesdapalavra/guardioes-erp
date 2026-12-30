@@ -16,6 +16,7 @@ import { formatBRL, parseMoney } from "@/server/lib/money";
 import { runAs, type Actor } from "@/server/modules/access/context";
 import { sendMail } from "@/server/modules/identity/mailer";
 import { syncFromSite } from "@/server/modules/sales/site-import";
+import { syncAsaasIfConfigured } from "@/server/modules/finance/asaas";
 import { closeMonth, monthLabel, settingsTx } from "./partners";
 import { syncPayoutsToSite } from "./partner-site";
 
@@ -47,6 +48,8 @@ export async function dailyRoutine(fetcher: typeof fetch = fetch) {
       if (before && before.rows.length === 0 && after.rows.length > 0) await mailSummary(actor, after.month, after.rows, c.carried);
     } catch (e) { done.closed = e instanceof Error ? e.message.slice(0, 120) : "erro"; }
     try { done.site_payments = await syncPayoutsToSite(actor, fetcher); } catch { done.site_payments = "erro"; }
+    // Asaas (só leitura): cobranças recebidas dão baixa; o aviso na hora (webhook) cobre o resto do dia
+    try { done.asaas = await syncAsaasIfConfigured(actor, fetcher); } catch (e) { done.asaas = e instanceof Error ? e.message.slice(0, 120) : "erro"; }
     // comissão dos vendedores do mês anterior (idempotente: só fecha quem ainda não foi fechado)
     try { done.sellers = (await closeSellerCommissions(actor)).closed.length; } catch (e) { done.sellers = e instanceof Error ? e.message.slice(0, 120) : "erro"; }
     report.push(done);

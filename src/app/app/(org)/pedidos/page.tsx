@@ -83,6 +83,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<SP>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {manage && <Link className="btn btn-accent" href="/app/pedidos/novo">Novo pedido</Link>}
           <Link className="btn btn-ghost" href="/app/clientes">Clientes</Link>
+          <Link className="btn btn-ghost" href="/app/pedidos/notas">Notas fiscais</Link>
           <Modal trigger="Importar vendas" triggerClass="btn btn-ghost" title="Importar vendas" size="md">
             <div className="import-box">
               <SiteSync s={site} manage={manage} tz={t.timezone} />
