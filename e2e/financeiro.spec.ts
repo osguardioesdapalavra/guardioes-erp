@@ -61,6 +61,13 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByRole("button", { name: "Cadastrar cliente" }).click();
   await expect(page.getByRole("heading", { name: "Livraria Shalom" })).toBeVisible();
 
+  // pedido com cliente novo: "+ Novo cliente" no fim da lista leva o que foi digitado para o Nome
+  await page.goto("/app/pedidos/novo");
+  await page.getByRole("combobox", { name: "Buscar cliente" }).fill("Papelaria Nova");
+  await page.getByRole("option", { name: /Novo cliente: “Papelaria Nova”/ }).click();
+  await expect(page.locator("input[name=customerName]")).toHaveValue("Papelaria Nova");
+  await expect(page.locator("input[name=customerDoc]")).toBeFocused();
+
   if (SHOTS) {
     await page.goto("/app/pedidos/novo");
     for (const [i, m] of (["Venda", "Faturada", "Consignação", "Cortesia"] as const).entries()) {

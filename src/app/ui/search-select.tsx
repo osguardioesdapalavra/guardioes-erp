@@ -11,9 +11,11 @@ export type SearchOption = { value: string; label: string; hint?: string };
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-export function SearchSelect({ name, options, value, defaultValue = "", onChange, placeholder = "Digite para buscar…", required, id, ariaLabel, style }: {
+export function SearchSelect({ name, options, value, defaultValue = "", onChange, placeholder = "Digite para buscar…", required, id, ariaLabel, style, create }: {
   name: string; options: SearchOption[]; value?: string; defaultValue?: string; onChange?: (v: string) => void;
   placeholder?: string; required?: boolean; id?: string; ariaLabel?: string; style?: React.CSSProperties;
+  /** opção fixa no fim da lista (ex.: "+ Novo cliente"): recebe o que foi digitado */
+  create?: { label: string; onCreate: (typed: string) => void };
 }) {
   const auto = useId();
   const inputId = id ?? `ss-${auto}`;
@@ -46,6 +48,8 @@ export function SearchSelect({ name, options, value, defaultValue = "", onChange
     setQ(null); setOpen(false);
   };
   const close = () => { setQ(null); setOpen(false); };
+  const createIdx = create ? shown.length : -1;
+  const doCreate = () => { const typed = (q ?? "").trim(); setQ(null); setOpen(false); create?.onCreate(typed); };
 
   return (
     <div className="ss" style={style}>
@@ -58,19 +62,25 @@ export function SearchSelect({ name, options, value, defaultValue = "", onChange
         onChange={(e) => { setQ(e.target.value); setOpen(true); setActive(0); }}
         onBlur={() => setTimeout(close, 120)}
         onKeyDown={(e) => {
-          if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((a) => Math.min(shown.length - 1, a + 1)); }
+          if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive((a) => Math.min(shown.length - (create ? 0 : 1), a + 1)); }
           else if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
-          else if (e.key === "Enter" && open) { e.preventDefault(); if (shown[active]) pick(shown[active]); }
+          else if (e.key === "Enter" && open) { e.preventDefault(); if (active === createIdx) doCreate(); else if (shown[active]) pick(shown[active]); }
           else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); close(); }
         }} />
       {open && (
         <ul ref={list} id={listId} role="listbox" className="ss-list">
-          {shown.length === 0 ? <li className="ss-none">Nada encontrado para “{q}”.</li> : shown.map((o, i) => (
+          {shown.length === 0 && !create ? <li className="ss-none">Nada encontrado para “{q}”.</li> : shown.map((o, i) => (
             <li key={o.value} id={`${listId}-${i}`} data-i={i} role="option" aria-selected={o.value === cur}
               className={`${i === active ? "on" : ""} ${o.value === cur ? "sel" : ""}`}
               onMouseDown={(e) => { e.preventDefault(); pick(o); }} onMouseEnter={() => setActive(i)}>
-              <span>{o.label}</span>{o.hint && <span className="ss-hint">{o.hint}</span>}
+              <span className="ss-label">{o.label}</span>{o.hint && <span className="ss-hint">{o.hint}</span>}
             </li>))}
+          {create && (
+            <li id={`${listId}-${createIdx}`} data-i={createIdx} role="option" aria-selected={false} className={`ss-create ${active === createIdx ? "on" : ""}`}
+              onMouseDown={(e) => { e.preventDefault(); doCreate(); }} onMouseEnter={() => setActive(createIdx)}>
+              <span>+ {create.label}{q?.trim() ? `: “${q.trim()}”` : ""}</span>
+            </li>
+          )}
         </ul>
       )}
     </div>

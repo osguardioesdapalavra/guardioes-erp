@@ -149,10 +149,15 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
           <div className="field">
             <label htmlFor="f-customer">Buscar cliente</label>
             <SearchSelect id="f-customer" name="customerPick" options={customerOptions} value={customerId} onChange={pickCustomer}
-              placeholder="Nome, CPF/CNPJ ou cidade…" />
+              placeholder="Nome, CPF/CNPJ ou cidade…"
+              create={{ label: "Novo cliente", onCreate: (typed) => {
+                const isDoc = /^[\d.\-/\s]{11,}$/.test(typed);
+                setCustomerId(""); setWho({ name: isDoc ? "" : typed, email: "", phone: "", doc: isDoc ? typed : "" }); setAddr({}); setAddrKey((k) => k + 1);
+                setTimeout(() => document.querySelector<HTMLInputElement>(isDoc || !typed ? "input[name=customerName]" : "input[name=customerDoc]")?.focus(), 0);
+              } }} />
             <span className="help">{cust ? <>Cadastro de <b>{cust.name}</b>. Mudou algo? Edite em Clientes.{" "}
               <button type="button" className="linklike" onClick={() => { setCustomerId(""); setWho({ name: "", email: "", phone: "", doc: "" }); setAddr({}); setAddrKey((k) => k + 1); }}>Trocar por cliente novo</button></>
-              : "Não achou? Preencha abaixo: o cliente é cadastrado junto com o pedido."}</span>
+              : <>Não achou? Escolha <b>+ Novo cliente</b> no fim da lista (ou preencha abaixo): o cliente é cadastrado junto com o pedido.</>}</span>
           </div>
           <Field name="customerName" label="Nome" required value={who.name} onChange={(e) => setWho({ ...who, name: e.target.value })} autoComplete="off" />
           <div className="grid grid-2">

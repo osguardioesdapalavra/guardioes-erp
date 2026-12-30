@@ -637,7 +637,10 @@ dl.kv > div { display: contents; }
 .ss-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
 .ss-list li.on { background: var(--tile); }
 .ss-list li.sel { font-weight: 800; color: var(--navy); }
-.ss-list .ss-hint { color: var(--text-2); font-size: 13px; white-space: nowrap; }
+.ss-list { overflow-x: hidden; }
+.ss-list .ss-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ss-list .ss-hint { color: var(--text-2); font-size: 13px; flex: 0 1 45%; text-align: right; overflow-wrap: anywhere; }
+.ss-list li.ss-create { border-top: 1px solid var(--line); margin-top: 4px; font-weight: 800; color: var(--navy); }
 .ss-list .ss-none { color: var(--text-2); cursor: default; }
 
 /* Novo pedido: modalidade em cartões (0032) */
