@@ -1130,6 +1130,7 @@ export const sellers = erp.table("sellers", {
   doc: text("doc"),
   region: text("region"),
   commissionPct: numeric("commission_pct", { precision: 5, scale: 2 }).notNull().default("0"),
+  commissionTiers: jsonb("commission_tiers").$type<{ fromPacks: number; pct: string }[]>().notNull().default([]),
   pixKey: text("pix_key"),
   notes: text("notes"),
   active: boolean("active").notNull().default(true),

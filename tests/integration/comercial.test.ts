@@ -154,4 +154,16 @@ describe("comercial", () => {
     expect(closed[0].closed).toMatchObject({ amount: "19.96", orders: 1 });
     expect((await listSellers(actor)).length).toBe(2);
   });
+
+  it("comissão por faixa: pedido que alcança a faixa usa o % maior; faixas salvas em ordem", async () => {
+    const { actor, unit, id } = await setup();
+    const bia = await saveSeller(actor, null, { name: "Bia", commissionPct: "10",
+      commissionTiers: [{ fromPacks: 500, pct: "14" }, { fromPacks: 2, pct: "12" }, { fromPacks: 2, pct: "12,5" }] });
+    expect(bia.commissionTiers).toEqual([{ fromPacks: 2, pct: "12.50" }, { fromPacks: 500, pct: "14.00" }]);
+    await expect(saveSeller(actor, null, { name: "Ruim", commissionTiers: [{ fromPacks: 1, pct: "5" }] })).rejects.toMatchObject({ code: "validation" });
+    const o = (await createOrder(actor, { kind: "pronta_entrega", unitId: unit, sellerId: bia.id, customerName: "Loja", lines: [{ itemId: id("KIT-1"), qty: 4 }] }))!;
+    await markPaid(actor, o.id, { paymentMethod: "pix" });
+    const [r] = await commissionsOfMonth(actor, month);
+    expect([r.base, r.amount, r.pct, r.tiered]).toEqual([19960n, 2495n, "12.50", 1]);
+  });
 });

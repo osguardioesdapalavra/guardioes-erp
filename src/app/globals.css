@@ -959,3 +959,7 @@ table.weekcash tr.wc-end td { background: var(--surface-2); }
 .note-row { display: grid; grid-template-columns: 90px minmax(160px, 1fr) 100px auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 @media (max-width: 900px) { .note-row { grid-template-columns: 80px 1fr 90px; } .note-act { grid-column: 1 / -1; } }
 .sim-route { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 18px; }
+
+/* comissão por faixa (vendedores) */
+.tier-box { border: 1px solid var(--line, #e5e5e5); border-radius: 10px; padding: 10px 12px 2px; margin: 4px 0 12px; }
+.tier-box legend { font-weight: 600; font-size: .9rem; padding: 0 6px; }

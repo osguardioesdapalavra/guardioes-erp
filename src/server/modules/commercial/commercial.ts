@@ -5,7 +5,8 @@
  *   O pedido guarda o vendedor; sem informar, herda o vendedor responsável pelo cliente (carteira).
  * - Meta: o QUE mede × ONDE (empresa, vendedor, canal, cliente, segmento) × valor mensal.
  *   Mudar o valor vale a partir do mês atual; os meses passados guardam a meta que tinham.
- * - Comissão: % do vendedor sobre as vendas confirmadas do mês (sem frete). Fecha no dia 1 e vai para o Financeiro.
+ * - Comissão: % do vendedor sobre as vendas confirmadas do mês (sem frete), pedido a pedido. Faixas opcionais pelo tamanho
+ *   do pedido (a partir de N pacotes → %) premiam o pedido grande. Fecha no dia 1 e vai para o Financeiro.
  */
 import { and, asc, desc, eq, inArray, isNull, lte, or, gte, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -31,6 +32,28 @@ const pctSchema = z.union([z.string(), z.number()]).transform((v, c) => {
 
 // ---------------------------------------------------------------- vendedores
 
+export type CommissionTier = { fromPacks: number; pct: string };
+type CommissionRule = { commissionPct: string; commissionTiers: CommissionTier[] | null };
+
+/** % de um pedido: a maior faixa alcançada pelos pacotes do pedido; sem faixa, o % padrão do vendedor. */
+export function orderPct(s: CommissionRule, packs: number): string {
+  const hit = [...(s.commissionTiers ?? [])].sort((a, b) => b.fromPacks - a.fromPacks).find((t) => packs >= t.fromPacks);
+  return hit ? hit.pct : s.commissionPct;
+}
+
+/** Comissão de um conjunto de pedidos, pedido a pedido. `pct` é o % efetivo (comissão ÷ vendas). */
+export function commissionOf(s: CommissionRule, rows: Pick<SaleRow, "net" | "packs">[]) {
+  let base = 0n, amount = 0n;
+  for (const r of rows) {
+    base += r.net;
+    amount += (r.net * BigInt(Math.round(Number(orderPct(s, r.packs)) * 100))) / 10000n;
+  }
+  const pct = base > 0n ? (Number((amount * 1000000n) / base) / 10000).toFixed(2) : s.commissionPct;
+  return { base, amount, pct };
+}
+
+export const hasCommission = (s: CommissionRule) => Number(s.commissionPct) > 0 || (s.commissionTiers ?? []).some((t) => Number(t.pct) > 0);
+
 export const sellerSchema = z.object({
   name: z.string().trim().min(2, "Informe o nome.").max(120),
   kind: z.enum(["interno", "externo"]).default("interno"),
@@ -40,6 +63,11 @@ export const sellerSchema = z.object({
     .refine((v) => v === null || /^(\d{11}|[0-9A-Z]{14})$/.test(v), "CPF ou CNPJ inválido."),
   region: opt(80),
   commissionPct: pctSchema.default("0"),
+  commissionTiers: z.array(z.object({
+    fromPacks: z.coerce.number().int("Pacotes inteiros.").min(2, "A faixa começa em 2 pacotes ou mais.").max(100000),
+    pct: pctSchema,
+  })).max(5, "No máximo 5 faixas.").default([])
+    .transform((ts) => [...new Map(ts.map((t) => [t.fromPacks, t])).values()].sort((a, b) => a.fromPacks - b.fromPacks)),
   pixKey: opt(120),
   notes: opt(1000),
   active: z.boolean().default(true),
@@ -55,7 +83,7 @@ export async function saveSeller(actor: Actor, id: string | null, input: z.input
     } catch (e) { if (dup(e)) throw new DomainError("conflict", "Já existe vendedor com esse nome.", { name: "Já cadastrado." }); throw e; }
     if (!row) throw new DomainError("not_found", "Vendedor não encontrado.");
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: id ? "seller.updated" : "seller.created", entityType: "seller", entityId: row.id,
-      data: { name: d.name, kind: d.kind, commissionPct: d.commissionPct, active: d.active }, ip: actor.ip });
+      data: { name: d.name, kind: d.kind, commissionPct: d.commissionPct, commissionTiers: d.commissionTiers, active: d.active }, ip: actor.ip });
     return row;
   });
 }
@@ -213,7 +241,7 @@ export async function monthTx(tx: Tx, ctx: TenantCtx, month?: string) {
   const bySeller = groupBy(rows, (r) => r.sellerId ?? "", from).map((g) => {
     const s = sl.find((x) => x.id === g.key);
     return { ...g, seller: s ?? null, name: s?.name ?? "Sem vendedor (lojas online e atendimento da empresa)",
-      commission: s ? (g.faturamento * BigInt(Math.round(Number(s.commissionPct) * 100))) / 10000n : 0n,
+      commission: s ? commissionOf(s, g.rows).amount : 0n,
       goal: goalsP.find((p) => p.goal.scope === "vendedor" && p.goal.scopeRef === g.key) ?? null };
   });
   // vendedores sem venda no mês também aparecem (com meta, se tiverem)
@@ -262,11 +290,13 @@ export async function commissionsOfMonth(actor: Actor, month: string) {
         .leftJoin(finEntries, and(eq(finEntries.sellerCommissionId, sellerCommissions.id), sql`${finEntries.status} <> 'cancelado'`))
         .where(and(eq(sellerCommissions.refMonth, firstOf(m)), eq(sellerCommissions.status, "fechada"))),
     ]);
-    return sl.filter((s) => Number(s.commissionPct) > 0 || closed.some((c) => c.c.sellerId === s.id)).map((s) => {
+    return sl.filter((s) => hasCommission(s) || closed.some((c) => c.c.sellerId === s.id)).map((s) => {
       const mine = rows.filter((r) => r.sellerId === s.id);
-      const base = mine.reduce((a, r) => a + r.net, 0n);
+      const { base, amount, pct } = commissionOf(s, mine);
       const c = closed.find((x) => x.c.sellerId === s.id) ?? null;
-      return { seller: s, orders: mine.length, base, pct: s.commissionPct, amount: (base * BigInt(Math.round(Number(s.commissionPct) * 100))) / 10000n,
+      // pedidos que bateram uma faixa (para mostrar "3 pedidos na faixa de 105+")
+      const tiered = mine.filter((r) => orderPct(s, r.packs) !== s.commissionPct).length;
+      return { seller: s, orders: mine.length, base, pct, amount, tiered,
         closed: c ? { ...c.c, due: c.due, status: c.paid } : null };
     });
   });
@@ -281,24 +311,23 @@ export async function closeSellerCommissions(actor: Actor, month?: string) {
     const [y, mo] = m.split("-").map(Number);
     const due = new Date(Date.UTC(y, mo, 10)).toISOString().slice(0, 10);   // dia 10 do mês seguinte
     const rows = await loadSales(tx, ctx.timezone, firstOf(m), monthEnd(m));
-    const sl = await tx.select().from(sellers).where(sql`${sellers.commissionPct} > 0`);
+    const sl = (await tx.select().from(sellers)).filter(hasCommission);
     const done: { seller: string; amount: string }[] = [];
     for (const s of sl) {
       const mine = rows.filter((r) => r.sellerId === s.id);
-      const base = mine.reduce((a, r) => a + r.net, 0n);
-      const amount = (base * BigInt(Math.round(Number(s.commissionPct) * 100))) / 10000n;
+      const { base, amount, pct } = commissionOf(s, mine);
       if (amount <= 0n) continue;
       const [exists] = await tx.select({ id: sellerCommissions.id }).from(sellerCommissions)
         .where(and(eq(sellerCommissions.sellerId, s.id), eq(sellerCommissions.refMonth, firstOf(m)), eq(sellerCommissions.status, "fechada")));
       if (exists) continue;
       const [c] = await tx.insert(sellerCommissions).values({ orgId: ctx.orgId, sellerId: s.id, refMonth: firstOf(m), orders: mine.length,
-        base: toDecimalString(base), pct: s.commissionPct, amount: toDecimalString(amount), createdBy: ctx.userId }).returning();
+        base: toDecimalString(base), pct, amount: toDecimalString(amount), createdBy: ctx.userId }).returning();
       await tx.insert(finEntries).values({ orgId: ctx.orgId, direction: "pagar", category: COMMISSION_CATEGORY_SELLERS,
-        description: `Comissão ${s.name} · ${m.slice(5, 7)}/${m.slice(0, 4)} (${mine.length} pedido(s), ${s.commissionPct.replace(".", ",")}%)`.slice(0, 200),
+        description: `Comissão ${s.name} · ${m.slice(5, 7)}/${m.slice(0, 4)} (${mine.length} pedido(s), ${pct.replace(".", ",")}%${(s.commissionTiers ?? []).length ? " com faixas" : ""})`.slice(0, 200),
         counterparty: s.name.slice(0, 160), amount: toDecimalString(amount), dueOn: due, sellerCommissionId: c.id,
         notes: s.pixKey ? `Pix: ${s.pixKey}` : null, createdBy: ctx.userId });
       await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: "seller.commission.closed", entityType: "seller", entityId: s.id,
-        data: { month: m, base: toDecimalString(base), pct: s.commissionPct, amount: toDecimalString(amount) }, ip: actor.ip });
+        data: { month: m, base: toDecimalString(base), pct, tiers: s.commissionTiers, amount: toDecimalString(amount) }, ip: actor.ip });
       done.push({ seller: s.name, amount: toDecimalString(amount) });
     }
     return { month: m, closed: done };

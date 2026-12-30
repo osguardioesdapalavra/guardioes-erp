@@ -26,10 +26,24 @@ function SellerForm({ s }: { s?: S }) {
       </div>
       <div className="grid grid-3">
         <Field name="commissionPct" label="Comissão (%)" inputMode="decimal" defaultValue={s ? s.commissionPct.replace(".", ",") : "0"}
-          help="Sobre as vendas confirmadas do mês, sem frete." />
+          help="Padrão de todo pedido: sobre as vendas confirmadas, sem frete." />
         <Field name="region" label="Região / rota" defaultValue={s?.region ?? ""} placeholder="Ex.: Litoral SC" />
         <Field name="doc" label="CPF ou CNPJ" defaultValue={s?.doc ?? ""} />
       </div>
+      <fieldset className="tier-box">
+        <legend>Comissão maior em pedido grande (opcional)</legend>
+        <p className="muted small">O % padrão vale para todo pedido. Aqui você premia o pedido grande: a partir de N pacotes no pedido, o % passa a ser outro.
+          Ex.: a partir de 105 pacotes (7 caixas) → 12%. Conta pedido a pedido; deixe em branco para não usar.</p>
+        {[0, 1, 2].map((i) => {
+          const t = s?.commissionTiers?.[i];
+          return (
+            <div className="grid grid-2" key={i}>
+              <Field name={`tierFrom${i}`} label={`Faixa ${i + 1} · a partir de (pacotes no pedido)`} inputMode="numeric" defaultValue={t ? String(t.fromPacks) : ""} placeholder={i === 0 ? "Ex.: 105" : ""} />
+              <Field name={`tierPct${i}`} label="Comissão nessa faixa (%)" inputMode="decimal" defaultValue={t ? t.pct.replace(".", ",") : ""} placeholder={i === 0 ? "Ex.: 12" : ""} />
+            </div>
+          );
+        })}
+      </fieldset>
       <Field name="pixKey" label="Chave Pix (pagar a comissão)" defaultValue={s?.pixKey ?? ""} />
       <Field name="notes" label="Observações" defaultValue={s?.notes ?? ""} />
       {s && <SelectField name="active" label="Situação" defaultValue={s.active ? "on" : "off"} options={[{ value: "on", label: "Ativo" }, { value: "off", label: "Inativo (não aparece no pedido)" }]} />}
@@ -58,7 +72,8 @@ export default async function Page() {
               <tr key={s.id} style={s.active ? undefined : { opacity: 0.55 }}>
                 <td><b>{s.name}</b>{!s.active && <span className="badge" style={{ marginLeft: 6 }}>inativo</span>}{s.region && <div className="muted small">{s.region}</div>}</td>
                 <td>{s.kind === "externo" ? "Externo" : "Interno"}</td>
-                <td>{s.commissionPct.replace(".", ",")}%</td>
+                <td>{s.commissionPct.replace(".", ",")}%{(s.commissionTiers ?? []).map((x) => (
+                  <div key={x.fromPacks} className="muted small">{x.fromPacks}+ pacotes: {x.pct.replace(".", ",")}%</div>))}</td>
                 <td><Link href={`/app/clientes?vendedor=${s.id}`}>{customers} cliente(s)</Link></td>
                 <td className="small">{[s.phone, s.email].filter(Boolean).join(" · ") || "—"}</td>
                 <td>{manage && <Modal trigger="Editar" triggerClass="btn btn-ghost btn-sm" title={`Editar ${s.name}`} size="md"><SellerForm s={s} /></Modal>}</td>

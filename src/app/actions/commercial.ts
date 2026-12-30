@@ -13,7 +13,10 @@ export async function saveSellerAction(_: FormState, f: FormData): Promise<FormS
   try {
     await saveSeller(await actorOf(), str(f, "id") || null, {
       name: str(f, "name"), kind: (str(f, "kind") || "interno") as "interno", email: str(f, "email"), phone: str(f, "phone"), doc: str(f, "doc"),
-      region: str(f, "region"), commissionPct: str(f, "commissionPct") || "0", pixKey: str(f, "pixKey"), notes: str(f, "notes"),
+      region: str(f, "region"), commissionPct: str(f, "commissionPct") || "0",
+      commissionTiers: [0, 1, 2].map((i) => ({ fromPacks: str(f, `tierFrom${i}`), pct: str(f, `tierPct${i}`) }))
+        .filter((t) => t.fromPacks || t.pct).map((t) => ({ fromPacks: t.fromPacks.replace(/\D/g, "") || "0", pct: t.pct || "0" })),
+      pixKey: str(f, "pixKey"), notes: str(f, "notes"),
       active: str(f, "active") !== "off",
     });
     touch();
