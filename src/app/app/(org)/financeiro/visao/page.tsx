@@ -66,8 +66,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           <div className="label">Saldo previsto no fim do mês</div><div className="value sm">{formatBRL(endOfMonth)}</div>
           <div className="hint">+ {formatBRL(f.monthNow.pendingIn)} a entrar · − {formatBRL(f.monthNow.pendingOut)} a sair</div></Link>
         <div className={`tile ${f.lowest.balance < 0n ? "danger" : "warn"}`}>
-          <div className="label">Menor saldo em {weeks} semanas</div><div className="value sm">{formatBRL(f.lowest.balance)}</div>
-          <div className="hint">semana de {ddmm(f.lowest.from)}</div></div>
+          <div className="label">Caixa futuro · pior semana</div><div className="value sm">{formatBRL(f.lowest.balance)}</div>
+          <div className="hint">o mínimo que vai ter nas próximas {weeks} semanas (semana de {ddmm(f.lowest.from)})</div></div>
       </section>
 
       {neg && (

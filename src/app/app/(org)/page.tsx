@@ -216,8 +216,8 @@ export default async function Painel() {
               <div className={`tile ${fi.cashNow < 0n ? "danger" : ""}`}><div className="label">Saldo hoje</div><div className="value sm">{formatBRL(fi.cashNow)}</div></div>
               <div className={`tile ${fi.monthNow.result < 0n ? "danger" : "ok"}`}><div className="label">Resultado do mês</div><div className="value sm">{formatBRL(fi.monthNow.result)}</div>
                 <div className="hint">entrou − saiu</div></div>
-              <div className={`tile ${fi.lowest.balance < 0n ? "danger" : "warn"}`}><div className="label">Menor saldo previsto</div><div className="value sm">{formatBRL(fi.lowest.balance)}</div>
-                <div className="hint">semana de {ddmm(fi.lowest.from)}</div></div>
+              <div className={`tile ${fi.lowest.balance < 0n ? "danger" : "warn"}`}><div className="label">Caixa futuro · pior semana</div><div className="value sm">{formatBRL(fi.lowest.balance)}</div>
+                <div className="hint">o mínimo previsto (semana de {ddmm(fi.lowest.from)})</div></div>
             </div>
           </section>
           <section className="card">
