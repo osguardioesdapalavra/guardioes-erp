@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { listItems } from "@/server/modules/catalog/catalog";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
-import { cancelEntry, createEntry, financeOverview, reopenEntry, saveAccount, settleEntries } from "@/server/modules/finance/finance";
+import { cancelEntry, createEntry, financeOverview, mercadoLivreBoard, reopenEntry, saveAccount, settleEntries } from "@/server/modules/finance/finance";
 import { counterpartyNames, looksSame, normName } from "@/server/modules/finance/counterparty";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { importFiscalDocs, mapPurchaseLines, postPurchase } from "@/server/modules/purchasing/purchasing";
@@ -39,7 +39,11 @@ describe("financeiro · a receber nasce dos pedidos", () => {
 
     const f = await financeOverview(actor, { view: "receber" });
     const byOrder = (oid: string) => f.entries.find((x) => x.e.orderId === oid)?.e;
-    expect(byOrder(ml.id)).toMatchObject({ status: "aberto", amount: "149.70", fee: "42.85", dueOn: addDays(today, 13), autoSettle: true });   // libera em 13 dias
+    // Mercado Livre: previsão de 13 dias, mas só libera depois da entrega → não dá baixa sozinho (confere na tela Mercado Livre)
+    expect(byOrder(ml.id)).toMatchObject({ status: "aberto", amount: "149.70", fee: "42.85", dueOn: addDays(today, 13), autoSettle: false });
+    const mlb = await mercadoLivreBoard(actor);
+    expect(mlb).toMatchObject({ pending: 10685n, late: 0n, balance: 0n });
+    expect(mlb.rows[0]).toMatchObject({ number: String(ml.number), net: "106.85" });
     expect(byOrder(fiado.id)).toMatchObject({ status: "aberto", amount: "49.90", dueOn: "2026-11-15" });
     expect(byOrder(pix.id)).toBeUndefined();                                         // já liquidado
     const liq = await financeOverview(actor, { view: "liquidados" });

@@ -946,3 +946,8 @@ table.weekcash tr.wc-end td { background: var(--surface-2); }
   .box-sheet { grid-template-columns: repeat(3, 1fr); }
   .box-card { border-color: #999; }
 }
+.ml-day { margin-bottom: 14px; }
+.ml-day-head { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+.ml-day-head .money { margin-left: auto; font-weight: 800; color: var(--ok); }
+.ml-day-head b::first-letter { text-transform: uppercase; }
+.ml-day.late .ml-day-head b { color: var(--danger); }

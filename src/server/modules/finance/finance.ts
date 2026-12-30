@@ -101,7 +101,8 @@ export async function syncFromOperations(tx: Tx, ctx: Pick<TenantCtx, "orgId" | 
       description: `Pedido P${String(o.number).padStart(5, "0")}`, category: o.channel === "ponto_venda" ? "Vendas consignado" : "Vendas",
       counterparty: o.customer_name, amount: toDecimalString(total), fee: toDecimalString(fee), dueOn,
       settledOn: settledNow ? paidDay : null, accountId: settledNow || marketplace ? account?.id ?? null : null, orderId: o.id,
-      autoSettle: marketplace && !!paidDay, createdBy: ctx.userId,
+      // Mercado Livre só libera depois da entrega: a data é estimativa, a baixa é conferida (tela Mercado Livre)
+      autoSettle: marketplace && !!paidDay && o.channel !== "mercado_livre", createdBy: ctx.userId,
     }).onConflictDoNothing();
   }
   // 3) pedido a prazo pago pela tela do pedido → baixa o a receber na data do pagamento
@@ -653,5 +654,35 @@ export async function accountStatement(actor: Actor, accountId: string, monthIn?
       outflow: lines.filter((l) => l.value < 0n).reduce((s2, l) => s2 - l.value, 0n),
       pending: { value: parseMoney(pending[0].v), n: pending[0].n },
     };
+  });
+}
+
+/**
+ * Mercado Livre: o que está a liberar (pedido a pedido, pela previsão), atrasado e o saldo disponível na conta.
+ * A baixa é feita quando o Mercado Livre libera de verdade (conferido no app ou no relatório), não pela data.
+ */
+export async function mercadoLivreBoard(actor: Actor) {
+  return runAs(actor, "finance.read", async (tx, ctx) => {
+    await syncFromOperations(tx, ctx);
+    const today = todayIn(ctx.timezone);
+    const [acc] = await tx.execute(sql`select a.id, a.name,
+        coalesce((select sum(case when e.direction = 'receber' then e.amount - e.fee else -e.amount end) from erp.fin_entries e
+                   where e.account_id = a.id and e.status = 'liquidado' and e.canceled_at is null), 0)::text as balance
+      from erp.fin_accounts a where a.kind = 'marketplace' and a.name ilike '%mercado livre%' and a.archived_at is null order by a.created_at limit 1`) as unknown as [{ id: string; name: string; balance: string } | undefined];
+    const rows = await tx.execute(sql`
+      select e.id, e.description, e.counterparty, e.amount::text as amount, e.fee::text as fee, (e.amount - e.fee)::text as net, e.due_on::text as due,
+             o.id as order_id, o.number, o.status::text as order_status, o.delivered_at, o.price_detail->>'situacaoMl' as ml_state
+        from erp.fin_entries e join erp.orders o on o.id = e.order_id
+       where o.channel = 'mercado_livre' and e.direction = 'receber' and e.status = 'aberto' and e.canceled_at is null
+       order by e.due_on, o.number`) as unknown as { id: string; description: string; counterparty: string | null; amount: string; fee: string; net: string;
+         due: string; order_id: string; number: number; order_status: string; delivered_at: Date | null; ml_state: string | null }[];
+    const recent = await tx.execute(sql`
+      select e.id, e.description, e.counterparty, (e.amount - e.fee)::text as net, e.settled_on::text as settled, o.number
+        from erp.fin_entries e join erp.orders o on o.id = e.order_id
+       where o.channel = 'mercado_livre' and e.direction = 'receber' and e.status = 'liquidado' and e.settled_on >= ${addDays(today, -30)}::date
+       order by e.settled_on desc limit 20`) as unknown as { id: string; description: string; counterparty: string | null; net: string; settled: string; number: number }[];
+    const sum = (xs: { net: string }[]) => xs.reduce((a, x) => a + parseMoney(x.net), 0n);
+    const late = rows.filter((r) => r.due < today);
+    return { today, account: acc ?? null, balance: parseMoney(acc?.balance ?? "0"), rows, pending: sum(rows), late: sum(late), lateCount: late.length, recent };
   });
 }

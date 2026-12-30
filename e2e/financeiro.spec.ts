@@ -210,6 +210,10 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(glance).toContainText("A receber das vendas do mês");
   await expect(page.getByText(/por pacote/).first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/44b-resultado.png`, fullPage: true });
+  await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Mercado Livre" }).click();
+  await expect(page.getByText("Calendário do que vai ser liberado")).toBeVisible();
+  await expect(page.locator(".fin-kpis")).toContainText("A liberar");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44c-mercado-livre.png`, fullPage: true });
   await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Lançamentos" }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("Shalom");
   await page.getByRole("button", { name: "Filtrar" }).click();
