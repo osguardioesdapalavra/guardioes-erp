@@ -173,6 +173,10 @@ describe("conferência site × ERP", () => {
     const c = compareSite({ modo: "producao", pedidos: [p("A", { status: "enviado", rastreio: "br 1" }), p("T", { teste: true }), p("M", { modo: "teste" }), p("R", { mp_status: "refunded" })] },
       [{ ref: "A", status: "entregue", tracking: "BR1", refunded: false, kit: "k1" }], { pending: 0, old: 0 });
     expect(c).toMatchObject({ ok: true, site: { paid: 1, shipped: 1 }, erp: { paid: 1, shipped: 1 } });
+    // já entregue: rastreio diferente não acusa; a caminho: acusa
+    const p2 = [p("B", { status: "enviado", rastreio: "XYZ" })];
+    expect(compareSite({ modo: "producao", pedidos: p2 }, [{ ref: "B", status: "entregue", tracking: null, refunded: false, kit: "k1" }], { pending: 0, old: 0 }).ok).toBe(true);
+    expect(compareSite({ modo: "producao", pedidos: p2 }, [{ ref: "B", status: "enviado", tracking: "ABC", refunded: false, kit: "k1" }], { pending: 0, old: 0 }).trackingDiff).toEqual(["B"]);
   });
 });
 

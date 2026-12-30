@@ -34,8 +34,9 @@ export function compareSite(payload: SitePayload, erpRows: { ref: string; status
   const both = site.filter((p) => erpBy.has(p.id));
   const shippedSiteOnly = both.filter((p) => p.status === "enviado" && !shippedErp(erpBy.get(p.id)!)).map((p) => p.id);
   const shippedErpOnly = both.filter((p) => p.status !== "enviado" && shippedErp(erpBy.get(p.id)!)).map((p) => p.id);
-  const trackingDiff = both.filter((p) => p.status === "enviado" && shippedErp(erpBy.get(p.id)!) && norm(p.rastreio) !== norm(erpBy.get(p.id)!.tracking))
-    .map((p) => p.id);
+  // rastreio só importa enquanto o pacote está a caminho: pedido já entregue não acusa diferença (30/12, pedido do Daniel)
+  const trackingDiff = both.filter((p) => p.status === "enviado" && erpBy.get(p.id)!.status === "enviado"
+    && norm(p.rastreio) !== norm(erpBy.get(p.id)!.tracking)).map((p) => p.id);
   const toShip = erp.filter((r) => ["pago", "em_producao", "pronto"].includes(r.status));
   const r: SiteCheck = {
     ok: false, at: new Date().toISOString(),
