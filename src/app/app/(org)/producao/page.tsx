@@ -165,6 +165,27 @@ export default async function Page() {
           {exec && <LossDialog {...lossBase} stage="embalagem" options={[...opt.packs, ...opt.packMaterials]} reasons={PACKING_REASONS} trigger="Perda na embalagem" />}
           <span className="muted small">Figuras saem do estoque e viram pacotes (com sachê e ficha).</span>
         </div>
+
+        {/* regra decidida pelo Daniel em 07/12/2026 (doc do projeto "regra-caixa-15") */}
+        <details className="box-rule" open>
+          <summary><b>Regra da caixa de 15</b> <span className="muted small">· caixas para lojista, PDV, consignado e faturado</span></summary>
+          <div className="table-wrap" style={{ marginTop: 8 }}><table>
+            <thead><tr><th>Caixa</th><th>Quando</th><th>Comuns</th><th>Incomuns</th><th>Raros</th><th>Mítico</th><th>Reluzente</th></tr></thead>
+            <tbody>
+              <tr><td><b>Padrão</b></td><td>todas as outras</td><td>9</td><td>4</td><td>2</td><td>–</td><td>–</td></tr>
+              <tr><td><b>Mítica</b></td><td>a cada 6 caixas (nº 6, 12, 18…)</td><td>8</td><td>4</td><td>2</td><td>1</td><td>–</td></tr>
+              <tr><td><b>Reluzente</b></td><td>a cada 50 caixas (nº 50, 100, 150…)</td><td>7</td><td>4</td><td>2</td><td>1</td><td>1</td></tr>
+            </tbody>
+          </table></div>
+          <ul className="small box-rule-list">
+            <li><b>4 Incomuns = um de cada:</b> Pedro, Paulo, Leão e Baleia de Jonas.</li>
+            <li><b>2 Raros diferentes</b>, em rodízio entre Noé, Abraão, Moisés e Maria.</li>
+            <li><b>Comuns:</b> Davi, Daniel, Ester, Salomão, Sansão e Jonas, no máximo 2 de cada por caixa, em rodízio.</li>
+            <li><b>Contagem das caixas contínua</b>, somando todos os clientes (não recomeça a cada pedido). Múltiplo de 6 e de 50 ao mesmo tempo vale a Reluzente, que já tem o Mítico.</li>
+            <li><b>Reluzente:</b> só Raros e o Mítico; é a 15ª peça, a mais. Enquanto não existir, a caixa nº 50 sai como Mítica.</li>
+            <li>Pacotes embaralhados dentro da caixa; o tipo da caixa não aparece por fora.</li>
+          </ul>
+        </details>
       </section>
 
       {/* ---------------------------------------------------------------- → Envios */}

@@ -922,3 +922,8 @@ table.weekcash tr.wc-end td { background: var(--surface-2); }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 260px; }
 .consig-table td { vertical-align: top; }
 .card.glance { margin-bottom: 4px; }
+.box-rule { margin-top: 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 14px; background: var(--surface-2); }
+.box-rule summary { cursor: pointer; }
+.box-rule table td, .box-rule table th { text-align: center; }
+.box-rule table td:nth-child(-n+2), .box-rule table th:nth-child(-n+2) { text-align: left; }
+.box-rule-list { margin: 10px 0 2px; padding-left: 18px; line-height: 1.6; }
