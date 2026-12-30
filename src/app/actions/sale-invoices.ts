@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { importSaleInvoices, linkSaleInvoice, unpackNotes, type NotesReport } from "@/server/modules/sales/sale-invoices";
+import { importSaleInvoices, linkSaleInvoice, markNoOrder, unpackNotes, type NotesReport } from "@/server/modules/sales/sale-invoices";
 import { requireTenant } from "@/server/web/session";
 import { str, toFormState, type FormState } from "@/server/web/form";
 
@@ -30,5 +30,14 @@ export async function linkNoteAction(_: FormState, f: FormData): Promise<FormSta
     await linkSaleInvoice(await actorOf(), { invoiceId: str(f, "invoiceId"), orderId });
     refresh();
     return { ok: true, at: Date.now(), message: orderId ? "Nota ligada ao pedido." : "Nota desligada do pedido." };
+  } catch (e) { return toFormState(e); }
+}
+
+export async function noOrderAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    const on = str(f, "noOrder") === "1";
+    await markNoOrder(await actorOf(), str(f, "invoiceId"), on);
+    refresh();
+    return { ok: true, at: Date.now(), message: on ? "Nota marcada como sem pedido." : "Nota voltou para a lista." };
   } catch (e) { return toFormState(e); }
 }

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { importNotesAction, linkNoteAction } from "@/app/actions/sale-invoices";
+import { importNotesAction, linkNoteAction, noOrderAction } from "@/app/actions/sale-invoices";
 import { ActionForm, Submit } from "@/app/ui/forms";
 import { NoAccess } from "@/app/ui/no-access";
 import { SearchSelect } from "@/app/ui/search-select";
@@ -23,8 +23,13 @@ export default async function Page() {
   if (!can(t, "sales.read")) return <NoAccess />;
   const b = await saleInvoicesBoard(t);
   const manage = can(t, "sales.manage");
-  const opts = b.missing.map((o) => ({ value: o.id, label: `${formatOrderNumber(o.number)} · ${o.customer ?? "—"} · ${brl(o.total)}`,
-    hint: `${CH[o.channel] ?? o.channel} · ${br(o.day)}${o.doc ? ` · ${docFmt(o.doc)}` : ""}` }));
+  // para cada nota, primeiro os pedidos do mesmo CPF/CNPJ e mesmo valor, depois mesmo valor, depois o resto
+  const optsFor = (doc: string | null, total: string) => {
+    const score = (o: (typeof b.missing)[number]) => (o.doc && o.doc === doc ? 2 : 0) + (parseMoney(o.total) === parseMoney(total) ? 1 : 0);
+    return [...b.missing].sort((x, y) => score(y) - score(x) || y.number - x.number).map((o) => ({ value: o.id,
+      label: `${score(o) === 3 ? "★ " : ""}${formatOrderNumber(o.number)} · ${brl(o.total)} · ${o.customer ?? "—"}`,
+      hint: `${CH[o.channel] ?? o.channel} · ${br(o.day)}` }));
+  };
 
   return (
     <>
@@ -38,24 +43,29 @@ export default async function Page() {
       {b.unlinked.length > 0 && (
         <section className="card" style={{ marginTop: 16 }}>
           <div className="card-head"><h2>Notas sem pedido ({b.unlinked.length})</h2>
-            <span className="muted small">não deu para ter certeza de qual pedido é: escolha você</span></div>
-          <div className="table-wrap"><table>
-            <thead><tr><th>Nota</th><th>Cliente na nota</th><th>Valor</th><th style={{ minWidth: 340 }}>É do pedido</th></tr></thead>
-            <tbody>{b.unlinked.map((n) => (
-              <tr key={n.id}>
-                <td className="nowrap"><b>NF {n.number}</b><div className="muted small">{br(n.issued)}</div></td>
-                <td>{n.dest_name ?? "—"}<div className="muted small">{docFmt(n.dest_doc)}</div></td>
-                <td className="money">{brl(n.total)}</td>
-                <td>{manage ? (
+            <span className="muted small">não deu para ter certeza de qual pedido é: escolha você (★ = mesmo CPF/CNPJ e mesmo valor)</span></div>
+          <div className="note-rows">{b.unlinked.map((n) => (
+            <div key={n.id} className="note-row">
+              <div className="note-id"><b>NF {n.number}</b><div className="muted small">{br(n.issued)}</div></div>
+              <div className="note-who">{n.dest_name ?? "—"}<div className="muted small">{docFmt(n.dest_doc)}</div></div>
+              <div className="money note-val">{brl(n.total)}</div>
+              {manage && (
+                <div className="row note-act" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                   <ActionForm action={linkNoteAction} inline>
                     <input type="hidden" name="invoiceId" value={n.id} />
                     <div className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                      <SearchSelect name="orderId" options={opts} required ariaLabel={`Pedido da NF ${n.number}`} placeholder="Busque o pedido, cliente ou valor…" />
+                      <SearchSelect name="orderId" options={optsFor(n.dest_doc, n.total)} required ariaLabel={`Pedido da NF ${n.number}`}
+                        placeholder="Pedido, cliente ou valor…" style={{ minWidth: 300 }} />
                       <Submit className="btn btn-sm" pendingText="Ligando…">Ligar</Submit>
                     </div>
-                  </ActionForm>) : "—"}</td>
-              </tr>))}</tbody>
-          </table></div>
+                  </ActionForm>
+                  <ActionForm action={noOrderAction} inline confirm={`A NF ${n.number} não é de nenhum pedido (teste ou nota avulsa)?`}>
+                    <input type="hidden" name="invoiceId" value={n.id} /><input type="hidden" name="noOrder" value="1" />
+                    <Submit className="btn btn-ghost btn-sm" pendingText="…">Não é de pedido</Submit>
+                  </ActionForm>
+                </div>)}
+            </div>))}
+          </div>
         </section>
       )}
 
@@ -83,9 +93,14 @@ export default async function Page() {
                 <td>{n.dest_name ?? "—"}<div className="muted small">{docFmt(n.dest_doc)}</div></td>
                 <td className="money">{brl(n.total)}</td>
                 <td>{n.order_id ? <><Link href={`/app/pedidos/${n.order_id}`}>{formatOrderNumber(Number(n.order_number))}</Link>
-                  <div className="muted small">{n.link_kind === "manual" ? "ligada à mão" : "ligada sozinha"}</div></> : <span className="muted">sem pedido</span>}</td>
+                  <div className="muted small">{n.link_kind === "manual" ? "ligada à mão" : "ligada sozinha"}</div></> : <span className="muted">{n.no_order ? "não é de pedido" : "sem pedido"}</span>}</td>
                 <td className="nowrap" style={{ textAlign: "right" }}>
                   <a className="btn btn-ghost btn-sm" href={`/api/v1/notas/${n.id}`}>XML</a>
+                  {manage && n.no_order && (
+                    <ActionForm action={noOrderAction} inline>
+                      <input type="hidden" name="invoiceId" value={n.id} /><input type="hidden" name="noOrder" value="0" />
+                      <Submit className="btn btn-ghost btn-sm" pendingText="…">desfazer</Submit>
+                    </ActionForm>)}
                   {manage && n.order_id && (
                     <ActionForm action={linkNoteAction} inline confirm={`Desligar a NF ${n.number} do pedido?`}>
                       <input type="hidden" name="invoiceId" value={n.id} /><input type="hidden" name="orderId" value="" />

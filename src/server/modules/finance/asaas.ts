@@ -60,7 +60,7 @@ async function asaasGet<T>(path: string, f: typeof fetch): Promise<T> {
 }
 
 const money = (v: number | string | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v).toFixed(2));
-const digits = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
+const digits = (s: string | null | undefined) => (s ?? "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();   // CNPJ alfanumérico (2026)
 const norm = (s: string | null | undefined) => (s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** Busca tudo no Asaas (sem tocar no banco). */

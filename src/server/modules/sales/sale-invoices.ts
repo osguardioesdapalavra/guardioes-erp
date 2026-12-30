@@ -32,7 +32,8 @@ const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@"
 type Node = Record<string, unknown>;
 const o = (v: unknown): Node => (v && typeof v === "object" && !Array.isArray(v) ? (v as Node) : {});
 const t = (v: unknown) => (v === undefined || v === null ? "" : typeof v === "object" ? String(o(v)["#text"] ?? "") : String(v)).trim();
-const digits = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
+/** CPF/CNPJ só com letras e números (o CNPJ alfanumérico de 2026 tem letras). */
+const digits = (s: string | null | undefined) => (s ?? "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
 
 /** Lê um XML do Base: NF-e (nfeProc) ou evento de cancelamento (procEventoNFe 110111). */
 export function parseSaleXml(xml: string): SaleNote | CancelNote {
@@ -42,7 +43,7 @@ export function parseSaleXml(xml: string): SaleNote | CancelNote {
   const inf = o(ev.infEvento);
   if (t(inf.tpEvento)) {
     if (t(inf.tpEvento) !== "110111") throw new Error("evento que não é cancelamento.");
-    const key = digits(t(inf.chNFe));
+    const key = t(inf.chNFe).replace(/\D/g, "");
     if (key.length !== 44) throw new Error("cancelamento sem chave de acesso.");
     return { kind: "cancel", accessKey: key };
   }
@@ -52,7 +53,7 @@ export function parseSaleXml(xml: string): SaleNote | CancelNote {
   const ide = o(infNFe.ide);
   if (!t(ide.nNF)) throw new Error("não é uma NF-e.");
   const prot = o(o(proc.protNFe).infProt);
-  const key = digits(t(prot.chNFe)) || digits(String(infNFe["@Id"] ?? ""));
+  const key = t(prot.chNFe).replace(/\D/g, "") || String(infNFe["@Id"] ?? "").replace(/\D/g, "");
   if (key.length !== 44) throw new Error("NF-e sem chave de acesso.");
   const dest = o(infNFe.dest);
   const total = t(o(o(infNFe.total).ICMSTot).vNF);
@@ -141,7 +142,7 @@ const dayDiff = (a: string, b: string) => Math.abs(Date.parse(`${a}T12:00:00Z`) 
 /** Liga sozinho as notas soltas a UM pedido: mesmo CPF/CNPJ, mesmo valor, pedido de até 90 dias antes a 15 depois da nota (às vezes o pedido é lançado depois). */
 async function autoLinkTx(tx: Tx, ctx: TenantCtx, actor: Actor) {
   const free = await tx.select().from(salesInvoices)
-    .where(and(isNull(salesInvoices.orderId), eq(salesInvoices.canceled, false))).orderBy(salesInvoices.issuedOn, salesInvoices.number);
+    .where(and(isNull(salesInvoices.orderId), eq(salesInvoices.canceled, false), eq(salesInvoices.noOrder, false))).orderBy(salesInvoices.issuedOn, salesInvoices.number);
   if (!free.length) return [];
   const cands = await candidatesTx(tx);
   const used = new Set<string>();
@@ -190,6 +191,18 @@ async function unlinkTx(tx: Tx, ctx: TenantCtx, actor: Actor, invoiceId: string,
 
 const linkSchema = z.object({ invoiceId: z.uuid(), orderId: z.union([z.literal(""), z.uuid()]).transform((v) => v || null) });
 
+/** "Não é de pedido" (nota de teste ou avulsa): sai da lista de pendências. Desfazer: noOrder=false. */
+export async function markNoOrder(actor: Actor, invoiceId: string, noOrder: boolean) {
+  return runAs(actor, "sales.manage", async (tx, ctx) => {
+    const [n] = await tx.select().from(salesInvoices).where(eq(salesInvoices.id, invoiceId)).for("update");
+    if (!n) throw new DomainError("not_found", "Nota não encontrada.");
+    if (noOrder && n.orderId) await unlinkTx(tx, ctx, actor, n.id, "Marcada como nota sem pedido");
+    await tx.update(salesInvoices).set({ noOrder }).where(eq(salesInvoices.id, n.id));
+    await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: noOrder ? "sales.invoice.no_order" : "sales.invoice.no_order_undone",
+      entityType: "sales_invoice", entityId: n.id, data: { invoice: n.number }, ip: actor.ip });
+  });
+}
+
 /** Liga (ou desliga) à mão uma nota a um pedido. */
 export async function linkSaleInvoice(actor: Actor, input: z.input<typeof linkSchema>) {
   const d = parseOrThrow(linkSchema, input);
@@ -210,12 +223,12 @@ export async function linkSaleInvoice(actor: Actor, input: z.input<typeof linkSc
 export async function saleInvoicesBoard(actor: Actor) {
   return runAs(actor, "sales.read", async (tx) => {
     const notes = (await tx.execute(sql`
-      select s.id, s.number, s.series, s.issued_on::text as issued, s.dest_name, s.dest_doc, s.total::text as total, s.canceled,
+      select s.id, s.number, s.series, s.issued_on::text as issued, s.dest_name, s.dest_doc, s.total::text as total, s.canceled, s.no_order,
              s.link_kind, o.id as order_id, o.number::int as order_number
         from erp.sales_invoices s left join erp.orders o on o.id = s.order_id
        order by s.issued_on desc, s.number desc limit 500`)) as unknown as {
         id: string; number: number; series: string | null; issued: string; dest_name: string | null; dest_doc: string | null; total: string;
-        canceled: boolean; link_kind: string | null; order_id: string | null; order_number: number | null }[];
+        canceled: boolean; no_order: boolean; link_kind: string | null; order_id: string | null; order_number: number | null }[];
     const missing = (await tx.execute(sql`
       select o.id, o.number::int as number, o.channel, o.modality, o.total::text as total, (o.created_at at time zone 'America/Sao_Paulo')::date::text as day,
              coalesce(c.trade_name, c.name, o.customer_name) as customer, c.doc
@@ -223,7 +236,7 @@ export async function saleInvoicesBoard(actor: Actor) {
        where o.status <> 'cancelado' and o.modality not in ('cortesia', 'consignacao') and o.total > 0 and o.invoice_number is null
          and o.created_at >= now() - interval '120 days'
        order by o.number desc`)) as unknown as { id: string; number: number; channel: string; modality: string; total: string; day: string; customer: string | null; doc: string | null }[];
-    return { notes, unlinked: notes.filter((n) => !n.order_id && !n.canceled), missing };
+    return { notes, unlinked: notes.filter((n) => !n.order_id && !n.canceled && !n.no_order), missing };
   });
 }
 

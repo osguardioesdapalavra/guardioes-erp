@@ -4,7 +4,7 @@ import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { financeOverview } from "@/server/modules/finance/finance";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { createOrder, getOrder } from "@/server/modules/sales/orders";
-import { importSaleInvoices, linkSaleInvoice, parseSaleXml, saleInvoicesBoard } from "@/server/modules/sales/sale-invoices";
+import { importSaleInvoices, linkSaleInvoice, markNoOrder, parseSaleXml, saleInvoicesBoard } from "@/server/modules/sales/sale-invoices";
 import { addDays, todayIn } from "@/server/lib/dates";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
@@ -70,6 +70,9 @@ describe("notas fiscais de venda (XML do Base)", () => {
     expect((await getOrder(actor, ml1.id)).order.invoiceNumber).toBe("7");
     b = await saleInvoicesBoard(actor);
     expect(b.missing).toHaveLength(0);
+    // a NF 1 era teste: "não é de pedido" tira da lista
+    await markNoOrder(actor, b.unlinked.find((n) => n.number === 1)!.id, true);
+    expect((await saleInvoicesBoard(actor)).unlinked.map((n) => n.number)).toEqual([8]);
 
     // cancelamento no Base desliga a nota do pedido
     const key = parseSaleXml(files[0].content).accessKey;

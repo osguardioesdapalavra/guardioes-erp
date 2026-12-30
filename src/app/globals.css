@@ -953,3 +953,8 @@ table.weekcash tr.wc-end td { background: var(--surface-2); }
 .ml-day.late .ml-day-head b { color: var(--danger); }
 .steps-list { margin: 0; padding-left: 20px; display: grid; gap: 10px; line-height: 1.5; }
 .steps-list code { background: var(--surface-2); padding: 1px 6px; border-radius: 6px; font-size: 12.5px; word-break: break-all; }
+/* lista do buscador nunca fica mais estreita que o texto pede (em tabelas a coluna pode ser estreita) */
+.ss-list { right: auto; width: max(100%, min(440px, 90vw)); }
+.note-rows { display: grid; gap: 8px; }
+.note-row { display: grid; grid-template-columns: 90px minmax(160px, 1fr) 100px auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+@media (max-width: 900px) { .note-row { grid-template-columns: 80px 1fr 90px; } .note-act { grid-column: 1 / -1; } }

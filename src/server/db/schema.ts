@@ -1463,6 +1463,7 @@ export const salesInvoices = erp.table("sales_invoices", {
   canceled: boolean("canceled").notNull().default(false),
   orderId: uuid("order_id"),
   linkKind: text("link_kind").$type<"auto" | "manual">(),
+  noOrder: boolean("no_order").notNull().default(false),
   xml: text("xml").notNull(),
   createdBy: uuid("created_by"),
   createdAt: ts("created_at").notNull().defaultNow(),

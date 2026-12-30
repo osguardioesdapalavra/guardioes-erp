@@ -220,6 +220,19 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.goto("/app/pedidos/notas");
   await expect(page.getByRole("heading", { name: "Importar notas do Base" })).toBeVisible();
   await expect(page.getByRole("heading", { name: /Pedidos sem nota/ })).toBeVisible();
+  // uma nota de teste sem pedido: aparece para ligar à mão, com o buscador largo
+  const key = "42261270558572000176550010000000991904766737";
+  const xml = `<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe"><NFe><infNFe Id="NFe${key}"><ide><nNF>99</nNF><serie>1</serie><dhEmi>2026-12-18T10:00:00-03:00</dhEmi><tpNF>1</tpNF></ide>`
+    + `<emit><CNPJ>12ABC34501DE35</CNPJ></emit><dest><CPF>52998224725</CPF><xNome>TESTE NOTA</xNome></dest><total><ICMSTot><vNF>39.90</vNF></ICMSTot></total></infNFe></NFe>`
+    + `<protNFe><infProt><chNFe>${key}</chNFe><cStat>100</cStat></infProt></protNFe></nfeProc>`;
+  await page.locator("#notes-files").setInputFiles({ name: "99.xml", mimeType: "text/xml", buffer: Buffer.from(xml) });
+  await page.getByRole("button", { name: "Importar notas" }).click();
+  await expect(page.getByText(/1 nota\(s\) lida\(s\)/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: /Notas sem pedido \(1\)/ })).toBeVisible();
+  await page.getByLabel("Pedido da NF 99").click();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44f-nota-ligar.png`, fullPage: false });
+  await page.keyboard.press("Escape");
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/44e-notas.png`, fullPage: true });
   await page.goto("/app/financeiro/resultado");
   await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Lançamentos" }).click();
