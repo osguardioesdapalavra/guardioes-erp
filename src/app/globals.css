@@ -921,3 +921,4 @@ table.weekcash tr.wc-end td { background: var(--surface-2); }
 .row-warn td { background: var(--warn-bg); }
 .clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 260px; }
 .consig-table td { vertical-align: top; }
+.card.glance { margin-bottom: 4px; }

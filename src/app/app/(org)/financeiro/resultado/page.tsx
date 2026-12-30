@@ -25,7 +25,7 @@ function lines(c: MonthResult, p: MonthResult): Row[] {
   const prevOf = (list: { category: string; v: bigint }[], cat: string) => list.find((x) => x.category === cat)?.v ?? 0n;
   const merge = (a: { category: string; v: bigint }[], b: { category: string; v: bigint }[]) => [...new Set([...a, ...b].map((x) => x.category))];
   return [
-    { label: "Vendas (pedidos pagos no mês)", cur: c.gross, prev: p.gross, sign: "+", hint: `${c.orders} pedido(s), pelo preço antes dos descontos` },
+    { label: "Vendas do mês (recebidas ou não)", cur: c.gross, prev: p.gross, sign: "+", hint: `${c.orders} pedido(s), pelo preço antes dos descontos; consignado entra no acerto` },
     ...(c.otherIncome || p.otherIncome ? [{ label: "Outras receitas", cur: c.otherIncome, prev: p.otherIncome, sign: "+" as const }] : []),
     { label: "Tarifas dos canais (Mercado Pago/Livre)", cur: c.fees, prev: p.fees, sign: "−" },
     ...merge(c.deductionsOther, p.deductionsOther).map((cat) => ({ label: cat, cur: prevOf(c.deductionsOther, cat), prev: prevOf(p.deductionsOther, cat), sign: "−" as const })),
@@ -51,7 +51,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   return (
     <>
       <div className="page-head">
-        <div><h1>Financeiro</h1><p>Quanto o negócio ganhou no mês: vendas − tarifas − custo do que foi vendido − despesas.</p></div>
+        <div><h1>Financeiro</h1><p>O que aconteceu no mês: quanto vendeu, quanto recebeu, quanto falta receber, e quanto o negócio ganhou (vendas − tarifas − custo do que foi vendido − despesas).</p></div>
       </div>
       <FinTabs on="resultado" />
 
@@ -64,10 +64,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         {r.month === r.today.slice(0, 7) && <span className="badge info">mês em andamento</span>}
       </div>
 
+      <section className="card glance" aria-label="O mês numa olhada">
+        <div className="card-head"><h2>O mês numa olhada</h2><span className="muted small">vendido não é recebido: a venda conta quando acontece; o dinheiro, quando entra</span></div>
+        <div className="fin-kpis" style={{ marginTop: 0 }}>
+          <div className="tile"><div className="label">Vendido</div><div className="value sm">{formatBRL(rev)}</div>
+            <div className="hint">{c.orders} pedido(s) · {c.packs} pacotes · o mesmo número do Comercial</div></div>
+          <div className="tile ok"><div className="label">Recebido no mês</div><div className="value sm">{formatBRL(c.cash.received)}</div>
+            <div className="hint">tudo o que entrou nas contas (vendas deste mês e de antes)</div></div>
+          <div className="tile"><div className="label">A receber das vendas do mês</div><div className="value sm">{formatBRL(c.cash.due + c.cash.unbilled)}</div>
+            <div className="hint">{formatBRL(c.cash.due)} a vencer{c.cash.unbilled > 0n ? ` · ${formatBRL(c.cash.unbilled)} sem nota/boleto (${c.cash.unbilledOrders} pedido(s): fature)` : ""}</div></div>
+          <div className={`tile ${c.cash.late > 0n || c.cash.lateAll > 0n ? "danger" : ""}`}><div className="label">Atrasado</div><div className="value sm">{formatBRL(c.cash.late)}</div>
+            <div className="hint">{c.cash.late > 0n ? `${c.cash.lateOrders} pedido(s) deste mês vencido(s)` : "nada vencido das vendas do mês"}
+              {c.cash.lateAll > c.cash.late && <> · <Link href="/app/financeiro?d=receber&st=vencidos">{formatBRL(c.cash.lateAll)} atrasado no total</Link></>}</div></div>
+        </div>
+      </section>
+
+      <h2 style={{ margin: "20px 0 8px", fontSize: 18 }}>Resultado</h2>
       <section className="fin-kpis" aria-label="Resumo do mês">
-        <div className="tile"><div className="label">Vendas</div><div className="value sm">{formatBRL(c.received + c.otherIncome)}</div><div className="hint">{c.orders} pedido(s) · ticket {formatBRL(c.avgTicket)}{c.discounts + c.freightSubsidy > 0n ? <> · <Link href={`/app/financeiro/cupons${r.month === r.today.slice(0, 7) ? "" : `?m=${r.month}`}`}>{formatBRL(c.discounts + c.freightSubsidy)} em descontos</Link></> : null}</div></div>
+        <div className="tile"><div className="label">Vendas</div><div className="value sm">{formatBRL(rev)}</div><div className="hint">{c.orders} pedido(s) · ticket {formatBRL(c.avgTicket)}{c.discounts + c.freightSubsidy > 0n ? <> · <Link href={`/app/financeiro/cupons${r.month === r.today.slice(0, 7) ? "" : `?m=${r.month}`}`}>{formatBRL(c.discounts + c.freightSubsidy)} em descontos</Link></> : null}</div></div>
         <div className={`tile ${c.contribution < 0n ? "danger" : ""}`}><div className="label">Margem de contribuição</div><div className="value sm">{c.mcPct === null ? "—" : `${c.mcPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</div>
-          <div className="hint">{formatBRL(c.contribution)} de cada venda sobra para as fixas</div></div>
+          <div className="hint">{c.packs > 0 ? <><b>{formatBRL(c.contribution / BigInt(c.packs))} por pacote</b> vendido ({c.packs} pacotes) · </> : null}sobraram {formatBRL(c.contribution)} no mês para pagar as fixas</div></div>
         <div className="tile"><div className="label">Despesas fixas</div><div className="value sm">{formatBRL(c.fixed)}</div><div className="hint">anúncios, sistemas, contador, testes…</div></div>
         <div className={`tile ${c.result < 0n ? "danger" : "ok"}`}><div className="label">{c.result < 0n ? "Prejuízo" : "Lucro"}</div><div className="value sm">{formatBRL(c.result)}</div>
           <div className="hint">{rev > 0n ? `${pctOf(c.result, rev)} das vendas` : "sem vendas no mês"}</div></div>
@@ -80,7 +96,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         ) : (
           <>
             <p style={{ margin: "0 0 10px", fontSize: 17 }}>Para cobrir as despesas fixas do mês é preciso vender <b>{formatBRL(c.breakEven)}</b>
-              {c.avgTicket > 0n && <> (≈ <b>{Math.ceil(Number(c.breakEven) / Number(c.avgTicket))} pedido(s)</b> no ticket médio)</>}.</p>
+              {c.packs > 0 && c.contribution > 0n ? <> (≈ <b>{Math.ceil(Number(c.fixed) / (Number(c.contribution) / c.packs)).toLocaleString("pt-BR")} pacotes</b> no mês, a {formatBRL(c.contribution / BigInt(c.packs))} de margem cada)</>
+                : c.avgTicket > 0n && <> (≈ <b>{Math.ceil(Number(c.breakEven) / Number(c.avgTicket))} pedido(s)</b> no ticket médio)</>}.</p>
             <div className="goalbar-track" style={{ height: 16 }} role="img" aria-label={`Vendeu ${formatBRL(rev)} de ${formatBRL(c.breakEven)}`}>
               <div className="goalbar-fill" style={{ width: `${Math.min(100, Number((rev * 100n) / (c.breakEven || 1n)))}%`, background: rev >= c.breakEven ? "var(--ok)" : "var(--navy-2)" }} />
             </div>
@@ -103,7 +120,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
               </tr>))}</tbody>
           </table></div>
           <p className="muted small" style={{ marginTop: 8 }}>
-            Vendas pela data do pagamento. Despesas pela data de vencimento (pagas ou não). Compra de material não é despesa: vira estoque e entra como custo quando o produto é vendido.
+            Vendas pela data em que aconteceram (site e balcão: quando pagou; a prazo: dia do pedido; consignado: no acerto). Despesas pela data de vencimento (pagas ou não). Compra de material não é despesa: vira estoque e entra como custo quando o produto é vendido.
           </p>
         </section>
         <section className="card" style={{ marginTop: 0 }}>

@@ -191,6 +191,15 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(page.locator("table.weekcash").first()).toBeVisible();
   await expect(page.locator("svg.chart.mbal").first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/44-visao-financeira.png`, fullPage: true });
+
+  // resultado: vendido × recebido × a receber, e margem por pacote
+  await page.goto("/app/financeiro/resultado");
+  const glance = page.locator("section.glance");
+  await expect(glance).toContainText("Vendido");
+  await expect(glance).toContainText("Recebido no mês");
+  await expect(glance).toContainText("A receber das vendas do mês");
+  await expect(page.getByText(/por pacote/).first()).toBeVisible();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44b-resultado.png`, fullPage: true });
   await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Lançamentos" }).click();
   await page.getByLabel("Buscar", { exact: true }).fill("Shalom");
   await page.getByRole("button", { name: "Filtrar" }).click();

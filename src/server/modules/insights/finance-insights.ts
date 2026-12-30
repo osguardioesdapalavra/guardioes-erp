@@ -12,6 +12,7 @@
  * Transferências entre contas ficam fora de tudo, menos do saldo. Valor que conta:
  * a receber = bruto − tarifa; a pagar = valor + juros.
  */
+import { saleDay } from "@/server/modules/commercial/metrics";
 import { inArray, sql } from "drizzle-orm";
 import type { Tx } from "@/server/db/client";
 import { items } from "@/server/db/schema";
@@ -187,17 +188,19 @@ const groupOf = (cat: string) => RESULT_GROUP[cat] ?? "fixa";
 
 export async function monthResultTx(tx: Tx, tz: string, month: string) {
   const start = monthStart(month), end = monthEnd(month);
-  const inMonth = sql`(o.paid_at at time zone ${tz})::date between ${start}::date and ${end}::date`;
+  // 30/12/2026 (pedido do Daniel): a venda conta no mês em que aconteceu, não quando foi paga — o mesmo critério do Comercial.
+  // Site e balcão: quando pagou (é quando a venda fecha). Faturada (a prazo): no dia do pedido. Consignado: só no acerto.
+  const inMonth = sql`o.modality in ('venda', 'faturada') and ${saleDay(tz)} between ${start}::date and ${end}::date`;
   const [s] = await tx.execute(sql`
     select count(*)::int as n, coalesce(sum(o.total), 0)::text as gross,
            coalesce(sum(o.discount), 0)::text as disc,
            coalesce(sum(case when (o.price_detail->'cupom'->>'descFrete') ~ '^[0-9]+(\.[0-9]+)?$' then (o.price_detail->'cupom'->>'descFrete')::numeric else 0 end), 0)::text as dfrete,
            coalesce((select sum(e.fee) from erp.fin_entries e where e.order_id = any(array_agg(o.id)) and e.status <> 'cancelado'), 0)::text as fees
-      from erp.orders o where o.paid_at is not null and o.status <> 'cancelado' and ${inMonth}`) as unknown as [{ n: number; gross: string; disc: string; dfrete: string; fees: string }];
+      from erp.orders o where o.status <> 'cancelado' and ${inMonth}`) as unknown as [{ n: number; gross: string; disc: string; dfrete: string; fees: string }];
   // custo do que foi vendido: itens dos pedidos abertos até o estoque × custo médio atual
   const lines = await tx.execute(sql`
     select oi.item_id as "itemId", sum(oi.qty)::int as qty from erp.order_items oi join erp.orders o on o.id = oi.order_id
-     where o.paid_at is not null and o.status <> 'cancelado' and ${inMonth} group by 1`) as unknown as { itemId: string; qty: number }[];
+     where o.status <> 'cancelado' and ${inMonth} group by 1`) as unknown as { itemId: string; qty: number }[];
   let cogs = 0n;
   let packs = 0;
   if (lines.length) {
@@ -221,6 +224,27 @@ export async function monthResultTx(tx: Tx, tz: string, month: string) {
            coalesce(sum(total_cost) filter (where purpose = 'producao' and good = 0), 0)::text as losses
       from erp.print_jobs
      where status = 'lancado' and printed_on between ${start}::date and ${end}::date`) as unknown as [{ tests: string; losses: string }];
+  // ---- vendido × recebido × a receber (o mês numa olhada)
+  const today = todayIn(tz);
+  const [cash] = await tx.execute(sql`
+    with v as (
+      select o.id, o.total, o.modality, o.invoice_number,
+             coalesce((select sum(e.amount - e.fee) from erp.fin_entries e where e.order_id = o.id and e.direction = 'receber' and e.status = 'liquidado'), 0) as recv,
+             coalesce((select sum(e.amount) from erp.fin_entries e where e.order_id = o.id and e.direction = 'receber' and e.status = 'aberto' and e.due_on >= ${today}::date), 0) as due,
+             coalesce((select sum(e.amount) from erp.fin_entries e where e.order_id = o.id and e.direction = 'receber' and e.status = 'aberto' and e.due_on < ${today}::date), 0) as late,
+             (select count(*) from erp.fin_entries e where e.order_id = o.id and e.direction = 'receber' and e.status <> 'cancelado') as entries
+        from erp.orders o where o.status <> 'cancelado' and ${inMonth})
+    select coalesce(sum(due), 0)::text as due, coalesce(sum(late), 0)::text as late,
+           coalesce(sum(case when entries = 0 and paid is null then total else 0 end), 0)::text as unbilled,
+           count(*) filter (where entries = 0 and paid is null)::int as unbilled_n,
+           count(*) filter (where late > 0)::int as late_n,
+           (select coalesce(sum(e.amount - e.fee), 0) from erp.fin_entries e
+             where e.direction = 'receber' and e.status = 'liquidado' and e.transfer_id is null and e.category is distinct from 'Aporte do sócio'
+               and e.settled_on between ${start}::date and ${end}::date)::text as received_all,
+           (select coalesce(sum(e.amount - e.fee), 0) from erp.fin_entries e
+             where e.direction = 'receber' and e.status = 'aberto' and e.transfer_id is null and e.due_on < ${today}::date)::text as late_all
+      from (select v.*, (select o.paid_at from erp.orders o where o.id = v.id) as paid from v) v`) as unknown as
+      [{ due: string; late: string; unbilled: string; unbilled_n: number; late_n: number; received_all: string; late_all: string }];
   const pay = cats.filter((c) => c.direction === "pagar").map((c) => ({ category: c.category, v: parseMoney(c.v), group: groupOf(c.category) }));
   const rec = cats.filter((c) => c.direction === "receber");
   const sum = (g: string) => pay.filter((p) => p.group === g).reduce((a, p) => a + p.v, 0n);
@@ -249,6 +273,8 @@ export async function monthResultTx(tx: Tx, tz: string, month: string) {
     variable, variableCats: [...(dfrete > 0n ? [{ category: "Frete subsidiado por cupom", v: dfrete }] : []), ...byCat("variavel")], contribution, mcPct, fixed, fixedCats: [...byCat("fixa"), ...(testCost > 0n ? [{ category: "Testes e protótipos (filamento e máquina)", v: testCost }] : []),
       ...(lossCost > 0n ? [{ category: "Perdas de produção (bandejas que falharam)", v: lossCost }] : [])],
     result, breakEven, avgTicket: s.n ? received / BigInt(s.n) : 0n,
+    cash: { received: parseMoney(cash.received_all), due: parseMoney(cash.due), late: parseMoney(cash.late), lateOrders: cash.late_n,
+      unbilled: parseMoney(cash.unbilled), unbilledOrders: cash.unbilled_n, lateAll: parseMoney(cash.late_all) },
     below: { investments: sum("investimento"), investmentCats: byCat("investimento"), withdrawals: sum("retirada"), contributions, stockPurchases: sum("estoque") },
   };
 }

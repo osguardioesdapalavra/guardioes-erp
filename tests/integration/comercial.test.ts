@@ -12,6 +12,8 @@ import { moveStock } from "@/server/modules/inventory/inventory";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
 import { cancelOrder, createOrder, markPaid } from "@/server/modules/sales/orders";
 import { addDays, todayIn } from "@/server/lib/dates";
+import { monthResult } from "@/server/modules/insights/finance-insights";
+import { parseMoney } from "@/server/lib/money";
 import { adminSql, makeOrg, resetDb } from "../helpers";
 
 beforeEach(resetDb);
@@ -70,6 +72,11 @@ describe("comercial", () => {
     expect(m.totals).toMatchObject({ pacotes: 3 + 30 + 4, pedidos: 3, clientes: 2, novos: 2 });
     // saída de pacotes (não é venda): vendidos sem o acerto (já saíram na remessa) + consignado entregue + cortesia
     expect(m.outflow).toMatchObject({ vendidos: 33, vendidosTotal: 37, brindes: { pacotes: 2 }, consignado: { pacotes: 10, pedidos: 1 }, total: 45 });
+    // Resultado do mês com o mesmo critério: a faturada não paga conta como vendida e aparece em "a receber"
+    const { cur } = await monthResult(actor);
+    expect(cur.orders).toBe(m.totals.pedidos);
+    expect(cur.cash.due + cur.cash.unbilled).toBe(parseMoney(v2.total) + 11200n);   // faturada + acerto do consignado (4 vendidos)
+    expect(cur.cash.late).toBe(0n);
     expect(m.totals.faturamento).toBe(11970n + 149700n + 11200n);
     const a = m.bySeller.find((s) => s.key === ana.id)!;
     expect(a).toMatchObject({ pacotes: 34, pedidos: 2, faturamento: 160900n, commission: 8045n });
