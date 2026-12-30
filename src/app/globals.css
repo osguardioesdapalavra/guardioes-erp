@@ -927,3 +927,19 @@ table.weekcash tr.wc-end td { background: var(--surface-2); }
 .box-rule table td, .box-rule table th { text-align: center; }
 .box-rule table td:nth-child(-n+2), .box-rule table th:nth-child(-n+2) { text-align: left; }
 .box-rule-list { margin: 10px 0 2px; padding-left: 18px; line-height: 1.6; }
+.box-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.box-totals ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.box-totals li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+.box-sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.box-card { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; break-inside: avoid; background: var(--surface); }
+.box-card h3 { margin: 0 0 6px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+.box-card ul { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.box-card li { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.box-card li .ck { width: 14px; height: 14px; border: 1.5px solid var(--ink-2, #555); border-radius: 3px; flex: none; }
+.box-card li b { margin-left: auto; }
+.box-card .kind-mitica { background: var(--warn-bg); }
+@media print {
+  .side, .topbar, .no-print { display: none !important; }
+  .box-sheet { grid-template-columns: repeat(3, 1fr); }
+  .box-card { border-color: #999; }
+}

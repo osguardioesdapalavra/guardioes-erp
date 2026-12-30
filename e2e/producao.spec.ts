@@ -151,6 +151,20 @@ test("impressora, ficha, bandeja, embalagem e painel", async ({ page }) => {
   await emb.getByRole("button", { name: "Lançar embalagem" }).click();
   await expect(page.locator(".toast-tx").last()).toBeVisible();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
+  // passo 3 · montar caixas de 15: 2 caixas (nº 1 e 2), folha para imprimir, desfazer a última
+  await expect(page.locator(".box-rule")).toContainText("próxima caixa: nº 1");
+  await page.locator("#embalar").getByRole("button", { name: "Montar caixas" }).click();
+  const mc = page.locator("dialog[open]");
+  await mc.getByLabel("Quantas caixas").fill("2");
+  await expect(mc.locator(".happen")).toContainText("2 Padrão");
+  await expect(mc.locator(".box-totals")).toContainText("Pedro");
+  await mc.getByRole("button", { name: "Montar 2 caixas" }).click();
+  await expect(page.getByRole("heading", { name: "Caixas nº 1 a 2" })).toBeVisible();
+  await expect(page.locator(".box-card")).toHaveCount(2);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/13a-caixas.png`, fullPage: true });
+  await page.getByRole("button", { name: "Desfazer esta montagem" }).click();
+  await expect(page.locator(".box-rule")).toContainText("próxima caixa: nº 1");
+
   // passo 3 · perda na embalagem: um sachê queimou na seladora
   await page.locator("#embalar").getByRole("button", { name: "Perda na embalagem" }).click();
   const pe = page.locator("dialog[open]");

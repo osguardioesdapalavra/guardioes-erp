@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createProductionOrder, setProductionOrderStatus } from "@/server/modules/production/op";
+import { assembleBoxes, undoBoxAssembly } from "@/server/modules/production/boxes";
 import {
   adjustPrint, deleteProfile, finishPrint, startPrint,
   cancelPack, cancelPrint, createPrinter, recordLoss, recordPack, recordPrint, saveParams, saveProfile, updatePrinter,
@@ -155,4 +156,23 @@ export async function opStatusAction(_: FormState, f: FormData): Promise<FormSta
     await setProductionOrderStatus(await actorOf(), str(f, "id"), st);
     return done(st === "concluida" ? "OP concluída." : st === "cancelada" ? "OP cancelada." : "OP reaberta.", "/app/producao");
   } catch (e) { return toFormState(e); }
+}
+
+/** Monta as próximas caixas de 15 e abre a folha para imprimir. */
+export async function assembleBoxesAction(_: FormState, f: FormData): Promise<FormState> {
+  let id: string;
+  try {
+    const r = await assembleBoxes(await actorOf(), { count: str(f, "count"), orderId: str(f, "orderId"), notes: str(f, "notes") });
+    id = r.id;
+  } catch (e) { return toFormState(e); }
+  revalidatePath("/app/producao");
+  redirect(`/app/producao/caixas/${id}`);
+}
+
+export async function undoBoxesAction(_: FormState, f: FormData): Promise<FormState> {
+  try {
+    await undoBoxAssembly(await actorOf(), str(f, "id"));
+  } catch (e) { return toFormState(e); }
+  revalidatePath("/app/producao");
+  redirect("/app/producao#embalar");
 }

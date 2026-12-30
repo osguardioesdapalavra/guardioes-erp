@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cancelPrintAction, finishPrintAction, lossAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
+import { cancelPrintAction, assembleBoxesAction, finishPrintAction, lossAction, recordPackAction, recordPrintAction, startPrintAction } from "@/app/actions/production";
 import { Esteira, loadEsteira } from "@/app/ui/esteira";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
@@ -7,6 +7,8 @@ import { formatOp, listProductionOrders } from "@/server/modules/production/op";
 import { suggestNextTrays } from "@/server/modules/production/plan";
 import { FAILURE_REASONS, FINISHING_REASONS, PACKING_REASONS, getParams, productionFormOptions } from "@/server/modules/production/production";
 import { requireTenant } from "@/server/web/session";
+import { BoxesDialog } from "./boxes-dialog";
+import { boxOverview } from "@/server/modules/production/boxes";
 import { CancelJobDialog, FigureGrid, FinishDialog, LossDialog, PackDialog, PrintDialog } from "./forms";
 import { ProdTabs } from "./tabs";
 
@@ -22,7 +24,7 @@ const short = (name: string) => name.replace(/^Guardião \d+ · /, "");
 export default async function Page() {
   const t = await requireTenant();
   if (!can(t, "production.read")) return <NoAccess />;
-  const [esteira, opt, params, openOps] = await Promise.all([loadEsteira(t), productionFormOptions(t), getParams(t), listProductionOrders(t, { open: true })]);
+  const [esteira, opt, params, openOps, boxes] = await Promise.all([loadEsteira(t), productionFormOptions(t), getParams(t), listProductionOrders(t, { open: true }), boxOverview(t)]);
   const plan = esteira.plan!, running = esteira.running!;
   const exec = can(t, "production.execute"), planP = can(t, "production.plan");
   const printProps = { printable: opt.printable, filaments: opt.filaments, printers: opt.printers, units: opt.units, profiles: opt.profiles, today: plan.today };
@@ -162,13 +164,14 @@ export default async function Page() {
         </ul>
         <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: "wrap" }}>
           {exec && opt.packs.length > 0 && <PackDialog {...packProps} qty={tot.packsToMake ? Math.min(tot.packsToMake, plan.freeFigures) || undefined : undefined} />}
+          {exec && <BoxesDialog action={assembleBoxesAction} next={boxes.next} orders={boxes.openOrders} />}
           {exec && <LossDialog {...lossBase} stage="embalagem" options={[...opt.packs, ...opt.packMaterials]} reasons={PACKING_REASONS} trigger="Perda na embalagem" />}
           <span className="muted small">Figuras saem do estoque e viram pacotes (com sachê e ficha).</span>
         </div>
 
         {/* regra decidida pelo Daniel em 07/12/2026 (doc do projeto "regra-caixa-15") */}
         <details className="box-rule" open>
-          <summary><b>Regra da caixa de 15</b> <span className="muted small">· caixas para lojista, PDV, consignado e faturado</span></summary>
+          <summary><b>Regra da caixa de 15</b> <span className="muted small">· caixas para lojista, PDV, consignado e faturado · próxima caixa: <b>nº {boxes.next}</b></span></summary>
           <div className="table-wrap" style={{ marginTop: 8 }}><table>
             <thead><tr><th>Caixa</th><th>Quando</th><th>Comuns</th><th>Incomuns</th><th>Raros</th><th>Mítico</th><th>Reluzente</th></tr></thead>
             <tbody>
@@ -185,6 +188,8 @@ export default async function Page() {
             <li><b>Reluzente:</b> só Raros e o Mítico; é a 15ª peça, a mais. Enquanto não existir, a caixa nº 50 sai como Mítica.</li>
             <li>Pacotes embaralhados dentro da caixa; o tipo da caixa não aparece por fora.</li>
           </ul>
+          {boxes.recent.length > 0 && <p className="small" style={{ margin: "6px 0 0" }}>Últimas montagens: {boxes.recent.slice(0, 5).map((b, i) => (
+            <span key={b.id}>{i ? " · " : ""}<Link href={`/app/producao/caixas/${b.id}`}>nº {b.firstNo}{b.boxCount > 1 ? `–${b.firstNo + b.boxCount - 1}` : ""}{b.customerName ? ` (${b.customerName})` : ""}</Link></span>))}</p>}
         </details>
       </section>
 

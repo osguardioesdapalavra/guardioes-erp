@@ -14,6 +14,7 @@ import { listAudit } from "@/server/modules/audit/audit";
 import { runAs } from "@/server/modules/access/context";
 import { productionDashboard } from "@/server/modules/production/dashboard";
 import { monthResult } from "@/server/modules/insights/finance-insights";
+import { assembleBoxes, boxOverview, getBoxAssembly, undoBoxAssembly } from "@/server/modules/production/boxes";
 import { todayIn } from "@/server/lib/dates";
 import { createLot, createOrder } from "@/server/modules/sales/orders";
 import { adminSql, makeOrg, resetDb } from "../helpers";
@@ -180,6 +181,25 @@ describe("produção · Ester (42 por bandeja, 49 h, 470 g, 38 boas)", () => {
     const sql = adminSql();
     const [r] = await sql`select count(*)::int as n from erp.print_jobs`;
     expect(r.n).toBe(0);
+  });
+});
+
+describe("montar caixas de 15", () => {
+  it("contagem global e contínua; guarda o plano; só desfaz a última", async () => {
+    const { actor } = await setup();
+    expect((await boxOverview(actor)).next).toBe(1);
+    const a = await assembleBoxes(actor, { count: 13 });
+    expect(a).toMatchObject({ firstNo: 1, boxCount: 13, last: 13 });
+    const b = await assembleBoxes(actor, { count: 2 });
+    expect(b).toMatchObject({ firstNo: 14, last: 15 });
+    const g = await getBoxAssembly(actor, a.id);
+    expect(g.plan.packs).toBe(195);
+    expect(g.plan.kinds).toEqual({ padrao: 11, mitica: 2, reluzente: 0 });
+    expect(g.isLast).toBe(false);
+    await expect(undoBoxAssembly(actor, a.id)).rejects.toMatchObject({ code: "invalid_state" });
+    await undoBoxAssembly(actor, b.id);
+    expect((await boxOverview(actor)).next).toBe(14);
+    await expect(assembleBoxes(actor, { count: 0 })).rejects.toMatchObject({ code: "validation" });
   });
 });
 

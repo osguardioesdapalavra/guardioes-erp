@@ -555,6 +555,21 @@ export const printProfileFilaments = erp.table("print_profile_filaments", {
   altFilamentItemId: uuid("alt_filament_item_id"),
 }, (t) => [primaryKey({ columns: [t.profileId, t.filamentItemId] })]);
 
+/** 0051: caixas de 15 montadas (contagem global e contínua). */
+export const boxAssemblies = erp.table("box_assemblies", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  firstNo: integer("first_no").notNull(),
+  boxCount: integer("box_count").notNull(),
+  orderId: uuid("order_id"),
+  customerName: text("customer_name"),
+  plan: jsonb("plan").notNull(),
+  notes: text("notes"),
+  createdBy: uuid("created_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  canceledAt: ts("canceled_at"),
+});
+
 export const printJobs = erp.table("print_jobs", {
   id: uuid("id").primaryKey().defaultRandom(),
   orgId: uuid("org_id").notNull(),
@@ -625,7 +640,7 @@ export const packJobInputs = erp.table("pack_job_inputs", {
 }, (t) => [primaryKey({ columns: [t.orgId, t.packJobId, t.itemId] })]);
 
 Object.assign(tables, {
-  production_params: productionParams, printers, print_profiles: printProfiles, print_jobs: printJobs, print_profile_filaments: printProfileFilaments, production_orders: productionOrders,
+  production_params: productionParams, printers, print_profiles: printProfiles, print_jobs: printJobs, box_assemblies: boxAssemblies, print_profile_filaments: printProfileFilaments, production_orders: productionOrders,
   pack_jobs: packJobs, pack_job_inputs: packJobInputs,
 });
 
