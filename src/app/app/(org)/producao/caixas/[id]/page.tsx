@@ -47,6 +47,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
 
       <section className="card" style={{ marginTop: 16 }}>
         <div className="card-head"><h2>Caixa por caixa</h2><span className="muted small">tique cada pacote ao colocar; embaralhe dentro da caixa</span></div>
+        {boxes.length === 0 && <p className="muted">Caixas montadas antes do ERP: só o total por personagem ficou registrado.{a.notes ? ` ${a.notes}` : ""}</p>}
         <div className="box-sheet">
           {boxes.map((b) => (
             <div key={b.no} className={`box-card ${b.kind !== "padrao" ? "kind-mitica" : ""}`}>
@@ -58,7 +59,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </div>
       </section>
 
-      {a.isLast && can(t, "production.execute") && (
+      {a.isLast && boxes.length > 0 && can(t, "production.execute") && (
         <section className="card no-print" style={{ marginTop: 16 }}>
           <ActionForm action={undoBoxesAction}>
             <input type="hidden" name="id" value={a.id} />
