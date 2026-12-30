@@ -191,6 +191,17 @@ test("catálogo e estoque de ponta a ponta", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "PLA Azul 1 kg" })).toBeVisible();
   await expect(page.getByText("PLA-AZUL-1KG").first()).toBeVisible();
 
+  // compra à mão em rolos: 2 rolos de 1 kg a R$ 118,90 dá o valor exato da nota e 2.000 g no estoque
+  const itemUrl = page.url();
+  await page.goto("/app/compras/nova");
+  await page.getByLabel("Item 1", { exact: true }).selectOption({ label: "PLA-AZUL-1KG · PLA Azul 1 kg (g)" });
+  await expect(page.getByLabel("Unidade da quantidade 1")).toHaveValue("1000");
+  await page.getByLabel("Quantidade 1", { exact: true }).fill("2");
+  await page.getByLabel("Preço 1", { exact: true }).fill("118,90");
+  await expect(page.getByText("= 2.000 g no estoque")).toBeVisible();
+  await expect(page.getByText("R$ 237,80").first()).toBeVisible();
+  await page.goto(itemUrl);
+
   // entrada, saída acima do saldo (recusada sem perder o formulário) e saída válida
   await page.getByRole("link", { name: "Movimentar" }).click();
   await page.getByRole("button", { name: "Movimentar", exact: true }).click();

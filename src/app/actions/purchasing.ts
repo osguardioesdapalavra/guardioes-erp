@@ -35,8 +35,9 @@ export async function importXmlAction(_: ImportState, f: FormData): Promise<Impo
 
 function purchaseFields(f: FormData): PurchaseInput {
   const ids = f.getAll("lineItem").map(String), descs = f.getAll("lineDesc").map(String), qtys = f.getAll("lineQty").map(String),
-    prices = f.getAll("linePrice").map(String), kinds = f.getAll("lineTreatment").map(String);
+    prices = f.getAll("linePrice").map(String), kinds = f.getAll("lineTreatment").map(String), factors = f.getAll("lineFactor").map(String);
   const lines = ids.map((itemId, i) => ({ itemId: itemId || null, description: descs[i] ?? "", qty: qtys[i] ?? "", unitPrice: prices[i] ?? "",
+    factor: factors[i] || "1", purchaseUnit: factors[i] && factors[i] !== "1" ? "RL" : null,
     treatment: (kinds[i] === "despesa" || kinds[i] === "equipamento" ? kinds[i] : "estoque") as "estoque" | "despesa" | "equipamento" }))
     .filter((l) => l.itemId || l.description.trim() || l.qty.trim());
   return {

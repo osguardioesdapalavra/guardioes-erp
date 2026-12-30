@@ -142,6 +142,17 @@ describe("compras · janela criar item", () => {
 });
 
 describe("compras · sem XML parcelada", () => {
+  it("filamento lançado à mão em rolos: 2 rolos de 1 kg a R$ 118,90 = R$ 237,80 e 2.000 g a R$ 0,1189", async () => {
+    const { actor, unit } = await setup();
+    const sup = await createSupplier(actor, { name: "3Deras" });
+    const pla = (await listItems(actor)).find((x) => x.item.sku === "FICHA-PERSONAGEM")!.item.id;   // a conta é a mesma do filamento em gramas
+    const p = (await createPurchase(actor, { supplierId: sup.id, unitId: unit, issuedOn: "2026-12-22",
+      lines: [{ itemId: pla, description: "Bambu Lab PLA", qty: 2, factor: "1000", purchaseUnit: "RL", unitPrice: "118,90" }] }))!;
+    const d = await getPurchase(actor, p.id);
+    expect(d.purchase.total).toBe("237.80");
+    expect(d.lines[0].l).toMatchObject({ stockQty: "2000.000", landedUnitCost: "0.118900" });
+  });
+
   it("parcela à mão em 3x a cada 30 dias; última parcela leva o centavo que sobra", async () => {
     const { actor, unit } = await setup();
     const sup = await createSupplier(actor, { name: "Gráfica do Bairro" });
