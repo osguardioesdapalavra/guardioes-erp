@@ -221,7 +221,9 @@ export function BalanceChart({ points, width = 720 }: { points: { d: string; v: 
       <path d={d} className="line thin" />
       {points.map((p, i) => <rect key={p.d} x={x(i) - (W - L - R) / n / 2} y={T} width={(W - L - R) / n} height={H - T - B} className="hit">
         <title>{`${ddmm(p.d)}: ${brl0(p.v)}`}</title></rect>)}
-      {[minI, maxI].filter((i, k, a) => a.indexOf(i) === k && i !== points.length - 1).map((i) => (
+      {/* maior e menor saldo; some quando cairia em cima do rótulo de hoje */}
+      {[minI, maxI].filter((i, k, a) => a.indexOf(i) === k && i !== points.length - 1
+        && !(x(points.length - 1) - x(i) < 140 && Math.abs(y(vs[i]) - y(last.v)) < 28)).map((i) => (
         <g key={i}><circle cx={x(i)} cy={y(vs[i])} r={4} className={vs[i] < 0 ? "dot neg" : "dot"} />
           <text x={x(i)} y={i === minI && y(vs[i]) + 18 < H - B - 4 ? y(vs[i]) + 18 : y(vs[i]) - 9} textAnchor="middle" className="tick strong">{brlK(vs[i])}</text></g>
       ))}
