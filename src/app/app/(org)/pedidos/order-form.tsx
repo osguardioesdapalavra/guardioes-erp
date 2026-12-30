@@ -187,6 +187,8 @@ export function OrderForm({ action, items, units, lots, tables, customers, selle
                   options={Object.entries(SETTLE_RULES).map(([value, label]) => ({ value, label }))} />
                 <Field key={`pd-${customerId}`} name="paymentDays" label="Paga quantos dias depois do acerto" inputMode="numeric" defaultValue={String(cust?.paymentDays ?? 0)} />
               </div>
+              {!editing && <Field name="soldOn" label="Data da entrega" type="date" value={soldOn} onChange={(e) => setSoldOn(e.target.value || today)} max={today}
+                help="Esqueceu de lançar? Coloque o dia em que deixou os pacotes na loja: o primeiro acerto conta a partir dela." />}
               {cust?.openConsignment && <div className="alert warn">Este cliente já tem um consignado aberto. Use <b>Repor</b> nele: <a href={`/app/pedidos/${cust.openConsignment}`}>abrir</a>.</div>}
             </>
           ) : (

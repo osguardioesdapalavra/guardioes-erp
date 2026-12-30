@@ -67,6 +67,9 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await page.getByRole("option", { name: /Novo cliente: “Papelaria Nova”/ }).click();
   await expect(page.locator("input[name=customerName]")).toHaveValue("Papelaria Nova");
   await expect(page.locator("input[name=customerDoc]")).toBeFocused();
+  // consignação esquecida: dá para lançar com a data em que os pacotes ficaram na loja
+  await page.locator(".modality-card").filter({ has: page.locator("b", { hasText: /^Consignação$/ }) }).click();
+  await expect(page.getByLabel("Data da entrega")).toBeVisible();
 
   if (SHOTS) {
     await page.goto("/app/pedidos/novo");
