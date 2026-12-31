@@ -40,7 +40,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           {manage && <VisitDialog customerId={p.id} name={p.name} className="btn btn-primary" prospect={d.isProspect} />}
         </div>
       </div>
-      <CrmTabs on="ponto" />
+      <CrmTabs on="ponto" team={can(t, "crm.team")} />
 
       {d.isProspect ? (
         <section className="crm-kpis" aria-label="Prospect">
@@ -82,13 +82,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           )}
         </section>
         <section className="card">
-          <div className="card-head"><h2>Cadastro</h2><Link className="btn btn-ghost btn-sm" href={`/app/clientes/${p.id}`}>Editar</Link></div>
+          <div className="card-head"><h2>Cadastro</h2>{can(t, "sales.read") && <Link className="btn btn-ghost btn-sm" href={`/app/clientes/${p.id}`}>Editar</Link>}</div>
           <dl className="crm-dl">
             <dt>Contato</dt><dd>{p.contactName ?? "—"}{p.phone ? ` · (${p.phone.slice(0, 2)}) ${p.phone.slice(2)}` : ""}</dd>
             <dt>Endereço</dt><dd>{p.address ?? "—"}</dd>
             <dt>Razão social</dt><dd>{p.legalName}</dd>
           </dl>
-          {can(t, "sales.manage") && <Link className="btn btn-accent btn-sm" href={`/app/pedidos/novo?cliente=${p.id}`}>Novo pedido</Link>}
+          {can(t, "sales.manage") ? <Link className="btn btn-accent btn-sm" href={`/app/pedidos/novo?cliente=${p.id}`}>Novo pedido</Link>
+            : can(t, "crm.manage") && <Link className="btn btn-accent btn-sm" href={`/app/crm/pedidos?cliente=${p.id}`}>Tirar pedido</Link>}
         </section>
       </div>
 

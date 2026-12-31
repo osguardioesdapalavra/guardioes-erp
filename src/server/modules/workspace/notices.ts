@@ -63,7 +63,7 @@ async function compute(tx: Tx, ctx: TenantCtx): Promise<Notice[]> {
         title: `Acerto atrasado: ${c.customer_name}`, text: `Era para ${br(next)}. Visite, conte o que sobrou e registre o acerto.`, href: `/app/pedidos/${c.id}`, cta: "Acertar" });
     }
   }
-  if (can(ctx, "crm.read")) {
+  if (can(ctx, "crm.team")) {
     const [r] = await q<{ n: number }>(tx, sql`select count(*)::int as n from erp.reseller_applications where status in ('novo', 'em_analise')`);
     if (r.n) out.push({ key: `revendedores:${r.n}`, urgent: false, area: "Portal do Lojista", day: today,
       title: `${r.n} loja(s) querendo revender`, text: "Cadastro feito pelo site: aprove ou recuse.", href: "/app/clientes?tipo=lojistas", cta: "Analisar" });

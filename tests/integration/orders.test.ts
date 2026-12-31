@@ -4,7 +4,7 @@ import { listItems } from "@/server/modules/catalog/catalog";
 import { seedColecaoOrigem } from "@/server/modules/catalog/seed-origem";
 import { listBalances, moveStock } from "@/server/modules/inventory/inventory";
 import { getCompany, listCompanies } from "@/server/modules/organizations/organizations";
-import { acceptInvitation, createInvitation, listRoles } from "@/server/modules/access/team";
+import { acceptInvitation, createInvitation, listRoles, updateRolePermissions } from "@/server/modules/access/team";
 import {
   advanceOrder, cancelOrder, createLot, createOrder, getOrder, listLots, listOrders, markPaid, productionDemand, updateLot, updateOrder,
 } from "@/server/modules/sales/orders";
@@ -62,7 +62,9 @@ describe("pedidos · criação e preços", () => {
   it("desconto acima de 10% exige quem pode conceder desconto", async () => {
     const { actor, org, unit, id, lot } = await setup();
     const roles = await listRoles(actor);
-    const vendedor = roles.find((r) => r.key === "vendedor")!;
+    // papel que lança pedido mas não concede desconto (o Vendedor padrão só usa o CRM)
+    const vendedor = roles.find((r) => r.key === "atendimento")!;
+    await updateRolePermissions(actor, vendedor.id, ["org.read", "sales.read", "sales.manage", "catalog.read"]);
     const inv = await createInvitation(actor, { email: "vend@teste.com", roleId: vendedor.id });
     const v = await acceptInvitation(new URL(inv.link).searchParams.get("token")!, { newAccount: { name: "Vendedor Teste", password: "Guardioes#2026" } }, {});
     const vend = { userId: v.userId, orgId: org.orgId };

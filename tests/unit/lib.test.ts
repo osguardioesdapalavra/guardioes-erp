@@ -95,7 +95,7 @@ describe("permissões e papéis padrão", () => {
   });
   it("auditor só lê", () => {
     const auditor = DEFAULT_ROLES.find((r) => r.key === "auditor")!;
-    expect(auditor.permissions.every((p) => p.endsWith(".read"))).toBe(true);
+    expect(auditor.permissions.every((p) => p.endsWith(".read") || p === "crm.team")).toBe(true);
   });
 });
 

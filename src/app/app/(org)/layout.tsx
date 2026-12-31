@@ -72,11 +72,18 @@ export default async function OrgLayout({ children }: { children: React.ReactNod
         </header>
         <main className="content">{children}</main>
         <MenuCloser />
-        <BottomNav
+        {!can(t, "sales.read") && can(t, "crm.read") ? (
+          // vendedor (só CRM): a barra de baixo é o dia dele na rua
+          <BottomNav
+            main={[{ href: "/app/crm", label: "Hoje", exact: true, icon: "crm" }, { href: "/app/crm/prospeccao", label: "Prospecção", icon: "prospect" },
+              { href: "/app/crm/pedidos", label: "Pedidos", icon: "pedidos" }, { href: "/app/crm/vendas", label: "Vendas", icon: "financeiro" }]}
+            more={[{ href: "/app/avisos", label: "Avisos", icon: "" }, { href: "/app/conta", label: "Minha conta", icon: "" }]}
+          />
+        ) : <BottomNav
           main={flat.filter((i) => ["painel", "pedidos", "producao", "financeiro"].includes(i.key)).map((i) => ({ href: i.href, label: i.label, exact: i.exact, match: i.match, icon: i.icon ?? "" }))}
           more={[...flat.filter((i) => !["painel", "pedidos", "producao", "financeiro"].includes(i.key)).map((i) => ({ href: i.href, label: i.label, match: i.match, icon: "" })),
             { href: "/app/avisos", label: "Avisos", icon: "" }, { href: "/app/configuracoes", label: "Configurações", icon: "" }]}
-        />
+        />}
       </div>
     </div>
   );

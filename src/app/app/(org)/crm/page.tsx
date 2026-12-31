@@ -27,7 +27,7 @@ export default async function Page() {
   const t = await requireTenant();
   if (!can(t, "crm.read")) return <NoAccess />;
   const manage = can(t, "crm.manage");
-  const { today, items, upcoming, summary: s } = await crmToday(t);
+  const { today, items, upcoming, summary: s, noSeller } = await crmToday(t);
   const byCity = new Map<string, typeof items>();
   for (const i of items) if (i.address) { const k = i.city ? `${i.city}${i.uf ? ` - ${i.uf}` : ""}` : "Sem cidade"; byCity.set(k, [...(byCity.get(k) ?? []), i]); }
   const noAddress = items.filter((i) => !i.address).length;
@@ -38,10 +38,13 @@ export default async function Page() {
           quem ainda não fez o 2º pedido, quem atrasou o próprio ritmo e os prospects parados.</p></div>
         <div className="row" style={{ gap: 8 }}>
           <Link className="btn btn-ghost" href="/app/crm/prospeccao">Prospecção</Link>
+          {manage && !can(t, "sales.manage") && <Link className="btn btn-ghost" href="/app/crm/pedidos">Tirar pedido</Link>}
           {manage && <Link className="btn btn-accent" href="/app/crm/prospeccao?novo=1">+ Prospect</Link>}
         </div>
       </div>
-      <CrmTabs on="hoje" />
+      <CrmTabs on="hoje" team={can(t, "crm.team")} />
+      {noSeller && <div className="alert warn" role="status">Seu usuário ainda não está ligado a um cadastro de vendedor, então a carteira está vazia.
+        Peça ao escritório para ligar você em Comercial → Vendedores.</div>}
 
       <section className="crm-kpis" aria-label="Resumo">
         <div className={`tile ${s.tarefa ? "warn" : ""}`}><div className="label">Combinado</div><div className="value sm">{s.tarefa}</div><div className="hint">tarefas de hoje e atrasadas</div></div>

@@ -22,7 +22,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
   const [rows, segments, tables, apps] = await Promise.all([
     listCustomers(t, { q, segment: sp.segmento || undefined, modality: sp.modalidade || undefined, sellerId: sp.vendedor || undefined,
       reseller: sp.tipo === "lojistas" ? true : sp.tipo === "consumidores" ? false : undefined }), customerSegments(t), priceTableNames(t),
-    can(t, "crm.read") ? allApplications(t) : Promise.resolve([] as Awaited<ReturnType<typeof allApplications>>)]);
+    can(t, "crm.team") ? allApplications(t) : Promise.resolve([] as Awaited<ReturnType<typeof allApplications>>)]);
   const pendingApps = apps.filter((a) => a.status === "novo" || a.status === "em_analise").length;
   const tipoTab = (key: string | null, label: string, dot = 0) => {
     const u = new URLSearchParams(Object.entries({ q, segmento: sp.segmento, modalidade: sp.modalidade, vendedor: sp.vendedor, tipo: key ?? undefined })

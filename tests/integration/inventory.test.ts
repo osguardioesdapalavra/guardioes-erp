@@ -174,7 +174,7 @@ describe("estoque", () => {
     await app.end();
   });
 
-  it("operador pode movimentar mas não ajustar; vendedor só consulta", async () => {
+  it("operador pode movimentar mas não ajustar; atendimento não vê estoque", async () => {
     const { actor, pla, atelie } = await setup();
     const role = async (k: string) => (await listRoles(actor)).find((r) => r.key === k)!.id;
     const join = async (k: string, email: string) => {
@@ -183,10 +183,10 @@ describe("estoque", () => {
       return { userId: r.userId, orgId: actor.orgId };
     };
     const alm = await join("almoxarife", "alm@t.com");
-    const vend = await join("vendedor", "vend@t.com");
+    const vend = await join("atendimento", "vend@t.com");
     await expect(moveStock(alm, { itemId: pla, unitId: atelie, kind: "entrada", qty: "5", reason: "recebimento" })).resolves.toBeTruthy();
     await expect(moveStock(vend, { itemId: pla, unitId: atelie, kind: "entrada", qty: "5", reason: "tentativa" })).rejects.toMatchObject({ code: "forbidden" });
-    await expect(listBalances(vend)).resolves.toHaveLength(1);
+    await expect(listBalances(vend)).rejects.toMatchObject({ code: "forbidden" });   // vendedor e atendimento: sem estoque
     const op = await join("operador_producao", "op@t.com");
     await expect(moveStock(op, { itemId: pla, unitId: atelie, kind: "ajuste", qty: "-1", reason: "ajuste" })).rejects.toMatchObject({ code: "forbidden" });
   });

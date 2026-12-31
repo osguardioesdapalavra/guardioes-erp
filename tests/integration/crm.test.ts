@@ -97,3 +97,58 @@ describe("CRM", () => {
     expect((await crmToday(actor)).items.map((i) => i.name)).not.toContain("Posto Cidade");
   });
 });
+
+describe("CRM · carteira do vendedor", () => {
+  it("vendedor só vê e mexe na própria carteira, tira pedido como rascunho e não acessa o resto do ERP", async () => {
+    const { actor, id } = await setup();
+    const { listRoles, createInvitation, acceptInvitation } = await import("@/server/modules/access/team");
+    const { saveSeller } = await import("@/server/modules/commercial/commercial");
+    const { listOrders, orderFormOptions } = await import("@/server/modules/sales/orders");
+    const { createVendorOrder, myOrders, mySales } = await import("@/server/modules/crm/crm");
+    const role = (await listRoles(actor)).find((r) => r.key === "vendedor")!;
+    expect(role.permissions).not.toContain("sales.read");
+    const join = async (email: string) => {
+      const { link } = await createInvitation(actor, { email, roleId: role.id });
+      const r = await acceptInvitation(new URL(link).searchParams.get("token")!, { newAccount: { name: email, password: "Guardioes#2026" } }, {});
+      return { userId: r.userId, orgId: actor.orgId };
+    };
+    const vend = await join("joao@t.com");
+    const semVinculo = await join("maria@t.com");
+    const s = await saveSeller(actor, null, { name: "João", kind: "externo", userId: vend.userId });
+    await expect(saveSeller(actor, null, { name: "Outro", userId: vend.userId })).rejects.toMatchObject({ code: "conflict" });
+
+    const mine = await createProspect(vend, { name: "Loja do João", city: "Itajaí" });          // nasce na carteira dele
+    const other = await createProspect(actor, { name: "Loja da Empresa", city: "Itajaí" });
+    expect((await crmProspects(vend)).list.map((x) => [x.name, x.sellerId])).toEqual([["Loja do João", s.id]]);
+    expect((await crmProspects(actor)).list).toHaveLength(2);
+    await expect(crmPoint(vend, other.id)).rejects.toMatchObject({ code: "not_found" });
+    await expect(registerVisit(vend, { customerId: other.id, result: "ausente", closeOpen: true })).rejects.toMatchObject({ code: "not_found" });
+    await expect(setStage(vend, other.id, "amostra")).rejects.toMatchObject({ code: "not_found" });
+    await expect(createTask(vend, { customerId: other.id, title: "Ligar", dueOn: today })).rejects.toMatchObject({ code: "not_found" });
+    await registerVisit(vend, { customerId: mine.id, result: "vai_pedir", nextInDays: "0", closeOpen: true });
+    const hv = await crmToday(vend);
+    expect([hv.restricted, hv.items.map((i) => i.name)]).toEqual([true, ["Loja do João"]]);
+
+    // pedido do vendedor: só com tabela de preço, entra como rascunho (aberto) para o escritório
+    await expect(createVendorOrder(vend, { customerId: mine.id, lines: [{ itemId: id("KIT-1"), qty: 2 }] })).rejects.toMatchObject({ code: "invalid_state" });
+    await orderFormOptions(actor);
+    await adminSql()`update erp.customers set price_table_id = (select id from erp.price_tables where org_id = ${actor.orgId} and is_default) where id in (${mine.id}, ${other.id})`;
+    await expect(createVendorOrder(vend, { customerId: other.id, lines: [{ itemId: id("KIT-1"), qty: 1 }] })).rejects.toMatchObject({ code: "not_found" });
+    const o = await createVendorOrder(vend, { customerId: mine.id, lines: [{ itemId: id("KIT-1"), qty: 2 }], notes: "entregar sexta" });
+    const mo = await myOrders(vend);
+    expect(mo.orders.map((x) => [x.id, x.status, x.statusLabel])).toEqual([[o.id, "aberto", "Aguardando o escritório"]]);
+    const [row] = await adminSql()`select seller_id, modality::text, status::text, notes from erp.orders where id = ${o.id}`;
+    expect([row.seller_id, row.modality, row.status]).toEqual([s.id, "faturada", "aberto"]);
+    expect(row.notes).toContain("entregar sexta");
+
+    // fora do CRM: nada
+    await expect(listOrders(vend)).rejects.toMatchObject({ code: "forbidden" });
+    const ms = await mySales(vend);
+    expect(ms.restricted && !ms.noSeller && ms.pedidos).toBe(1);   // faturado conta desde o lançamento (como no Comercial); cancelado sai
+
+    // login sem cadastro de vendedor: carteira vazia e não cadastra prospect
+    const hs = await crmToday(semVinculo);
+    expect([hs.noSeller, hs.items.length]).toEqual([true, 0]);
+    await expect(createProspect(semVinculo, { name: "Loja Y" })).rejects.toMatchObject({ code: "forbidden" });
+  });
+});

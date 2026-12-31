@@ -28,7 +28,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ n
           Meta do plano: 2 caixas no 1º pedido e o 2º pedido em até ~30 dias.</p></div>
         {manage && <ProspectDialog segments={segments} autoOpen={sp.novo ? 1 : false} />}
       </div>
-      <CrmTabs on="prospeccao" />
+      <CrmTabs on="prospeccao" team={can(t, "crm.team")} />
 
       {apps > 0 && <div className="alert warn" style={{ marginBottom: 12 }}>
         {apps} pedido(s) de cadastro pelo Portal do Lojista esperando análise. <Link href="/app/comercial/revendedores">Ver pedidos</Link></div>}

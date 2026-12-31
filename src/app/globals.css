@@ -1026,3 +1026,14 @@ table.by-day tr.today td { background: var(--surface-2); font-weight: 800; }
 @media (max-width: 640px) { .crm-board { grid-template-columns: repeat(4, 85vw); } .crm-actions .btn { min-height: 40px; } }
 @media (max-width: 640px) { .crm-kpis { grid-template-columns: repeat(3, 1fr); gap: 6px; } .crm-kpis .tile { padding: 10px; } .crm-kpis .hint { display: none; } }
 @media (max-width: 480px) { .topbar .role-chip { display: none; } }
+
+/* CRM · tirar pedido (vendedor, no celular) */
+.vo-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.vo-items li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.vo-items li.on { border-color: var(--accent, #f5c518); background: var(--tile); }
+.vo-items li > div:first-child { min-width: 0; display: grid; }
+.vo-qty { display: flex; align-items: center; gap: 4px; flex: none; }
+.vo-qty input { width: 56px; text-align: center; padding: 6px 4px; }
+.vo-qty .btn { min-width: 36px; min-height: 36px; font-size: 18px; padding: 0; }
+.vo-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--tile); }
+.vo-total b { font-size: 22px; }

@@ -49,7 +49,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         <div className="stat"><div className="label">Em consignação</div><div className="value">{d.inConsignment}</div><div className="hint">pacotinhos com o cliente</div></div>
       </div>
 
-      {can(t, "crm.read") && (c.person === "pj" || c.portalEnabled) && <PortalCard actor={t} c={c} manage={can(t, "crm.manage")} approved={(await searchParams).aprovado === "1"} />}
+      {can(t, "crm.team") && (c.person === "pj" || c.portalEnabled) && <PortalCard actor={t} c={c} manage={can(t, "crm.manage")} approved={(await searchParams).aprovado === "1"} />}
 
       <section className="card">
         <div className="card-head"><h2>Pedidos</h2><Link className="small" href={`/app/pedidos?cliente=${c.id}`}>ver na lista de pedidos</Link></div>

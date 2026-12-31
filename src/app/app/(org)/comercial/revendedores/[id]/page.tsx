@@ -17,7 +17,7 @@ const fmt = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "s
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const t = await requireTenant();
-  if (!can(t, "crm.read")) return <NoAccess />;
+  if (!can(t, "crm.team")) return <NoAccess />;
   const { id } = await params;
   const { app: a, existing, tables } = await applicationDetail(t, id);
   const ad = a.address as Record<string, string>;

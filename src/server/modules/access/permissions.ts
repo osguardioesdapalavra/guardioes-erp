@@ -17,6 +17,8 @@ export const PERMISSIONS = {
   "audit.read": "Ver trilha de auditoria",
   // Etapa 1
   "crm.read": "Ver contatos e funil", "crm.manage": "Gerenciar contatos, funil e orçamentos",
+  // sem esta, o CRM mostra só a carteira do próprio vendedor (clientes ligados ao cadastro de vendedor do usuário)
+  "crm.team": "Ver a carteira de toda a equipe (sem isto: só os próprios clientes)",
   "catalog.read": "Ver produtos", "catalog.manage": "Cadastrar e alterar produtos",
   "sales.read": "Ver pedidos", "sales.manage": "Criar e alterar pedidos",
   "sales.discount": "Conceder descontos acima do limite", "sales.cancel": "Cancelar pedidos",
@@ -50,10 +52,11 @@ export const DEFAULT_ROLES: RoleDef[] = [
   { key: "diretor", name: "Proprietário / Diretor", description: "Visão e decisão em todas as áreas, sem alterar permissões.",
     permissions: ALL_PERMISSIONS.filter((p) => p !== "roles.manage") },
   { key: "gerente_comercial", name: "Gerente comercial", description: "CRM, vendas, preços e descontos.",
-    permissions: ["org.read", "company.read", "team.read", "crm.read", "crm.manage", "catalog.read", "catalog.manage",
+    permissions: ["org.read", "company.read", "team.read", "crm.read", "crm.manage", "crm.team", "catalog.read", "catalog.manage",
       "sales.read", "sales.manage", "sales.discount", "sales.cancel", "inventory.read", "costs.read", "reports.read"] },
-  { key: "vendedor", name: "Vendedor", description: "Atende clientes, faz orçamentos e pedidos.",
-    permissions: ["org.read", "company.read", "crm.read", "crm.manage", "catalog.read", "sales.read", "sales.manage", "inventory.read"] },
+  // vendedor vê só o CRM e a própria carteira: clientes, visitas, pedidos que ele tira (vão como rascunho para o escritório) e as vendas dele
+  { key: "vendedor", name: "Vendedor", description: "Só o CRM: a própria carteira, visitas, pedidos para o escritório confirmar e as próprias vendas.",
+    permissions: ["org.read", "crm.read", "crm.manage"] },
   { key: "gerente_industrial", name: "Gerente industrial", description: "Engenharia, planejamento, produção, qualidade e manutenção.",
     permissions: ["org.read", "company.read", "team.read", "catalog.read", "inventory.read", "inventory.move", "purchasing.read",
       "costs.read", "engineering.read", "engineering.manage", "production.read", "production.plan", "production.execute",
@@ -73,9 +76,9 @@ export const DEFAULT_ROLES: RoleDef[] = [
   { key: "expedicao", name: "Expedição", description: "Separa, embala e despacha pedidos.",
     permissions: ["org.read", "sales.read", "inventory.read", "inventory.move", "shipping.manage"] },
   { key: "atendimento", name: "Atendimento", description: "Responde clientes e acompanha pedidos.",
-    permissions: ["org.read", "crm.read", "crm.manage", "sales.read", "catalog.read"] },
+    permissions: ["org.read", "crm.read", "crm.manage", "crm.team", "sales.read", "catalog.read"] },
   { key: "auditor", name: "Auditor (somente leitura)", description: "Lê tudo, inclusive a auditoria, sem alterar nada.",
-    permissions: [...reads, "audit.read"] },
+    permissions: [...reads, "crm.team", "audit.read"] },
 ];
 
 export const PROTECTED_ROLE = "admin";

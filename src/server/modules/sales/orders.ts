@@ -353,6 +353,12 @@ async function loadUnit(tx: Tx, unitId: string) {
 // ---------------------------------------------------------------- pedidos
 
 export async function createOrder(actor: Actor, input: OrderInput) {
+  const d = validateOrder(input);
+  return runAs(actor, "sales.manage", (tx, ctx) => createOrderTx(tx, ctx, actor, d));
+}
+
+/** Confere as regras do pedido que não dependem do banco. */
+export function validateOrder(input: OrderInput) {
   const d = parseOrThrow(orderSchema, input);
   if (d.kind === "pre_venda" && !d.lotId) throw new DomainError("validation", "Pré-venda precisa de um lote.", { lotId: "Escolha o lote." });
   if (d.kind === "pronta_entrega" && d.lotId) throw new DomainError("validation", "Pronta entrega não usa lote.");
@@ -372,7 +378,12 @@ export async function createOrder(actor: Actor, input: OrderInput) {
   if (d.modality === "venda" && d.alreadyDelivered && !d.payment && !d.paymentDueOn) {
     throw new DomainError("validation", "Entregue sem pagamento: informe quando o cliente vai pagar.", { paymentDueOn: "Informe o vencimento." });
   }
-  return runAs(actor, "sales.manage", async (tx, ctx) => {
+  return d;
+}
+
+/** Lança o pedido dentro de uma transação já autorizada (createOrder, ou o pedido do vendedor no CRM). */
+export async function createOrderTx(tx: Tx, ctx: TenantCtx, actor: Actor, d: ReturnType<typeof validateOrder>) {
+  {
     await loadUnit(tx, d.unitId);
     await checkCustomer(tx, d.customerId);
     if (d.modality === "cortesia" && !can(ctx, "sales.discount")) throw new DomainError("forbidden", "Cortesia precisa de quem pode conceder descontos.");
@@ -450,7 +461,13 @@ export async function createOrder(actor: Actor, input: OrderInput) {
       return done;
     }
     return order;
-  });
+  }
+}
+
+/** Prévia de preço com a tabela do cliente (pedido do vendedor): nada é gravado. */
+export async function previewPriceTx(tx: Tx, orgId: string, customerId: string, lines: { itemId: string; qty: number }[]) {
+  const table = await tableFor(tx, orgId, null, customerId);
+  return priceLines(tx, lines, { table });
 }
 
 /** Meio-dia do dia informado no fuso da organização (data de venda/pagamento lançada depois). */

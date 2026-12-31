@@ -1,7 +1,10 @@
 import Link from "next/link";
 
-/** CRM: o dia do vendedor (Hoje), a prospecção e a carteira (que já mora no Comercial). */
-export function CrmTabs({ on }: { on: "hoje" | "prospeccao" | "ponto" }) {
+/**
+ * CRM. Equipe (crm.team): Hoje, Prospecção e a Carteira do Comercial.
+ * Vendedor: Hoje, Prospecção, os pedidos dele e as vendas dele (nada da equipe).
+ */
+export function CrmTabs({ on, team }: { on: "hoje" | "prospeccao" | "ponto" | "pedidos" | "vendas"; team: boolean }) {
   const tab = (key: typeof on, href: string, label: string) => (
     <Link href={href} className={on === key ? "on" : ""} aria-current={on === key ? "page" : undefined}>{label}</Link>
   );
@@ -9,7 +12,10 @@ export function CrmTabs({ on }: { on: "hoje" | "prospeccao" | "ponto" }) {
     <nav className="tabs" aria-label="CRM">
       {tab("hoje", "/app/crm", "Hoje")}
       {tab("prospeccao", "/app/crm/prospeccao", "Prospecção")}
-      <Link href="/app/comercial/carteira">Carteira</Link>
+      {team ? <Link href="/app/comercial/carteira">Carteira</Link> : <>
+        {tab("pedidos", "/app/crm/pedidos", "Meus pedidos")}
+        {tab("vendas", "/app/crm/vendas", "Minhas vendas")}
+      </>}
     </nav>
   );
 }

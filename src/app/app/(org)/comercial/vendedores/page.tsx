@@ -4,14 +4,15 @@ import { ActionForm, Field, SelectField, Submit } from "@/app/ui/forms";
 import { Modal } from "@/app/ui/modal";
 import { NoAccess } from "@/app/ui/no-access";
 import { can } from "@/server/modules/access/context";
-import { listSellers } from "@/server/modules/commercial/commercial";
+import { listSellers, sellerLoginOptions } from "@/server/modules/commercial/commercial";
 import { requireTenant } from "@/server/web/session";
 import { ComTabs } from "../tabs";
 
 export const metadata = { title: "Vendedores" };
 type S = Awaited<ReturnType<typeof listSellers>>[number]["s"];
 
-function SellerForm({ s }: { s?: S }) {
+type L = Awaited<ReturnType<typeof sellerLoginOptions>>;
+function SellerForm({ s, logins, taken }: { s?: S; logins: L; taken: Map<string, string> }) {
   return (
     <ActionForm action={saveSellerAction}>
       {s && <input type="hidden" name="id" value={s.id} />}
@@ -44,6 +45,10 @@ function SellerForm({ s }: { s?: S }) {
           );
         })}
       </fieldset>
+      <SelectField name="userId" label="Login no ERP (acesso ao CRM)" defaultValue={s?.userId ?? ""}
+        help="Com o papel Vendedor, ele entra direto no CRM e vê só os clientes da carteira dele, os pedidos que tirou e as próprias vendas. Convide a pessoa em Configurações → Equipe."
+        options={[{ value: "", label: "Sem login (só para comissão e carteira)" },
+          ...logins.filter((l) => !taken.has(l.userId) || taken.get(l.userId) === s?.id).map((l) => ({ value: l.userId, label: `${l.name} · ${l.email} (${l.role})` }))]} />
       <Field name="pixKey" label="Chave Pix (pagar a comissão)" defaultValue={s?.pixKey ?? ""} />
       <Field name="notes" label="Observações" defaultValue={s?.notes ?? ""} />
       {s && <SelectField name="active" label="Situação" defaultValue={s.active ? "on" : "off"} options={[{ value: "on", label: "Ativo" }, { value: "off", label: "Inativo (não aparece no pedido)" }]} />}
@@ -55,13 +60,15 @@ function SellerForm({ s }: { s?: S }) {
 export default async function Page() {
   const t = await requireTenant();
   if (!can(t, "sales.read")) return <NoAccess />;
-  const rows = await listSellers(t, { all: true });
   const manage = can(t, "sales.manage");
+  const [rows, logins] = await Promise.all([listSellers(t, { all: true }), manage ? sellerLoginOptions(t) : Promise.resolve([] as L)]);
+  const taken = new Map(rows.filter((r) => r.s.userId).map((r) => [r.s.userId!, r.s.id]));
+  const loginName = new Map(logins.map((l) => [l.userId, l.name]));
   return (
     <>
       <div className="page-head">
         <div><h1>Vendedores</h1><p>Funcionários que vendem: internos e externos. A carteira de cada um são os clientes em que ele é o responsável; o pedido desses clientes já vem com ele.</p></div>
-        {manage && <Modal trigger="Novo vendedor" triggerClass="btn btn-accent" title="Novo vendedor" size="md"><SellerForm /></Modal>}
+        {manage && <Modal trigger="Novo vendedor" triggerClass="btn btn-accent" title="Novo vendedor" size="md"><SellerForm logins={logins} taken={taken} /></Modal>}
       </div>
       <ComTabs on="vendedores" />
       <section className="card">
@@ -70,13 +77,14 @@ export default async function Page() {
             <thead><tr><th>Vendedor</th><th>Tipo</th><th>Comissão</th><th>Carteira</th><th>Contato</th><th /></tr></thead>
             <tbody>{rows.map(({ s, customers }) => (
               <tr key={s.id} style={s.active ? undefined : { opacity: 0.55 }}>
-                <td><b>{s.name}</b>{!s.active && <span className="badge" style={{ marginLeft: 6 }}>inativo</span>}{s.region && <div className="muted small">{s.region}</div>}</td>
+                <td><b>{s.name}</b>{!s.active && <span className="badge" style={{ marginLeft: 6 }}>inativo</span>}{s.region && <div className="muted small">{s.region}</div>}
+                  {s.userId && <div className="muted small">🔑 login: {loginName.get(s.userId) ?? "ligado"}</div>}</td>
                 <td>{s.kind === "externo" ? "Externo" : "Interno"}</td>
                 <td>{s.commissionPct.replace(".", ",")}%{(s.commissionTiers ?? []).map((x) => (
                   <div key={x.fromPacks} className="muted small">{x.fromPacks}+ pacotes: {x.pct.replace(".", ",")}%</div>))}</td>
                 <td><Link href={`/app/clientes?vendedor=${s.id}`}>{customers} cliente(s)</Link></td>
                 <td className="small">{[s.phone, s.email].filter(Boolean).join(" · ") || "—"}</td>
-                <td>{manage && <Modal trigger="Editar" triggerClass="btn btn-ghost btn-sm" title={`Editar ${s.name}`} size="md"><SellerForm s={s} /></Modal>}</td>
+                <td>{manage && <Modal trigger="Editar" triggerClass="btn btn-ghost btn-sm" title={`Editar ${s.name}`} size="md"><SellerForm s={s} logins={logins} taken={taken} /></Modal>}</td>
               </tr>
             ))}</tbody>
           </table></div>

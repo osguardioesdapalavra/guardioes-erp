@@ -19,7 +19,7 @@ import { isValidCnpj, normalizeCnpj } from "@/server/lib/documentos";
 import { DomainError } from "@/server/lib/errors";
 import { parseMoney, toDecimalString } from "@/server/lib/money";
 import { audit } from "@/server/modules/audit/audit";
-import { runAs, type Actor } from "@/server/modules/access/context";
+import { assertCan, runAs, type Actor } from "@/server/modules/access/context";
 import { parseOrThrow, type RequestMeta } from "@/server/modules/identity/identity";
 import { appUrl, sendMail } from "@/server/modules/identity/mailer";
 import { emitterTx } from "@/server/modules/sales/documents";
@@ -213,11 +213,11 @@ export async function submitApplication(orgId: string, input: unknown, meta: Req
 
 /** Todos os cadastros feitos pelo site (para juntar com os lojistas numa lista só). */
 export async function allApplications(actor: Actor) {
-  return runAs(actor, "crm.read", (tx) => tx.select().from(resellerApplications).orderBy(desc(resellerApplications.createdAt)).limit(500));
+  return runAs(actor, "crm.team", (tx) => tx.select().from(resellerApplications).orderBy(desc(resellerApplications.createdAt)).limit(500));
 }
 
 export async function listApplications(actor: Actor, status?: string | null) {
-  return runAs(actor, "crm.read", async (tx) => {
+  return runAs(actor, "crm.team", async (tx) => {
     const where = status && ["novo", "em_analise", "aprovado", "recusado"].includes(status)
       ? eq(resellerApplications.status, status as "novo") : inArray(resellerApplications.status, ["novo", "em_analise"]);
     const rows = await tx.select().from(resellerApplications).where(where).orderBy(desc(resellerApplications.createdAt)).limit(200);
@@ -227,14 +227,14 @@ export async function listApplications(actor: Actor, status?: string | null) {
 }
 
 export async function pendingApplications(actor: Actor) {
-  return runAs(actor, "crm.read", async (tx) => {
+  return runAs(actor, "crm.team", async (tx) => {
     const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(resellerApplications).where(inArray(resellerApplications.status, ["novo", "em_analise"]));
     return n;
   });
 }
 
 export async function applicationDetail(actor: Actor, id: string) {
-  return runAs(actor, "crm.read", async (tx) => {
+  return runAs(actor, "crm.team", async (tx) => {
     const [a] = await tx.select().from(resellerApplications).where(eq(resellerApplications.id, id));
     if (!a) throw new DomainError("not_found", "Cadastro não encontrado.");
     const [existing] = await tx.select({ id: customers.id, name: customers.name }).from(customers).where(eq(customers.doc, a.cnpj)).limit(1);
@@ -281,6 +281,7 @@ async function welcomeMail(tx: Tx, to: string, name: string, token: string, opts
 export async function approveApplication(actor: Actor, id: string, input: z.input<typeof approveSchema>) {
   const d = parseOrThrow(approveSchema, input);
   const r = await runAs(actor, "crm.manage", async (tx, ctx) => {
+    assertCan(ctx, "crm.team");   // portal e cadastros de lojista: escritório, não vendedor
     const [a] = await tx.select().from(resellerApplications).where(eq(resellerApplications.id, id)).for("update");
     if (!a) throw new DomainError("not_found", "Cadastro não encontrado.");
     if (a.status === "aprovado" || a.status === "recusado") throw new DomainError("invalid_state", "Este cadastro já foi decidido.");
@@ -318,6 +319,7 @@ export async function approveApplication(actor: Actor, id: string, input: z.inpu
 export async function rejectApplication(actor: Actor, id: string, input: { note?: string | null; notify?: boolean; message?: string | null }) {
   const note = input.note?.trim().slice(0, 1000) || null;
   const r = await runAs(actor, "crm.manage", async (tx, ctx) => {
+    assertCan(ctx, "crm.team");   // portal e cadastros de lojista: escritório, não vendedor
     const [a] = await tx.select().from(resellerApplications).where(eq(resellerApplications.id, id)).for("update");
     if (!a) throw new DomainError("not_found", "Cadastro não encontrado.");
     if (a.status === "aprovado" || a.status === "recusado") throw new DomainError("invalid_state", "Este cadastro já foi decidido.");
@@ -336,7 +338,8 @@ export async function rejectApplication(actor: Actor, id: string, input: { note?
 }
 
 export async function markInReview(actor: Actor, id: string) {
-  return runAs(actor, "crm.manage", async (tx) => {
+  return runAs(actor, "crm.manage", async (tx, ctx) => {
+    assertCan(ctx, "crm.team");   // portal e cadastros de lojista: escritório, não vendedor
     await tx.update(resellerApplications).set({ status: "em_analise" }).where(and(eq(resellerApplications.id, id), eq(resellerApplications.status, "novo")));
   });
 }
@@ -357,7 +360,7 @@ export const customerPortalSchema = z.object({
 });
 
 export async function customerPortal(actor: Actor, customerId: string) {
-  return runAs(actor, "crm.read", async (tx) => {
+  return runAs(actor, "crm.team", async (tx) => {
     const users = await tx.select({ id: portalUsers.id, name: portalUsers.name, email: portalUsers.email, status: portalUsers.status,
       hasPassword: sql<boolean>`${portalUsers.passwordHash} is not null`, lastLoginAt: portalUsers.lastLoginAt })
       .from(portalUsers).where(eq(portalUsers.customerId, customerId)).orderBy(asc(portalUsers.createdAt));
@@ -368,6 +371,7 @@ export async function customerPortal(actor: Actor, customerId: string) {
 export async function saveCustomerPortal(actor: Actor, customerId: string, input: z.input<typeof customerPortalSchema>) {
   const d = parseOrThrow(customerPortalSchema, input);
   const r = await runAs(actor, "crm.manage", async (tx, ctx) => {
+    assertCan(ctx, "crm.team");   // portal e cadastros de lojista: escritório, não vendedor
     const [before] = await tx.select().from(customers).where(eq(customers.id, customerId)).for("update");
     if (!before) throw new DomainError("not_found", "Cliente não encontrado.");
     if (d.portalEnabled && !before.doc) throw new DomainError("validation", "Para liberar o portal, o cliente precisa de CPF ou CNPJ no cadastro.");
@@ -403,6 +407,7 @@ export async function saveCustomerPortal(actor: Actor, customerId: string, input
  */
 export async function portalWhatsapp(actor: Actor, customerId: string, portalUserId: string) {
   return runAs(actor, "crm.manage", async (tx, ctx) => {
+    assertCan(ctx, "crm.team");   // portal e cadastros de lojista: escritório, não vendedor
     const [c] = await tx.select().from(customers).where(eq(customers.id, customerId));
     const [u] = await tx.select().from(portalUsers).where(and(eq(portalUsers.id, portalUserId), eq(portalUsers.customerId, customerId)));
     if (!c || !u) throw new DomainError("not_found", "Acesso não encontrado.");
@@ -434,6 +439,7 @@ export const portalUserSchema = z.object({
 export async function invitePortalUser(actor: Actor, customerId: string, input: z.input<typeof portalUserSchema>) {
   const d = parseOrThrow(portalUserSchema, input);
   const r = await runAs(actor, "crm.manage", async (tx, ctx) => {
+    assertCan(ctx, "crm.team");   // portal e cadastros de lojista: escritório, não vendedor
     const [c] = await tx.select().from(customers).where(eq(customers.id, customerId));
     if (!c) throw new DomainError("not_found", "Cliente não encontrado.");
     if (!c.portalEnabled) throw new DomainError("invalid_state", "Ligue o portal para este cliente antes de convidar.");
@@ -452,6 +458,7 @@ export async function invitePortalUser(actor: Actor, customerId: string, input: 
 
 export async function setPortalUserStatus(actor: Actor, portalUserId: string, status: "ativo" | "bloqueado") {
   return runAs(actor, "crm.manage", async (tx, ctx) => {
+    assertCan(ctx, "crm.team");   // portal e cadastros de lojista: escritório, não vendedor
     const [u] = await tx.update(portalUsers).set({ status }).where(eq(portalUsers.id, portalUserId)).returning();
     if (!u) throw new DomainError("not_found", "Acesso não encontrado.");
     if (status === "bloqueado") await tx.update(portalSessions).set({ revokedAt: new Date() }).where(and(eq(portalSessions.portalUserId, u.id), isNull(portalSessions.revokedAt)));

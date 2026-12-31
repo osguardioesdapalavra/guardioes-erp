@@ -11,7 +11,7 @@
 import { and, asc, desc, eq, inArray, isNull, lte, or, gte, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/server/db/client";
-import { customers, finEntries, goals, items, sellerCommissions, sellers } from "@/server/db/schema";
+import { customers, finEntries, goals, items, orgMembers, sellerCommissions, sellers } from "@/server/db/schema";
 import { addDays, todayIn } from "@/server/lib/dates";
 import { DomainError } from "@/server/lib/errors";
 import { parseMoney, toDecimalString } from "@/server/lib/money";
@@ -71,11 +71,21 @@ export const sellerSchema = z.object({
   pixKey: opt(120),
   notes: opt(1000),
   active: z.boolean().default(true),
+  // login do ERP ligado ao vendedor: sem "crm.team", o CRM dele mostra só a própria carteira. Ausente = não muda.
+  userId: z.union([z.literal(""), z.uuid("Escolha um usuário da equipe.")]).optional().transform((v) => (v === undefined ? undefined : v || null)),
 });
 
 export async function saveSeller(actor: Actor, id: string | null, input: z.input<typeof sellerSchema>) {
   const d = parseOrThrow(sellerSchema, input);
   return runAs(actor, "sales.manage", async (tx, ctx) => {
+    if (d.userId) {
+      const [m] = await tx.select({ id: orgMembers.userId }).from(orgMembers)
+        .where(and(eq(orgMembers.orgId, ctx.orgId), eq(orgMembers.userId, d.userId), eq(orgMembers.status, "active")));
+      if (!m) throw new DomainError("validation", "Esse usuário não está ativo na equipe.", { userId: "Usuário inválido." });
+      const [other] = await tx.select({ name: sellers.name }).from(sellers)
+        .where(and(eq(sellers.userId, d.userId), id ? sql`${sellers.id} <> ${id}::uuid` : sql`true`));
+      if (other) throw new DomainError("conflict", `Esse login já está ligado ao vendedor ${other.name}.`, { userId: "Já ligado a outro vendedor." });
+    }
     let row;
     try {
       row = id ? (await tx.transaction((sp) => sp.update(sellers).set(d).where(eq(sellers.id, id)).returning()))[0]
@@ -83,7 +93,7 @@ export async function saveSeller(actor: Actor, id: string | null, input: z.input
     } catch (e) { if (dup(e)) throw new DomainError("conflict", "Já existe vendedor com esse nome.", { name: "Já cadastrado." }); throw e; }
     if (!row) throw new DomainError("not_found", "Vendedor não encontrado.");
     await audit(tx, { orgId: ctx.orgId, actorUserId: ctx.userId, action: id ? "seller.updated" : "seller.created", entityType: "seller", entityId: row.id,
-      data: { name: d.name, kind: d.kind, commissionPct: d.commissionPct, commissionTiers: d.commissionTiers, active: d.active }, ip: actor.ip });
+      data: { name: d.name, kind: d.kind, commissionPct: d.commissionPct, commissionTiers: d.commissionTiers, active: d.active, userId: d.userId }, ip: actor.ip });
     return row;
   });
 }
@@ -93,6 +103,12 @@ export async function listSellers(actor: Actor, opts: { all?: boolean } = {}) {
     s: sellers,
     customers: sql<number>`(select count(*)::int from erp.customers c where c.seller_id = sellers.id and c.archived_at is null)`,
   }).from(sellers).where(opts.all ? undefined : eq(sellers.active, true)).orderBy(desc(sellers.active), asc(sellers.name)));
+}
+
+/** Logins da equipe que podem ser ligados a um vendedor (nome, e-mail e papel). */
+export async function sellerLoginOptions(actor: Actor) {
+  return runAs(actor, "sales.read", (tx, ctx) => tx.select({ userId: orgMembers.userId, name: orgMembers.name, email: orgMembers.email, role: orgMembers.roleName })
+    .from(orgMembers).where(and(eq(orgMembers.orgId, ctx.orgId), eq(orgMembers.status, "active"))).orderBy(asc(orgMembers.name)));
 }
 
 /** Liga clientes à carteira de um vendedor (ou tira, com sellerId null). */

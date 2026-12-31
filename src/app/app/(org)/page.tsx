@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import { financeOverview } from "@/server/modules/finance/finance";
 import { after } from "next/server";
@@ -33,6 +34,8 @@ const pct = (a: bigint, b: bigint) => (b > 0n ? Math.round(Number((a * 1000n) / 
 
 export default async function Painel() {
   const t = await requireTenant();
+  // vendedor (só CRM): o painel dele é a tela Hoje
+  if (!can(t, "sales.read") && can(t, "crm.read")) redirect("/app/crm");
   const salesOk = can(t, "sales.read");
   // importação automática dos pedidos do site (se ligada): roda depois da resposta, não atrasa o painel
   if (can(t, "sales.manage")) {

@@ -18,6 +18,7 @@ export async function saveSellerAction(_: FormState, f: FormData): Promise<FormS
         .filter((t) => t.fromPacks || t.pct).map((t) => ({ fromPacks: t.fromPacks.replace(/\D/g, "") || "0", pct: t.pct || "0" })),
       pixKey: str(f, "pixKey"), notes: str(f, "notes"),
       active: str(f, "active") !== "off",
+      ...(f.has("userId") ? { userId: str(f, "userId") } : {}),
     });
     touch();
     return { ok: true, message: "Vendedor salvo.", at: Date.now() };
