@@ -57,6 +57,8 @@ export const ACTIONS: { key: string; label: string; href: string; anyOf: Permiss
   { key: "esteira", label: "Produção: o que imprimir agora", href: "/app/producao", anyOf: ["production.read"], words: "imprimir bandeja impressora esteira" },
   { key: "apontar", label: "Registrar impressão", href: "/app/producao#imprimir", anyOf: ["production.execute"], words: "apontar impressao bandeja pecas" },
   { key: "lancar_conta", label: "Lançar conta a pagar ou receber", href: "/app/financeiro", anyOf: ["finance.manage"], words: "despesa pagar receber lancamento" },
+  { key: "contas_pagar", label: "Contas a pagar", href: "/app/financeiro/pagar", anyOf: ["finance.read"], words: "pagar vencimento boleto fatura despesas periodo" },
+  { key: "contas_receber", label: "Contas a receber", href: "/app/financeiro/receber", anyOf: ["finance.read"], words: "receber vencimento boleto cliente periodo" },
   { key: "financeiro", label: "Ver o financeiro", href: "/app/financeiro/visao", anyOf: ["finance.read"], words: "caixa saldo dinheiro" },
   { key: "nova_compra", label: "Nova compra", href: "/app/compras/nova", anyOf: ["purchasing.manage"], words: "nota fornecedor comprar filamento" },
   { key: "contagem", label: "Contar estoque", href: "/app/estoque/contagem", anyOf: ["inventory.adjust"], words: "inventario contagem estoque" },

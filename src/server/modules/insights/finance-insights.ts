@@ -219,6 +219,15 @@ export async function monthResultTx(tx: Tx, tz: string, month: string) {
      where e.status <> 'cancelado' and e.transfer_id is null and e.order_id is null and e.purchase_id is null
        and e.due_on between ${start}::date and ${end}::date
      group by 1, 2`) as unknown as { direction: "receber" | "pagar"; category: string; v: string }[];
+  // as despesas uma a uma (para abrir o cartão "Despesas fixas" e ver onde cada uma está)
+  const payRows = (await tx.execute(sql`
+    select e.id, e.description, e.category, e.counterparty, e.due_on::text as due, e.status::text as status,
+           (e.amount + e.fee)::text as v, a.name as account, a.kind::text as account_kind, e.card_due_on::text as card_due
+      from erp.fin_entries e left join erp.fin_accounts a on a.id = e.account_id
+     where e.status <> 'cancelado' and e.transfer_id is null and e.order_id is null and e.purchase_id is null
+       and e.direction = 'pagar' and e.due_on between ${start}::date and ${end}::date
+     order by e.due_on, e.created_at`)) as unknown as { id: string; description: string; category: string; counterparty: string | null; due: string;
+       status: string; v: string; account: string | null; account_kind: string | null; card_due: string | null }[];
   const [{ tests, losses }] = await tx.execute(sql`
     select coalesce(sum(total_cost) filter (where purpose = 'teste'), 0)::text as tests,
            coalesce(sum(total_cost) filter (where purpose = 'producao' and good = 0), 0)::text as losses
@@ -272,6 +281,8 @@ export async function monthResultTx(tx: Tx, tz: string, month: string) {
     deductionsOther: [...(disc > 0n ? [{ category: "Descontos e cupons (no produto)", v: disc }] : []), ...byCat("deducao")], deductions, net, cogs,
     variable, variableCats: [...(dfrete > 0n ? [{ category: "Frete subsidiado por cupom", v: dfrete }] : []), ...byCat("variavel")], contribution, mcPct, fixed, fixedCats: [...byCat("fixa"), ...(testCost > 0n ? [{ category: "Testes e protótipos (filamento e máquina)", v: testCost }] : []),
       ...(lossCost > 0n ? [{ category: "Perdas de produção (bandejas que falharam)", v: lossCost }] : [])],
+    fixedEntries: payRows.filter((e) => groupOf(e.category) === "fixa").map((e) => ({ ...e, v: parseMoney(e.v) })),
+    testCost, lossCost,
     result, breakEven, avgTicket: s.n ? received / BigInt(s.n) : 0n,
     cash: { received: parseMoney(cash.received_all), due: parseMoney(cash.due), late: parseMoney(cash.late), lateOrders: cash.late_n,
       unbilled: parseMoney(cash.unbilled), unbilledOrders: cash.unbilled_n, lateAll: parseMoney(cash.late_all) },

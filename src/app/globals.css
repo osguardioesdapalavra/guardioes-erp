@@ -434,8 +434,8 @@ dialog.modal.modal-md { width: min(720px, calc(100vw - 32px)); }
 .aging-legend i { width: 12px; height: 12px; border-radius: 3px; } .aging-legend b { color: var(--text); }
 .fin-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 900px) { .fin-kpis { grid-template-columns: 1fr 1fr; } }
-.tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--line); margin-bottom: 16px; }
-.tabs a { padding: 8px 16px; font-weight: 800; color: var(--text-2); text-decoration: none; border-bottom: 3px solid transparent; margin-bottom: -2px; }
+.tabs { display: flex; gap: 2px; border-bottom: 2px solid var(--line); margin-bottom: 16px; overflow-x: auto; scrollbar-width: thin; }
+.tabs a { padding: 8px 12px; white-space: nowrap; font-weight: 800; color: var(--text-2); text-decoration: none; border-bottom: 3px solid transparent; margin-bottom: -2px; }
 .tabs a.on { color: var(--navy); border-bottom-color: var(--yellow); }
 .cmp { font-size: 12px; font-weight: 800; } .cmp.up { color: var(--danger); } .cmp.down { color: var(--ok); }
 .grid-2-even { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
@@ -963,3 +963,18 @@ table.weekcash tr.wc-end td { background: var(--surface-2); }
 /* comissão por faixa (vendedores) */
 .tier-box { border: 1px solid var(--line, #e5e5e5); border-radius: 10px; padding: 10px 12px 2px; margin: 4px 0 12px; }
 .tier-box legend { font-weight: 600; font-size: .9rem; padding: 0 6px; }
+
+/* cartão que abre uma lista (ex.: Despesas fixas) */
+button.tile.tile-btn { width: 100%; border: 0; font: inherit; text-align: left; cursor: pointer; }
+button.tile.tile-btn:hover { outline: 2px solid var(--line-2); }
+table.fixed-list tr.grp td { background: var(--surface-2); }
+table.fixed-list tfoot td { border-top: 2px solid var(--line-2); }
+
+/* contas a pagar / a receber */
+.chips-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips-row .pill { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 700; color: var(--text); text-decoration: none; }
+.chips-row .pill:hover { border-color: var(--navy); }
+.chips-row .pill.on { background: var(--navy); border-color: var(--navy); color: #fff; }
+table.by-day tr.today td { background: var(--surface-2); font-weight: 800; }
+.bills-paid { display: inline-flex; gap: 6px; align-items: center; padding-bottom: 10px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.bills-paid input { width: 16px; height: 16px; margin: 0; }

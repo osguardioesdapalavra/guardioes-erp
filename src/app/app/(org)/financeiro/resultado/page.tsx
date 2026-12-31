@@ -5,7 +5,9 @@ import { can } from "@/server/modules/access/context";
 import { formatBRL } from "@/server/lib/money";
 import { monthResult, type MonthResult } from "@/server/modules/insights/finance-insights";
 import { requireTenant } from "@/server/web/session";
+import { Modal } from "@/app/ui/modal";
 import { FinTabs } from "../tabs";
+import { FixedList } from "./fixed-list";
 
 export const metadata = { title: "Financeiro · Resultado do mês" };
 
@@ -84,7 +86,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         <div className="tile"><div className="label">Vendas</div><div className="value sm">{formatBRL(rev)}</div><div className="hint">{c.orders} pedido(s) · ticket {formatBRL(c.avgTicket)}{c.discounts + c.freightSubsidy > 0n ? <> · <Link href={`/app/financeiro/cupons${r.month === r.today.slice(0, 7) ? "" : `?m=${r.month}`}`}>{formatBRL(c.discounts + c.freightSubsidy)} em descontos</Link></> : null}</div></div>
         <div className={`tile ${c.contribution < 0n ? "danger" : "ok"}`}><div className="label">Margem de contribuição</div><div className="value sm">{c.mcPct === null ? "—" : `${c.mcPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</div>
           <div className="hint">{c.packs > 0 ? <><b>{formatBRL(c.contribution / BigInt(c.packs))} por pacote</b> vendido ({c.packs} pacotes) · </> : null}sobraram {formatBRL(c.contribution)} no mês para pagar as fixas</div></div>
-        <div className="tile"><div className="label">Despesas fixas</div><div className="value sm">{formatBRL(c.fixed)}</div><div className="hint">anúncios, sistemas, contador, testes…</div></div>
+        <Modal title={`Despesas fixas · ${mName(r.month)}`} size="md" triggerClass="tile tile-btn"
+          trigger={<><div className="label">Despesas fixas</div><div className="value sm">{formatBRL(c.fixed)}</div><div className="hint">anúncios, sistemas, contador, testes… · <u>ver a lista</u></div></>}>
+          <FixedList c={c} month={r.month} isCurrent={r.month === r.today.slice(0, 7)} />
+        </Modal>
         <div className={`tile ${c.result < 0n ? "danger" : "ok"}`}><div className="label">{c.result < 0n ? "Prejuízo" : "Lucro"}</div><div className="value sm">{formatBRL(c.result)}</div>
           <div className="hint">{rev > 0n ? `${pctOf(c.result, rev)} das vendas` : "sem vendas no mês"}</div></div>
       </section>

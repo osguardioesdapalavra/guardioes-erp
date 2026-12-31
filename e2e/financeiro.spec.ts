@@ -210,6 +210,24 @@ test("consignado gera venda e a receber; baixa no financeiro", async ({ page }) 
   await expect(glance).toContainText("A receber das vendas do mês");
   await expect(page.getByText(/por pacote/).first()).toBeVisible();
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/44b-resultado.png`, fullPage: true });
+  // o cartão "Despesas fixas" abre a lista, uma a uma
+  await page.getByRole("button", { name: /Despesas fixas/ }).click();
+  await expect(page.locator("dialog[open]")).toContainText(/Total das despesas fixas|Nenhuma despesa fixa/);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44b2-despesas-fixas.png`, fullPage: false });
+  await page.keyboard.press("Escape");
+  // contas a receber / a pagar por período
+  await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "A receber", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Contas a receber" })).toBeVisible();
+  await page.getByRole("link", { name: "Próximo mês" }).click();
+  await page.getByRole("link", { name: "Próximos 30 dias" }).click();
+  await expect(page.locator(".fin-kpis")).toContainText("Saldo previsto");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44g-contas-receber.png`, fullPage: true });
+  await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "A pagar", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Contas a pagar" })).toBeVisible();
+  const dl = page.waitForEvent("download");
+  await page.getByRole("link", { name: /Baixar planilha/ }).click();
+  expect((await dl).suggestedFilename()).toMatch(/^contas-a-pagar-.*\.csv$/);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/44h-contas-pagar.png`, fullPage: true });
   await page.getByRole("navigation", { name: "Financeiro" }).getByRole("link", { name: "Mercado Livre" }).click();
   await expect(page.getByText("Calendário do que vai ser liberado")).toBeVisible();
   await expect(page.locator(".fin-kpis")).toContainText("A liberar");
