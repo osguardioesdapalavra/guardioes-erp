@@ -49,7 +49,7 @@ export default async function Page() {
               <div className="hint">{b.late.length ? `${b.late.length} para cobrar` : "nenhuma vencida"}</div></div>
             <div className="tile ok"><div className="label">Recebido no mês</div><div className="value sm">{formatBRL(b.totals.received)}</div>
               <div className="hint">{b.received.length} pagamento(s), já sem a tarifa{b.feesMonth.count ? ` · tarifas avulsas no mês: ${formatBRL(b.feesMonth.total)} (lançadas sozinhas)` : ""}</div></div>
-            <div className={`tile ${diff !== null && diff !== 0n ? "warn" : ""}`}><div className="label">Saldo: Asaas × ERP</div>
+            <div className={`tile ${diff !== null && diff !== 0n ? "warn" : b.asaasBalance === null || b.asaasBalance === 0n ? "" : b.asaasBalance < 0n ? "danger" : "ok"}`}><div className="label">Saldo: Asaas × ERP</div>
               <div className="value sm">{b.asaasBalance === null ? "—" : formatBRL(b.asaasBalance)}</div>
               <div className="hint">{b.asaasBalance === null ? "a chave não lê o extrato (marque Leitura em Extrato)"
                 : diff === 0n ? "bate com a conta Asaas do ERP" : `ERP mostra ${formatBRL(b.erpBalance)}: falta lançar saque ou ajuste (${formatBRL(diff ?? 0n)})`}</div></div>

@@ -82,7 +82,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <h2 style={{ margin: "20px 0 8px", fontSize: 18 }}>Resultado</h2>
       <section className="fin-kpis" aria-label="Resumo do mês">
         <div className="tile"><div className="label">Vendas</div><div className="value sm">{formatBRL(rev)}</div><div className="hint">{c.orders} pedido(s) · ticket {formatBRL(c.avgTicket)}{c.discounts + c.freightSubsidy > 0n ? <> · <Link href={`/app/financeiro/cupons${r.month === r.today.slice(0, 7) ? "" : `?m=${r.month}`}`}>{formatBRL(c.discounts + c.freightSubsidy)} em descontos</Link></> : null}</div></div>
-        <div className={`tile ${c.contribution < 0n ? "danger" : ""}`}><div className="label">Margem de contribuição</div><div className="value sm">{c.mcPct === null ? "—" : `${c.mcPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</div>
+        <div className={`tile ${c.contribution < 0n ? "danger" : "ok"}`}><div className="label">Margem de contribuição</div><div className="value sm">{c.mcPct === null ? "—" : `${c.mcPct.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}</div>
           <div className="hint">{c.packs > 0 ? <><b>{formatBRL(c.contribution / BigInt(c.packs))} por pacote</b> vendido ({c.packs} pacotes) · </> : null}sobraram {formatBRL(c.contribution)} no mês para pagar as fixas</div></div>
         <div className="tile"><div className="label">Despesas fixas</div><div className="value sm">{formatBRL(c.fixed)}</div><div className="hint">anúncios, sistemas, contador, testes…</div></div>
         <div className={`tile ${c.result < 0n ? "danger" : "ok"}`}><div className="label">{c.result < 0n ? "Prejuízo" : "Lucro"}</div><div className="value sm">{formatBRL(c.result)}</div>

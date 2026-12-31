@@ -32,7 +32,7 @@ export default async function Page() {
           <div className="hint">{b.rows.length} venda(s), já sem tarifa e frete</div></div>
         <div className={`tile ${b.late > 0n ? "danger" : ""}`}><div className="label">Passou da previsão</div><div className="value sm">{formatBRL(b.late)}</div>
           <div className="hint">{b.lateCount ? `${b.lateCount} venda(s): confira no app do Mercado Livre` : "nada atrasado"}</div></div>
-        <div className="tile ok"><div className="label">Disponível na conta</div><div className="value sm">{formatBRL(b.balance)}</div>
+        <div className={`tile ${b.balance < 0n ? "danger" : "ok"}`}><div className="label">Disponível na conta</div><div className="value sm">{formatBRL(b.balance)}</div>
           <div className="hint">já liberado; saque para o Banco é uma transferência</div></div>
       </section>
 

@@ -57,15 +57,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       <FinTabs on="visao" />
 
       <section className="fin-kpis" aria-label="Resumo">
-        <Link href="/app/financeiro/contas" className={`tile ${f.cashNow < 0n ? "danger" : ""}`} style={{ textDecoration: "none" }}>
+        <Link href="/app/financeiro/contas" className={`tile ${f.cashNow < 0n ? "danger" : "ok"}`} style={{ textDecoration: "none" }}>
           <div className="label">Saldo hoje</div><div className="value sm">{formatBRL(f.cashNow)}</div><div className="hint">somando as {balances.length} contas</div></Link>
         <Link href="/app/financeiro?st=liquidados" className={`tile ${f.monthNow.result < 0n ? "danger" : "ok"}`} style={{ textDecoration: "none" }}>
           <div className="label">Resultado do mês</div><div className="value sm">{formatBRL(f.monthNow.result)}</div>
           <div className="hint">entrou {formatBRL(f.monthNow.inflow)} · saiu {formatBRL(f.monthNow.outflow)}</div></Link>
-        <Link href="/app/financeiro" className={`tile ${endOfMonth < 0n ? "danger" : ""}`} style={{ textDecoration: "none" }}>
+        <Link href="/app/financeiro" className={`tile ${endOfMonth < 0n ? "danger" : "ok"}`} style={{ textDecoration: "none" }}>
           <div className="label">Saldo previsto no fim do mês</div><div className="value sm">{formatBRL(endOfMonth)}</div>
           <div className="hint">+ {formatBRL(f.monthNow.pendingIn)} a entrar · − {formatBRL(f.monthNow.pendingOut)} a sair</div></Link>
-        <div className={`tile ${f.lowest.balance < 0n ? "danger" : "warn"}`}>
+        <div className={`tile ${f.lowest.balance < 0n ? "danger" : "ok"}`}>
           <div className="label">Caixa futuro · menor saldo semanal</div><div className="value sm">{formatBRL(f.lowest.balance)}</div>
           <div className="hint">o mínimo que vai ter nas próximas {weeks} semanas (semana de {ddmm(f.lowest.from)})</div></div>
       </section>

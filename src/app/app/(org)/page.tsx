@@ -213,10 +213,10 @@ export default async function Painel() {
             <div className="card-head"><h2>Caixa das próximas 8 semanas</h2><Link className="muted small" href="/app/financeiro/visao">Ver financeiro</Link></div>
             <WeekCash start={rs(fi.cashNow)} weeks={fi.cash.map((w) => ({ label: w.from, range: `${ddmm(w.from)} a ${ddmm(w.to)}`, inflow: rs(w.inflow), outflow: rs(w.outflow), balance: rs(w.balance) }))} />
             <div className="curve-sum">
-              <div className={`tile ${fi.cashNow < 0n ? "danger" : ""}`}><div className="label">Saldo hoje</div><div className="value sm">{formatBRL(fi.cashNow)}</div></div>
+              <div className={`tile ${fi.cashNow < 0n ? "danger" : "ok"}`}><div className="label">Saldo hoje</div><div className="value sm">{formatBRL(fi.cashNow)}</div></div>
               <div className={`tile ${fi.monthNow.result < 0n ? "danger" : "ok"}`}><div className="label">Resultado do mês</div><div className="value sm">{formatBRL(fi.monthNow.result)}</div>
                 <div className="hint">entrou − saiu</div></div>
-              <div className={`tile ${fi.lowest.balance < 0n ? "danger" : "warn"}`}><div className="label">Caixa futuro · menor saldo semanal</div><div className="value sm">{formatBRL(fi.lowest.balance)}</div>
+              <div className={`tile ${fi.lowest.balance < 0n ? "danger" : "ok"}`}><div className="label">Caixa futuro · menor saldo semanal</div><div className="value sm">{formatBRL(fi.lowest.balance)}</div>
                 <div className="hint">o mínimo previsto (semana de {ddmm(fi.lowest.from)})</div></div>
             </div>
           </section>
