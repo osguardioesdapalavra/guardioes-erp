@@ -902,16 +902,16 @@ input.big-money[readonly] { opacity: .85; }
 .big-total { font-size: 32px; font-weight: 800; color: var(--ok); font-variant-numeric: tabular-nums; margin: 0 0 10px; }
 
 /* balanço mensal e caixa por semana (estilo Mobills) */
-:root { --mb-in: #1f7d4e; --mb-out: #d0582a; }
+:root { --mb-in: #1f7d4e; --mb-out: var(--danger); }
 .chart.mbal .mb-in { fill: var(--mb-in); }
 .chart.mbal .mb-out { fill: var(--mb-out); }
 .chart.mbal .mb-hbg-in { fill: #d6efe1; } .chart.mbal .mb-hl-in { stroke: var(--mb-in); stroke-width: 2.5; }
-.chart.mbal .mb-hbg-out { fill: #f9e0d4; } .chart.mbal .mb-hl-out { stroke: var(--mb-out); stroke-width: 2.5; }
+.chart.mbal .mb-hbg-out { fill: var(--danger-bg); } .chart.mbal .mb-hl-out { stroke: var(--mb-out); stroke-width: 2.5; }
 .chart-legend i.mb-in { border: 0; width: 12px; height: 12px; border-radius: 3px; background: var(--mb-in); }
 .chart-legend i.mb-out { border: 0; width: 12px; height: 12px; border-radius: 3px; background: var(--mb-out); }
 .chart-legend i.mb-pend { border: 0; width: 12px; height: 12px; border-radius: 3px; background: repeating-linear-gradient(45deg, #d6efe1 0 3px, var(--mb-in) 3px 5px); }
 table.weekcash td, table.weekcash th { padding: 7px 10px; }
-table.weekcash .pos { color: var(--ok); } table.weekcash .negc { color: #b0461d; }
+table.weekcash .pos { color: var(--ok); } table.weekcash .negc { color: var(--danger); }
 table.weekcash .neg { color: var(--danger); }
 table.weekcash tr.wc-now td { background: var(--surface-2); font-weight: 800; }
 table.weekcash .wc-bars { width: 28%; min-width: 90px; }
