@@ -196,7 +196,12 @@ legend { font-weight: 800; font-size: 13px; padding: 0 6px; color: var(--navy); 
   .side .nav-group { display: none; }   /* no celular a navegação é a barra de baixo */
   .content { padding-bottom: 96px !important; }
   .side .nav-label, .side .side-foot, .nav span.soon { display: none; }
-  .brand { padding: 0; }
+  .brand { padding: 0; min-width: 0; flex: 1 1 auto; }
+  .brand span { min-width: 0; } .brand b, .brand small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* "+ Novo" no celular: compacto, à direita, sem cortar */
+  .side .new-menu { flex: none; margin-left: auto; }
+  .side .new-menu > summary { min-height: 40px; padding: 0 16px; font-size: 15px; box-shadow: 0 3px 0 rgba(0,0,0,.25); white-space: nowrap; }
+  .side .new-menu .menu-pop { left: auto; right: 0; width: min(92vw, 340px); }
   .topbar { padding: 10px 16px; position: static; }
   .content { padding: 18px 16px 48px; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr 1fr; }
@@ -1020,3 +1025,4 @@ table.by-day tr.today td { background: var(--surface-2); font-weight: 800; }
 .photo-btn { cursor: pointer; width: fit-content; }
 @media (max-width: 640px) { .crm-board { grid-template-columns: repeat(4, 85vw); } .crm-actions .btn { min-height: 40px; } }
 @media (max-width: 640px) { .crm-kpis { grid-template-columns: repeat(3, 1fr); gap: 6px; } .crm-kpis .tile { padding: 10px; } .crm-kpis .hint { display: none; } }
+@media (max-width: 480px) { .topbar .role-chip { display: none; } }
