@@ -11,7 +11,7 @@ const actorOf = async () => { const t = await requireTenant(); return { userId: 
 export async function saveScenarioAction(input: { id?: string | null; name: string; data: Scenario; main?: boolean }) {
   try {
     const r = await saveScenario(await actorOf(), input);
-    revalidatePath("/app/financeiro/preco");
+    revalidatePath("/app/producao/preco");
     return { ok: true as const, id: r.id };
   } catch (e) { const s = toFormState(e); return { ok: false as const, error: s?.error ?? "Não foi possível salvar." }; }
 }
@@ -19,7 +19,7 @@ export async function saveScenarioAction(input: { id?: string | null; name: stri
 export async function archiveScenarioAction(id: string) {
   try {
     await archiveScenario(await actorOf(), id);
-    revalidatePath("/app/financeiro/preco");
+    revalidatePath("/app/producao/preco");
     return { ok: true as const };
   } catch (e) { const s = toFormState(e); return { ok: false as const, error: s?.error ?? "Não foi possível excluir." }; }
 }

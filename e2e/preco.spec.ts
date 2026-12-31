@@ -28,7 +28,7 @@ test("custos de produção e simulador de preço por canal", async ({ page }) =>
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/60-producao-custos.png`, fullPage: true });
 
   await page.getByRole("link", { name: "Simular preço de venda →" }).click();
-  await expect(page).toHaveURL(/\/app\/financeiro\/preco$/);
+  await expect(page).toHaveURL(/\/app\/producao\/preco$/);
   await expect(page.getByRole("heading", { name: "3. Preço por canal" })).toBeVisible();
   const mlPrice = page.getByLabel("Preço Mercado Livre");
   await mlPrice.fill("29,90");

@@ -27,7 +27,7 @@ export default async function Page() {
     <>
       <div className="page-head">
         <div><h1>Produção</h1><p>Quanto custa produzir cada Guardião e cada pacote, com os números reais do sistema.</p></div>
-        <Link className="btn" href="/app/financeiro/preco">Simular preço de venda →</Link>
+        <Link className="btn" href="/app/producao/preco">Simular preço de venda →</Link>
       </div>
       <ProdTabs on="custos" />
 

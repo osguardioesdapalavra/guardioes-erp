@@ -23,7 +23,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <div className="page-head">
         <div><h1>Financeiro</h1><p>Quanto cada cupom do site deu de desconto no mês: no produto (sai da receita) e no frete (frete que a gente pagou pelo cliente).</p></div>
       </div>
-      <FinTabs on="cupons" />
+      <FinTabs on="visao" />
+      <p className="muted small" style={{ margin: "-6px 0 10px" }}><Link href="/app/financeiro/visao">← Visão geral</Link></p>
       <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
         <div className="month-nav">
           <Link className="btn btn-ghost btn-sm" href={href(shift(r.month, -1))} aria-label="Mês anterior">‹</Link>

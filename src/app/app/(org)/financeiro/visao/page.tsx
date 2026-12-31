@@ -5,7 +5,7 @@ import { can } from "@/server/modules/access/context";
 import { ddmm } from "@/server/lib/dates";
 import { formatBRL } from "@/server/lib/money";
 import { accountBalances, PAYMENT_FORMS, PAY_CATEGORIES, RECEIVE_CATEGORIES } from "@/server/modules/finance/finance";
-import { financeInsights } from "@/server/modules/insights/finance-insights";
+import { couponReport, financeInsights } from "@/server/modules/insights/finance-insights";
 import { CHANNEL_LABEL, type OrderChannel } from "@/server/modules/sales/format";
 import { requireTenant } from "@/server/web/session";
 import { NewEntryDialog, TransferDialog } from "../entry-forms";
@@ -29,7 +29,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const sp = await searchParams;
   const weeks = [4, 8, 12].includes(Number(sp.s)) ? Number(sp.s) : 8;
   const hist = [30, 90, 180].includes(Number(sp.h)) ? Number(sp.h) : 90;
-  const [f, balances] = await Promise.all([financeInsights(t, { weeks, historyDays: hist, month: sp.m }), accountBalances(t)]);
+  const [f, balances, cup] = await Promise.all([financeInsights(t, { weeks, historyDays: hist, month: sp.m }), accountBalances(t), couponReport(t, sp.m)]);
   const manage = can(t, "finance.manage");
   const accounts = balances.map((a) => ({ id: a.id, name: a.name }));
   const qs = (p: Record<string, string | undefined>) => {
@@ -162,7 +162,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               { label: "vencido há +30 dias", value: r(f.aging.pagar.late30), late: true }, { label: "vencido", value: r(f.aging.pagar.late), late: true },
               { label: "próximos 7 dias", value: r(f.aging.pagar.d7) }, { label: "8 a 30 dias", value: r(f.aging.pagar.d30) }, { label: "depois", value: r(f.aging.pagar.later) }] },
           ]} />
-          <p className="muted small" style={{ marginTop: 10 }}>Listrado = vencido. <Link href="/app/financeiro?st=vencidos">Ver vencidos</Link></p>
+          <p className="muted small" style={{ marginTop: 10 }}>Listrado = vencido. <Link href="/app/financeiro/receber?p=vencidos">Vencidos a receber</Link> · <Link href="/app/financeiro/pagar?p=vencidos">Vencidos a pagar</Link></p>
+        </section>
+        <section className="card">
+          <div className="card-head"><h2>Cupons do site</h2><span className="muted small">{monthName}</span></div>
+          {cup.tot.orders === 0 ? <p className="muted">Nenhum pedido pago com cupom no mês.</p> : <>
+            <div className="mini-kpis">
+              <div><span>Pedidos com cupom</span><b>{cup.tot.orders}</b></div>
+              <div><span>Desconto no produto</span><b>{formatBRL(cup.tot.product)}</b></div>
+              <div><span>Desconto no frete</span><b>{formatBRL(cup.tot.freight)}</b></div>
+              <div><span>Total dado</span><b>{formatBRL(cup.tot.product + cup.tot.freight)}</b></div>
+            </div>
+            <HBars format={(v) => brl0(v)} rows={cup.list.slice(0, 5).map((c) => ({ label: c.code, value: Number(c.product + c.freight) / 100, sub: `${c.orders} pedido(s)${c.partner ? ` · ${c.partner}` : ""}` }))} />
+          </>}
+          <p className="muted small" style={{ marginTop: 10 }}>Desconto no produto sai da receita; no frete, é frete que a gente pagou. <Link href={`/app/financeiro/cupons${f.month === f.today.slice(0, 7) ? "" : `?m=${f.month}`}`}>Ver por cupom</Link></p>
         </section>
       </div>
     </>
