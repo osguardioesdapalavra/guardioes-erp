@@ -16,11 +16,12 @@ const Pending = createContext(false);
  * digitou quando a validação recusa um campo. Só limpa quando resetOnOk e deu certo.
  * Deu certo: aviso flutuante de sucesso e, dentro de uma janela, a janela fecha (stayOpen mantém aberta).
  */
-export function ActionForm({ action, children, className = "form", resetOnOk = false, confirm, onOk, stayOpen = false, inline = false, ...rest }: {
+export function ActionForm({ action, children, className = "form", resetOnOk = false, confirm, onOk, stayOpen = false, inline = false, silent = false, ...rest }: {
   action: Action; children: React.ReactNode; className?: string; resetOnOk?: boolean; confirm?: string;
   onOk?: () => void;   // chamado depois de cada envio que deu certo
   stayOpen?: boolean;   // avisa, mas não fecha a janela (passo de um fluxo que continua nela)
   inline?: boolean;     // mensagem fica no formulário em vez de aviso (ex.: link que a pessoa precisa copiar)
+  silent?: boolean;     // quem chama já avisa (ex.: o item some da lista ao salvar e o formulário desmonta)
 } & Omit<React.FormHTMLAttributes<HTMLFormElement>, "action" | "onSubmit">) {
   const [state, dispatch] = useActionState(action, undefined);
   const [pending, startTransition] = useTransition();
@@ -35,9 +36,9 @@ export function ActionForm({ action, children, className = "form", resetOnOk = f
     if (!state?.ok) return;
     okRef.current?.();
     if (inline) return;
-    toast(state.message ?? "Feito com sucesso.");
+    if (!silent) toast(state.message ?? "Feito com sucesso.");
     if (!stayOpen) closeRef.current?.();
-  }, [state, stayOpen, inline]);
+  }, [state, stayOpen, inline, silent]);
   useEffect(() => {
     if (!state?.fields) return;
     const first = Object.keys(state.fields)[0];

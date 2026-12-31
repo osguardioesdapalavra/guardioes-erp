@@ -1112,6 +1112,9 @@ export const customers = erp.table("customers", {
   portalPdv: boolean("portal_pdv").notNull().default(false),
   /** 0045: loja revendedora (lojista). Marca sozinho com portal, faturado/consignado ou pedido de revenda. */
   reseller: boolean("reseller").notNull().default(false),
+  /** 0057: CRM. Etapa de quem ainda não comprou (prospect); quem já comprou é medido pelos pedidos. */
+  crmStage: text("crm_stage").$type<"lista" | "contato" | "amostra" | "negociando" | "perdido">(),
+  crmLostReason: text("crm_lost_reason"),
   notes: text("notes"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
@@ -1486,3 +1489,34 @@ export const asaasTransactions = erp.table("asaas_transactions", {
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 Object.assign(tables, { asaas_transactions: asaasTransactions });
+
+/** 0057: CRM. Visita/contato com o resultado e a contagem de pacotinhos no balcão (dá o giro real). */
+export const crmVisits = erp.table("crm_visits", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  customerId: uuid("customer_id").notNull(),
+  userId: uuid("user_id"),
+  sellerId: uuid("seller_id"),
+  happenedAt: ts("happened_at").notNull().defaultNow(),
+  channel: text("channel").$type<"visita" | "whatsapp" | "ligacao">().notNull().default("visita"),
+  result: text("result").$type<"pediu" | "vai_pedir" | "sem_interesse" | "ausente" | "relacionamento">().notNull(),
+  packsLeft: integer("packs_left"),
+  note: text("note"),
+  photoId: uuid("photo_id"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+/** 0057: CRM. Próxima ação combinada com o ponto. */
+export const crmTasks = erp.table("crm_tasks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  customerId: uuid("customer_id").notNull(),
+  title: text("title").notNull(),
+  dueOn: date("due_on").notNull(),
+  status: text("status").$type<"aberta" | "feita" | "cancelada">().notNull().default("aberta"),
+  visitId: uuid("visit_id"),
+  createdBy: uuid("created_by"),
+  doneBy: uuid("done_by"),
+  doneAt: ts("done_at"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+Object.assign(tables, { crm_visits: crmVisits, crm_tasks: crmTasks });

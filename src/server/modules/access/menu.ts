@@ -14,6 +14,7 @@ export const MENU: MenuGroup[] = [
   { label: "Gestão", items: [
     { key: "financeiro", label: "Financeiro", href: "/app/financeiro/visao", match: ["/app/financeiro"], anyOf: ["finance.read"], icon: "financeiro" },
     { key: "comercial", label: "Comercial", href: "/app/comercial", match: ["/app/comercial"], anyOf: ["sales.read"] },
+    { key: "crm", label: "CRM · Rota e lojistas", href: "/app/crm", match: ["/app/crm"], anyOf: ["crm.read"] },
   ] },
   { label: "Operação", items: [
     { key: "pedidos", label: "Pedidos", href: "/app/pedidos", match: ["/app/pedidos"], anyOf: ["sales.read"], icon: "pedidos" },
@@ -49,6 +50,8 @@ export const CADASTROS: { key: string; title: string; text: string; href: string
 
 /** Ações rápidas: aparecem na busca ("novo pedido") e podem virar atalho no Painel. */
 export const ACTIONS: { key: string; label: string; href: string; anyOf: Permission[]; words: string }[] = [
+  { key: "crm_hoje", label: "CRM · Hoje", href: "/app/crm", anyOf: ["crm.read"], words: "crm rota visita lojista hoje repor reposicao" },
+  { key: "novo_prospect", label: "Novo prospect", href: "/app/crm/prospeccao?novo=1", anyOf: ["crm.manage"], words: "prospect prospeccao lead loja nova crm" },
   { key: "novo_pedido", label: "Novo pedido", href: "/app/pedidos/novo", anyOf: ["sales.manage"], words: "venda vender pedido criar" },
   { key: "consignados", label: "Consignados: onde estão e quanto vale", href: "/app/consignados", anyOf: ["sales.read"], words: "consignado consignacao pontos lojas visita ligar acerto" },
   { key: "novo_consignado", label: "Novo consignado", href: "/app/pedidos/novo?modalidade=consignacao", anyOf: ["sales.manage"], words: "consignacao consignar remessa ponto" },

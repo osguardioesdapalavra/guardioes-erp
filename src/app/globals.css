@@ -982,3 +982,41 @@ table.by-day tr.today td { background: var(--surface-2); font-weight: 800; }
 .mini-kpis div { display: flex; flex-direction: column; }
 .mini-kpis span { font-size: 11.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--text-2); }
 .mini-kpis b { font-family: var(--font-title); font-size: 20px; color: var(--text); }
+
+/* CRM (31/12/2026): celular primeiro */
+.crm-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.crm-kpis .tile .stage-form { display: grid; gap: 6px; }
+.crm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.crm-item { display: flex; gap: 10px; justify-content: space-between; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--surface); flex-wrap: wrap; }
+.crm-item.r-tarefa { border-left: 4px solid var(--navy); } .crm-item.r-repor, .crm-item.r-segundo { border-left: 4px solid var(--warn); }
+.crm-item.r-atrasado { border-left: 4px solid var(--danger); } .crm-item.r-prospect { border-left: 4px solid var(--line-2); }
+.crm-main { min-width: 0; flex: 1 1 260px; }
+.crm-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.crm-name { font-weight: 800; color: var(--text); text-decoration: none; font-size: 15.5px; } .crm-name:hover { text-decoration: underline; }
+.crm-detail { font-size: 14px; margin: 2px 0; }
+.crm-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.crm-list.compact .crm-item { padding: 8px 10px; }
+.crm-route { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.crm-route li { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.crm-route li:last-child { border-bottom: 0; }
+.crm-board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.crm-col { background: var(--surface-2); border-radius: 12px; padding: 10px; display: grid; gap: 8px; align-content: start; min-width: 220px; }
+.crm-col-head { display: flex; justify-content: space-between; align-items: center; }
+.crm-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 4px; }
+.crm-move summary { cursor: pointer; color: var(--text-2); } .crm-move .stage-form { display: grid; gap: 6px; margin-top: 6px; }
+.crm-dl { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; margin: 0 0 10px; font-size: 14px; } .crm-dl dt { color: var(--text-2); font-weight: 700; } .crm-dl dd { margin: 0; }
+.crm-timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.crm-timeline li { display: flex; gap: 10px; align-items: flex-start; } .ev-ico { width: 28px; text-align: center; font-size: 18px; }
+.ev-photo { margin-top: 6px; max-width: 220px; max-height: 160px; border-radius: 10px; border: 1px solid var(--line); object-fit: cover; }
+.visit-form .seg-tabs { margin-bottom: 10px; }
+.seg-radio { position: relative; } .seg-radio input { position: absolute; opacity: 0; pointer-events: none; }
+.seg-radio span { display: inline-block; padding: 7px 12px; font-weight: 700; font-size: 13.5px; color: var(--text-2); cursor: pointer; }
+.seg-radio input:checked + span { background: var(--navy); color: #fff; } .seg-radio input:focus-visible + span { outline: 2px solid var(--focus); }
+.result-pick { border: 0; padding: 0; margin: 0 0 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px; }
+.result-pick legend { font-weight: 800; font-size: 13px; margin-bottom: 6px; }
+.result-opt { display: flex; gap: 6px; align-items: center; justify-content: center; border: 1.5px solid var(--line); border-radius: 12px; padding: 12px 8px; font-weight: 800; cursor: pointer; min-height: 48px; background: var(--surface); }
+.result-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.result-opt.on { border-color: var(--navy); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--navy); }
+.photo-btn { cursor: pointer; width: fit-content; }
+@media (max-width: 640px) { .crm-board { grid-template-columns: repeat(4, 85vw); } .crm-actions .btn { min-height: 40px; } }
+@media (max-width: 640px) { .crm-kpis { grid-template-columns: repeat(3, 1fr); gap: 6px; } .crm-kpis .tile { padding: 10px; } .crm-kpis .hint { display: none; } }

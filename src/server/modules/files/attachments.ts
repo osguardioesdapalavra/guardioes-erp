@@ -36,7 +36,7 @@ export function checkFile(f: UploadedFile): { mime: string; name: string } {
 }
 
 export async function saveAttachmentTx(tx: Tx, ctx: Pick<TenantCtx, "orgId" | "userId">,
-  a: { entityType: "partner_payout" | "fin_entry" | "purchase"; entityId: string; kind: "nf" | "rpa" | "comprovante" | "outro"; file: UploadedFile }) {
+  a: { entityType: "partner_payout" | "fin_entry" | "purchase" | "crm_visit"; entityId: string; kind: "nf" | "rpa" | "comprovante" | "foto" | "outro"; file: UploadedFile }) {
   const { mime, name } = checkFile(a.file);
   const [r] = await tx.insert(attachments).values({
     orgId: ctx.orgId, entityType: a.entityType, entityId: a.entityId, kind: a.kind, fileName: name, mime, size: a.file.bytes.length,
